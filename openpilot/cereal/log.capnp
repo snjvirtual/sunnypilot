@@ -2651,7 +2651,7 @@ struct Event {
     gpsLocationSP @136 :Custom.GpsLocationSP;
     speedVisionSP @137 :Custom.SpeedVisionSP;
     speedCameraSP @138 :Custom.SpeedCameraSP;
-    customReserved13 @139 :Custom.CustomReserved13;
+    mapboxSpeedLimitSP @139 :Custom.MapboxSpeedLimitSP;
     customReserved14 @140 :Custom.CustomReserved14;
     customReserved15 @141 :Custom.CustomReserved15;
     customReserved16 @142 :Custom.CustomReserved16;

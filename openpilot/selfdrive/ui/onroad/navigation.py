@@ -80,6 +80,28 @@ class NavigationPanel(Widget):
         self._pin = ''
     return self._pin
 
+  def _nav_status(self) -> str:
+    """snjvirtual/sunnypilot: what navd is doing (NavStatus.json: no GPS fix, no token, Mapbox's error...)."""
+    now = rl.get_time()
+    if now - getattr(self, '_status_read_at', -1e9) > 2.0:
+      self._status_read_at = now
+      try:
+        from openpilot.sunnypilot.navd.status import read_status
+        state, text = read_status()
+        if state == 'idle':
+          text = 'Destination set' if ui_state.nav_destination_set else 'No destination'
+        self._status_text = text
+      except Exception:
+        self._status_text = 'Destination set' if ui_state.nav_destination_set else 'No destination'
+    return self._status_text
+
+  def _page_address(self) -> str:
+    if not hasattr(self, '_address'):
+      import socket
+      name = socket.gethostname().strip().lower()
+      self._address = f'{name}.local:8099' if name else 'http://<device IP>:8099'
+    return self._address
+
   def _draw_status(self, rect):
     """snjvirtual/sp: in place of the map. NavAlpha (navd) has no map image on this device (comma's tile API isn't
     reachable), so show the maneuver text while routing, else how to set a destination (local page, nav_local)."""
@@ -89,8 +111,8 @@ class NavigationPanel(Widget):
                (instruction.maneuverSecondaryText or '', 24, self._muted, FontWeight.MEDIUM))
     else:
       lines = (('Navigation (Alpha)', 26, self._accent, FontWeight.BOLD),
-               ('Destination set' if ui_state.nav_destination_set else 'No destination', 22, rl.WHITE, FontWeight.MEDIUM),
-               ('Set one at http://<device IP>:8099', 20, self._muted, FontWeight.MEDIUM),
+               (self._nav_status(), 22, rl.WHITE, FontWeight.MEDIUM),
+               (f'Set one at {self._page_address()}', 20, self._muted, FontWeight.MEDIUM),
                (f'PIN {self._nav_pin()}' if self._nav_pin() else '', 22, self._accent, FontWeight.BOLD))
     y = rect.y + 12
     for text, size, color, weight in lines:

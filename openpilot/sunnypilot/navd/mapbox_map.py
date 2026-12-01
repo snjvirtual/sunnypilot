@@ -89,7 +89,7 @@ def main():
 
   params = Params()
   publisher = MapStreamPublisher()
-  sm = messaging.SubMaster(['navRoute', 'gpsLocation', 'gpsLocationExternal'])
+  sm = messaging.SubMaster(['navRoute', 'gpsLocationSP', 'gpsLocation', 'gpsLocationExternal'])
   car = None
   bearing, speed = 0.0, 0.0
   last_request, last_key, last_car, failures = 0.0, None, None, 0

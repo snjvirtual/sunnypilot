@@ -11,7 +11,8 @@ JSON API (for an iOS Shortcut / Android share action). Each call takes the PIN, 
 the first time the PIN is right (one year, so the phone stays signed in):
   POST /api/destination  {"pin": "123456", "text": "<link or 'lat, lon', one per line>"}
   POST /api/clear | /api/status | /api/logout
-  POST /api/token        {"token": "pk.xxx" or ""}
+  POST /api/token        {"token": "pk.xxx"}: checked with Mapbox, then saved; "" tests the saved one
+  POST /api/token_remove
   POST /api/pin          {"pin": "<current>", "new_pin": "4-8 digits"}   the user's own fixed PIN; signs other phones out
   POST /api/places | /api/place_save {"name", "text"} | /api/place_delete {"slug"} | /api/place_go {"slug"}
   POST /api/shortcut_reset   new key: the old shortcut links stop working
@@ -39,6 +40,7 @@ from pathlib import Path
 
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR, get_mapbox_token, put_mapbox_token, remove_mapbox_token, \
   valid_mapbox_token
+from openpilot.sunnypilot.navd.status import read_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, MAX_WAYPOINTS, parse_waypoints, valid_coordinate
 
 PORT = int(os.environ.get("NAV_LOCAL_PORT", "8099"))
@@ -347,8 +349,11 @@ device's current address, instead: </small><code id="hlink2"></code></div><ol>
 another address there, make the shortcut again. Anyone with the link can set this place as the destination, nothing
 else; "New shortcut links" disables all old ones.</small></div>
 <button class="alt" onclick="if(confirm('Disable all shortcut links made so far?'))send('shortcut_reset')">New shortcut links</button></fieldset>
-<fieldset><legend>Mapbox token</legend><small>Route requests go to Mapbox with your public token (pk.…). Leave empty and save to remove it.</small>
-<input id="token" autocomplete="off" placeholder="pk.…"><button class="alt" onclick="send('token')">Save token</button></fieldset>
+<fieldset><legend>Mapbox token</legend><small>Routes and the map come from Mapbox with your public token (pk.…). It is
+kept on the device and never shown again in full: the status line above shows its last 4 characters. Save with an empty
+field to test the saved token.</small>
+<input id="token" autocomplete="off" placeholder="pk.… (empty: test the saved token)"><button class="alt" onclick="send('token')">Save / test token</button>
+<button class="alt" onclick="if(confirm('Remove the saved Mapbox token?'))send('token_remove')">Remove token</button></fieldset>
 <fieldset><legend>PIN</legend><small>Choose your own fixed PIN (4-8 digits). Other phones are signed out.</small>
 <input id="curpin" inputmode="numeric" autocomplete="current-password" placeholder="Current PIN">
 <input id="newpin" inputmode="numeric" autocomplete="new-password" placeholder="New PIN">
@@ -398,6 +403,27 @@ GO_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewpo
 <title>__NAME__</title><style>:root{color-scheme:light dark}body{font-family:-apple-system,system-ui,sans-serif;
 max-width:30rem;margin:0 auto;padding:24px;text-align:center}h1{font-size:28px}p{opacity:.8}a{color:#1677ff}</style></head>
 <body><h1>__TITLE__</h1><p>__TEXT__</p><p><a href="/">Open the navigation page</a></p></body></html>"""
+
+
+TOKEN_CHECK_URL = "https://api.mapbox.com/tokens/v2"
+
+
+def check_mapbox_token(token: str, timeout: float = 8.0) -> tuple[bool | None, str]:
+  """(True: Mapbox accepts it, False: Mapbox refuses it, None: Mapbox not reachable, message)."""
+  import requests
+  try:
+    resp = requests.get(TOKEN_CHECK_URL, params={"access_token": token}, timeout=timeout)
+  except requests.RequestException:
+    return None, "Mapbox not reachable from the device (no internet on this network?)"
+  try:
+    code = resp.json().get("code", "")
+  except ValueError:
+    code = ""
+  if resp.status_code == 200 and code == "TokenValid":
+    return True, "Mapbox accepts the token"
+  if resp.status_code in (401, 403) or code.startswith("Token"):
+    return False, f"Mapbox refuses the token ({code or resp.status_code})"
+  return None, f"Mapbox answered {resp.status_code}"
 
 
 def describe(destination) -> str:
@@ -455,7 +481,8 @@ class Handler(BaseHTTPRequestHandler):
   def _status(self) -> str:
     saved = get_mapbox_token(self.params)
     token = f"Mapbox token saved (…{saved[-4:]})." if saved else "No Mapbox token: routes can't be computed."
-    return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token)
+    _, nav = read_status()
+    return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token + " Navigation: " + nav + ".")
 
   def _places(self) -> list[dict]:
     return [{"slug": slug, "name": p.get("name", slug), "summary": describe(p.get("destination"))}
@@ -548,18 +575,30 @@ class Handler(BaseHTTPRequestHandler):
       reply("Destination cleared")
     elif path == "/api/token":
       token = str(data.get("token", "")).strip()
-      if token == "":
-        remove_mapbox_token(self.params)
-      elif valid_mapbox_token(token):
-        try:
-          put_mapbox_token(token, self.params)
-        except OSError as e:
-          self._json(500, {"success": 0, "error": f"Couldn't save the token on the device: {e}"}, cookie)
+      if token == "":  # an empty field never removes the saved token (that's /api/token_remove)
+        saved = get_mapbox_token(self.params)
+        if not saved:
+          self._json(400, {"success": 0, "error": "Paste your Mapbox public token (pk.…) first"}, cookie)
           return
-      else:
+        ok, message = check_mapbox_token(saved)
+        reply(f"Saved token …{saved[-4:]}: {message}")
+        return
+      if not valid_mapbox_token(token):
         self._json(400, {"success": 0, "error": "A Mapbox public token starts with pk."}, cookie)
         return
-      reply("Token saved" if token else "Token removed")
+      ok, message = check_mapbox_token(token)
+      if ok is False:
+        self._json(400, {"success": 0, "error": f"Not saved: {message}"}, cookie)
+        return
+      try:
+        put_mapbox_token(token, self.params)
+      except OSError as e:
+        self._json(500, {"success": 0, "error": f"Couldn't save the token on the device: {e}"}, cookie)
+        return
+      reply(f"Token …{token[-4:]} saved. {message}")
+    elif path == "/api/token_remove":
+      remove_mapbox_token(self.params)
+      reply("Token removed")
     elif path == "/api/pin":
       new_pin = str(data.get("new_pin", "")).strip()
       if pin in (None, ""):

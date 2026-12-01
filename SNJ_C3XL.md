@@ -31,6 +31,13 @@ Settings → Visuals → **Alert Beeper** opens a page: the master switch plus o
 ## Camera speed-limit plausibility filter
 The Swiss-trained sign model misreads Taiwan signs (90 as 20/30/50/60, 110 as 100/120, freeway LED 90s). Before the camera limit reaches the resolver (`vision_slot.plausible_vision_limit`) it is dropped (no camera limit, never a lower one) when: in Taiwan, the value isn't one Taiwan signs (20-110 in tens); or, above 50 km/h, it is more than 40 km/h under the current speed. The car's own limit and map limits are never filtered. Until a Taiwan-trained model exists, keep "Use Camera Limits for Assist" off.
 
+## Navigation and map speed limits (Mapbox only)
+- **navd** routes only through Mapbox with the token saved on the destination page (`/data/params_extra/MapboxToken`); comma's /v1/nav proxy is never used. Position: the freshest fix of gpsLocationSP / gpsLocationExternal / gpsLocation, so it routes while parked. Its state (no destination, waiting for GPS, no token, Mapbox's error, route ready) goes to `/data/params_extra/NavStatus.json`, shown on the navigation panel and the destination page.
+- **Token**: checked with Mapbox (`/tokens/v2`) before it is saved; an empty Save tests the saved token and never removes it (Remove token does).
+- **Map speed limit = OSM, else Mapbox.** `mapbox_speed` (onroad) matches the last ~200 m of GPS track with Mapbox Map Matching (`annotations=maxspeed`) every 150 m / 6 s at most, 400 requests an hour, and publishes `mapboxSpeedLimitSP` (custom slot @139). The resolver's map source takes OSM's limit (mapd) when it has one, else Mapbox's (`map_slot.py`).
+- **Fix**: the resolver measured the map data's age with the GPS fix's wall-clock timestamp against the monotonic clock; when the GPS service it watches sends nothing, every OSM limit was dropped. The age now comes from liveMapDataSP's arrival in that case.
+- **Device check**: `python3 tools/c3xl_nav_diag.py` (read-only, prints no token, PIN or position).
+
 ## Tests (run off-device)
 ```bash
 python -m pytest -q -o addopts='' openpilot/sunnypilot/speed_limits/tests \

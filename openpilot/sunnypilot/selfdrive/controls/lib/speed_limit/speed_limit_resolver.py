@@ -4,8 +4,6 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
-import time
-
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.constants import CV
@@ -15,6 +13,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD, get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_ADAPT_ACC
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy, OffsetType
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.map_slot import map_data_age, osm_or_mapbox
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.vision_slot import car_or_vision_speed_limit, vision_allowed, \
   vision_assist_opt_in
 
@@ -58,6 +57,7 @@ class SpeedLimitResolver:
       Policy.combined: [SpeedLimitSource.car, SpeedLimitSource.map],
     }
     self.source = SpeedLimitSource.none
+    self.map_source = ""  # snjvirtual/sunnypilot: "osm" or "mapbox" while the map source has a limit
     for source in ALL_SOURCES:
       self._reset_limit_sources(source)
 
@@ -124,23 +124,27 @@ class SpeedLimitResolver:
     self._process_map_data(sm)
 
   def _process_map_data(self, sm: messaging.SubMaster) -> None:
-    gps_data = sm[self._gps_location_service]
     map_data = sm['liveMapDataSP']
 
-    gps_fix_age = time.monotonic() - gps_data.unixTimestampMillis * 1e-3
-    if gps_fix_age > LIMIT_MAX_MAP_DATA_AGE:
+    # snjvirtual/sunnypilot: the age of the map data on one clock (map_slot.map_data_age), else the OSM limit was
+    # dropped on this device; and the Mapbox limit of the road when OSM has none (OSM keeps priority)
+    if map_data_age(sm, self._gps_location_service) > LIMIT_MAX_MAP_DATA_AGE:
+      osm_limit, next_speed_limit = 0., 0.
+    else:
+      osm_limit = map_data.speedLimit if map_data.speedLimitValid else 0.
+      next_speed_limit = map_data.speedLimitAhead if map_data.speedLimitAheadValid else 0.
+    speed_limit, self.map_source = osm_or_mapbox(osm_limit, sm)
+    if self.map_source != "osm":
+      next_speed_limit = 0.  # the limit ahead is OSM's alone
+    if speed_limit <= 0.:
       return
-
-    speed_limit = map_data.speedLimit if map_data.speedLimitValid else 0.
-    next_speed_limit = map_data.speedLimitAhead if map_data.speedLimitAheadValid else 0.
 
     self._calculate_map_data_limits(sm, speed_limit, next_speed_limit)
 
   def _calculate_map_data_limits(self, sm: messaging.SubMaster, speed_limit: float, next_speed_limit: float) -> None:
-    gps_data = sm[self._gps_location_service]
     map_data = sm['liveMapDataSP']
 
-    distance_since_fix = self.v_ego * (time.monotonic() - gps_data.unixTimestampMillis * 1e-3)
+    distance_since_fix = self.v_ego * max(0., map_data_age(sm, self._gps_location_service))
     distance_to_speed_limit_ahead = max(0., map_data.speedLimitAheadDistance - distance_since_fix)
 
     self.limit_solutions[SpeedLimitSource.map] = speed_limit

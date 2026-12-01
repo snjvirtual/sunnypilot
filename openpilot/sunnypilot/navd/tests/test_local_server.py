@@ -257,3 +257,24 @@ def test_wrong_place_keys_lock_the_client_out(monkeypatch, tmp_path):
     assert _get(port, "/go/home", cookie)[0] == 200    # the signed-in page still works
   finally:
     server.shutdown()
+
+
+def test_token_is_checked_with_mapbox_and_an_empty_save_keeps_it(monkeypatch, tmp_path):
+  # the mapbox module the server's functions were imported from (another test may have reloaded the package's copy)
+  monkeypatch.setitem(ls.put_mapbox_token.__globals__, "EXTRA_PARAMS_DIR", tmp_path)
+  server, port = _server(monkeypatch, tmp_path)
+  verdict = {"ok": False}
+  monkeypatch.setattr(ls, "check_mapbox_token",
+                      lambda token, timeout=8.0: (verdict["ok"], "Mapbox accepts the token" if verdict["ok"] else "Mapbox refuses the token (TokenInvalid)"))
+  try:
+    _, _, cookie = _post(port, "/api/status", {"pin": "123456"})
+    status, j, _ = _post(port, "/api/token", {"token": "pk.bad.token"}, cookie)
+    assert status == 400 and "refuses" in j["error"] and not (tmp_path / "MapboxToken").exists()
+    verdict["ok"] = True
+    status, j, _ = _post(port, "/api/token", {"token": "pk.good.tokenABCD"}, cookie)
+    assert status == 200 and (tmp_path / "MapboxToken").read_text() == "pk.good.tokenABCD" and "ABCD" in j["status"]
+    status, j, _ = _post(port, "/api/token", {"token": ""}, cookie)  # empty: tests, never removes
+    assert status == 200 and "accepts" in j["message"] and (tmp_path / "MapboxToken").exists()
+    assert _post(port, "/api/token_remove", {}, cookie)[0] == 200 and not (tmp_path / "MapboxToken").exists()
+  finally:
+    server.shutdown()

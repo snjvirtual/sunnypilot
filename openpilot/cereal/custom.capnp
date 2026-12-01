@@ -571,7 +571,14 @@ struct SpeedCameraSP @0x9ccdc8676701b412 {
   dataAgeDays @7 :Float32;  # age of the stored camera list, -1 without one
 }
 
-struct CustomReserved13 @0xcd96dafb67a082d0 {
+# snjvirtual/sunnypilot: the speed limit Mapbox gives for the road the car is on (mapbox_speed: Map Matching of the
+# recent GPS track with annotations=maxspeed), the fallback of the OSM limit (liveMapDataSP) in the map source.
+struct MapboxSpeedLimitSP @0xcd96dafb67a082d0 {
+  speedLimit @0 :Float32;   # m/s, 0 when Mapbox has none for this road (unknown, or no limit)
+  valid @1 :Bool;           # a match within the last minute and the car still near it
+  ageSeconds @2 :Float32;   # since that match
+  status @3 :Text;          # "ok", "no_token", "not_moving", "error: <Mapbox message>", "rate_limited"...
+  requests @4 :UInt32;      # Map Matching requests made since start
 }
 
 struct CustomReserved14 @0xb057204d7deadf3f {

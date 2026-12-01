@@ -127,6 +127,8 @@ procs = [
   PythonProcess("navd", "openpilot.sunnypilot.navd.navd", navigation_offroad_too),  # routes before driving too
   PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", navigation_offroad_too),  # map image via Mapbox
   PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too),
+  # snjvirtual/sunnypilot: Mapbox's speed limit of the road (Map Matching), the fallback of OSM's in the map source
+  PythonProcess("mapbox_speed", "openpilot.sunnypilot.navd.mapbox_speed", only_onroad),
   #PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),  # disabled
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
