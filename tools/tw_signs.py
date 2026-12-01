@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, urlparse
 TRACK_GAP_S = 0.6     # a sign is followed frame to frame (eval runs at 5 fps)
 TRACK_MOVE = 0.75     # max centre miss from the predicted position, in box sizes (min MIN_MOVE_PX)
 MIN_MOVE_PX = 20.0
+FIRST_MOVE = 1.5      # the gate before a track has a velocity (its 2nd reading)
 MAX_GROWTH = 1.6      # a sign's box grows or shrinks less than this between readings 0.2-0.6 s apart
 SPEEDISH = ("maximum_speed", "variable_display", "cancellation", "zone")
 MAX_THUMBS = 8
@@ -68,7 +69,8 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
         px, py = k["cx"] + k["vx"] * dt, k["cy"] + k["vy"] * dt
         d = ((cx - px) ** 2 + (cy - py) ** 2) ** 0.5
         ratio = size / max(k["size"], 1.0)
-        if d <= max(MIN_MOVE_PX, TRACK_MOVE * max(size, k["size"])) and 1 / MAX_GROWTH <= ratio <= MAX_GROWTH:
+        gate = TRACK_MOVE if len(k["frames"]) >= 2 else FIRST_MOVE  # no velocity yet after one frame: a looser gate
+        if d <= max(MIN_MOVE_PX, gate * max(size, k["size"])) and 1 / MAX_GROWTH <= ratio <= MAX_GROWTH:
           pairs.append((d, i, k))
     pairs.sort(key=lambda p: p[0])
     assigned: dict[int, dict] = {}
