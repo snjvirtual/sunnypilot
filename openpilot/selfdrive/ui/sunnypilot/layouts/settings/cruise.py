@@ -93,11 +93,14 @@ class CruiseLayout(Widget):
     items = [
       self._toggles_layout._toggles["LongitudinalPersonality"],
       self._toggles_layout._toggles["IsMetric"],
+      self.icbm_toggle,
       self.scc_v_toggle,
+      self.scc_m_toggle,
       self.accel_boost_toggle,
       self.custom_acc_toggle,
       self.custom_acc_short_increment,
       self.custom_acc_long_increment,
+      self.sla_settings_button,
     ]
     return items
 
