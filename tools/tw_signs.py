@@ -66,7 +66,7 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
     k["frames"].append({"t_s": r["t_s"], "class": r["class"], "confidence": float(r["confidence"]), "sure": r["sure"],
                         "box": [round(v) for v in (x1, y1, x2, y2)], "size": size,
                         "crop": str(crop_path(eval_dir, r).relative_to(eval_dir))})
-  out = []
+  out, taken = [], {}
   for k in tracks:
     frames = k["frames"]
     classes = Counter(fr["class"] for fr in frames if fr["sure"] == "1")
@@ -75,7 +75,11 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
       continue
     if classes and set(classes) == {"not_a_sign"} and not all_tracks:
       continue
-    out.append({"id": f"{k['segment']}@{frames[0]['t_s']}", "segment": k["segment"], "t_s": frames[0]["t_s"],
+    track_id = f"{k['segment']}@{frames[0]['t_s']}"
+    taken[track_id] = taken.get(track_id, 0) + 1
+    if taken[track_id] > 1:  # two signs first seen in the same frame: the first keeps the plain id (labels made with it)
+      track_id += f"#{taken[track_id]}"
+    out.append({"id": track_id, "segment": k["segment"], "t_s": frames[0]["t_s"],
                 "model": classes.most_common(1)[0][0] if classes else "(unsure)", "frames": frames})
   set_dir.mkdir(parents=True, exist_ok=True)
   (set_dir / "tracks.json").write_text(json.dumps(out), encoding="utf-8")
