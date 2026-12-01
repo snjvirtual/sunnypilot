@@ -595,12 +595,21 @@ def classifier_input(y: np.ndarray, uv: np.ndarray, box: list[float],
   """The classifier's input for a box: the box cut from the full frame, resized to CLASSIFIER_SIZE and normalised,
   float (1, 3, CLASSIFIER_SIZE, CLASSIFIER_SIZE). full: the planes of the same frame at a higher definition, a whole
   multiple of y's: the same window of the scene, cut from their pixels."""
+  return normalize_crop(classifier_crop(y, uv, box, full))
+
+
+def classifier_crop(y: np.ndarray, uv: np.ndarray, box: list[float],
+                    full: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
+  """The box cut as classifier_input cuts it, resized to CLASSIFIER_SIZE, uint8 RGB planes (3, size, size)."""
   left, top, right, bottom = crop_rectangle(box, y.shape[1], y.shape[0])
   if full is not None:
     scale = full[0].shape[1] // y.shape[1]
     left, top, right, bottom = left * scale, top * scale, right * scale, bottom * scale
     y, uv = full
-  crop = resize(yuv_to_rgb(y, uv, top, bottom, left, right), CLASSIFIER_SIZE, CLASSIFIER_SIZE)
+  return resize(yuv_to_rgb(y, uv, top, bottom, left, right), CLASSIFIER_SIZE, CLASSIFIER_SIZE)
+
+
+def normalize_crop(crop: np.ndarray) -> np.ndarray:
   pixels = crop.astype(np.float32) / 255.0
   return ((pixels - CLASSIFIER_MEAN) / CLASSIFIER_STD)[None]
 
@@ -666,11 +675,54 @@ def read_signs(y: np.ndarray, uv: np.ndarray, signnet_input: SignNetInput, finde
   classifier's crops come from (classifier_input); SignNet stays on y and uv."""
   signs = signnet_boxes(finder(signnet_input(y, uv)), signnet_input.scale)
   for sign in signs:
-    probabilities = softmax(classifier(classifier_input(y, uv, sign["box"], full)).reshape(-1))
+    crop = classifier_crop(y, uv, sign["box"], full)
+    probabilities = softmax(classifier(normalize_crop(crop)).reshape(-1))
     index = int(np.argmax(probabilities))
     sign["class"], sign["confidence"] = classes[index], float(probabilities[index])
-    sign["speed"] = class_speed(classes[index]) if sign["confidence"] >= MIN_CONFIDENCE else None
+    sign["colour"] = sign_colour(crop)
+    if sign["colour"] in NOT_SPEED_COLOURS and class_speed(sign["class"]) is not None:
+      # snjvirtual/sunnypilot: a blue (minimum speed), green or yellow sign is never a speed limit, whatever the
+      # Swiss-trained reader says (Taiwan's blue minimum-speed 60 was read as maximum_speed:60).
+      sign["colour_rejected"], sign["class"] = sign["class"], OTHER_SIGN_CLASS
+    sign["speed"] = class_speed(sign["class"]) if sign["confidence"] >= MIN_CONFIDENCE else None
   return signs
+
+
+# snjvirtual/sunnypilot: colour check of a sign's crop. Speed limits have a red ring around a white face (or, on LED
+# boards, around amber digits on black); a face that is mostly blue, green or yellow is another sign.
+OTHER_SIGN_CLASS = "other_sign"
+NOT_SPEED_COLOURS = ("blue", "green", "yellow")
+COLOUR_FACE = 0.6         # the face: the central square of this fraction of the crop (keeps a stacked neighbour out)
+COLOUR_SHARE = 0.25       # a colour owns the face above this share of its pixels (white digits fill much of it)
+COLOUR_MIN_SAT = 0.15     # chroma / max channel (the road camera's colours are dull: a blue face measures 0.15-0.6)
+COLOUR_MIN_VALUE = 40     # max channel (0-255): darker pixels have no reliable hue
+HUES = {"red": ((0, 20), (330, 360)), "yellow": ((40, 70),), "green": ((85, 170),), "blue": ((190, 250),)}
+
+
+def sign_colour(rgb: np.ndarray) -> str:
+  """'blue', 'green', 'yellow' when that colour owns the sign's face, 'red' when red does, else 'neutral' (white,
+  black, grey, or no colour sure enough). rgb: uint8 planes 3 x rows x columns (yuv_to_rgb)."""
+  _, h, w = rgb.shape
+  mh, mw = int(h * (1 - COLOUR_FACE) / 2), int(w * (1 - COLOUR_FACE) / 2)
+  face = rgb[:, mh:h - mh or None, mw:w - mw or None].reshape(3, -1).astype(np.float32)
+  if face.shape[1] == 0:
+    return "neutral"
+  r, g, b = face
+  high, low = face.max(axis=0), face.min(axis=0)
+  chroma = high - low
+  coloured = (high >= COLOUR_MIN_VALUE) & (chroma >= COLOUR_MIN_SAT * np.maximum(high, 1.0))
+  safe = np.maximum(chroma, 1e-6)
+  hue = np.where(high == r, ((g - b) / safe) % 6, np.where(high == g, (b - r) / safe + 2, (r - g) / safe + 4)) * 60
+  total = face.shape[1]
+  shares = {name: float(np.count_nonzero(coloured & np.logical_or.reduce([(hue >= a) & (hue < z) for a, z in ranges])))
+            / total for name, ranges in HUES.items()}
+  best = max(shares, key=shares.get)
+  if shares[best] < COLOUR_SHARE:
+    return "neutral"
+  # An LED limit: amber digits inside a red ring. With red clearly present the yellow is its digits, not a yellow sign.
+  if best == "yellow" and shares["red"] >= 0.10:
+    return "red"
+  return best
 
 
 def raw_reading(signs: list[dict]) -> dict | None:

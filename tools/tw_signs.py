@@ -37,15 +37,64 @@ MAX_THUMBS = 8
 
 
 def crop_path(eval_dir: Path, row: dict) -> Path:
-  folder = row["class"].replace(":", "_") if row["sure"] == "1" else "_unsure"
-  return eval_dir / "crops" / folder / f"{row['segment']}_{float(row['t_s']):06.1f}_{float(row['confidence']):.2f}.jpg"
+  """The eval's crop of a reading. Its name rounds the confidence from the float, readings.csv from 3 decimals, so
+  the two can differ in the last digit: then the frame's crop with the nearest confidence in the same folder."""
+  folder = eval_dir / "crops" / (row["class"].replace(":", "_") if row["sure"] == "1" else "_unsure")
+  stem = f"{row['segment']}_{float(row['t_s']):06.1f}_"
+  path = folder / f"{stem}{float(row['confidence']):.2f}.jpg"
+  if path.is_file():
+    return path
+  near = []
+  for other in folder.glob(f"{stem}*.jpg"):
+    try:
+      near.append((abs(float(other.stem.rsplit("_", 1)[1]) - float(row["confidence"])), other))
+    except ValueError:
+      continue
+  return min(near)[1] if near else path
+
+
+_colour = None
+
+
+def frame_colour(path: Path) -> str:
+  """vision.sign_colour of a crop file ('red', 'blue', 'green', 'yellow', 'neutral'); '' without pillow/numpy or the
+  file. The device rejects speed readings of blue, green and yellow signs the same way."""
+  global _colour
+  if _colour is None:
+    try:
+      import numpy as np
+      from PIL import Image
+      sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+      from openpilot.sunnypilot.speed_limits import vision
+
+      def _colour(p: Path) -> str:
+        rgb = np.asarray(Image.open(p).convert("RGB")).transpose(2, 0, 1).copy()
+        return vision.sign_colour(vision.resize(rgb, vision.CLASSIFIER_SIZE, vision.CLASSIFIER_SIZE))
+    except ImportError:
+      _colour = False
+  if not _colour or not path.is_file():
+    return ""
+  try:
+    return _colour(path)
+  except OSError:
+    return ""
+
+
+NOT_SPEED_COLOURS = ("blue", "green", "yellow")
+
+
+def colours_clash(a: str, b: str) -> bool:
+  """Two frames can't be the same sign: one is red (a limit) and the other blue/green/yellow, or two different of
+  those. 'neutral' and '' (unknown) match anything."""
+  sure = ("red", *NOT_SPEED_COLOURS)
+  return a in sure and b in sure and a != b
 
 
 def box(row: dict) -> tuple[float, float, float, float]:
   return tuple(float(row[k]) for k in ("x1", "y1", "x2", "y2"))
 
 
-def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
+def build(eval_dir: Path, set_dir: Path, all_tracks: bool, colours: bool = True, keep_coloured: bool = False) -> None:
   with open(eval_dir / "readings.csv", newline="", encoding="utf-8") as f:
     rows = list(csv.DictReader(f))
   rows.sort(key=lambda r: (r["segment"].rsplit("--", 1)[0], int(r["segment"].rsplit("--", 1)[1]), float(r["t_s"])))
@@ -59,12 +108,16 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
     dets = []
     for r in frame:
       x1, y1, x2, y2 = box(r)
-      dets.append((r, (x1, y1, x2, y2), (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1)))
+      crop = crop_path(eval_dir, r)
+      dets.append((r, (x1, y1, x2, y2), (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1), crop,
+                   frame_colour(crop) if colours else ""))
     # one detection per track per frame: two signs side by side (a gantry, a truck limit next to a car limit) never
     # merge. Cheapest pairs first, against where the track should be now (constant velocity from its last two frames).
     pairs = []
-    for i, (_, _, cx, cy, size) in enumerate(dets):
+    for i, (_, _, cx, cy, size, _, colour) in enumerate(dets):
       for k in open_tracks:
+        if colours_clash(colour, k.get("colour", "")):
+          continue
         dt = t - k["last_t"]
         px, py = k["cx"] + k["vx"] * dt, k["cy"] + k["vy"] * dt
         d = ((cx - px) ** 2 + (cy - py) ** 2) ** 0.5
@@ -79,7 +132,7 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
       if i not in assigned and id(k) not in used:
         assigned[i] = k
         used.add(id(k))
-    for i, (r, (x1, y1, x2, y2), cx, cy, size) in enumerate(dets):
+    for i, (r, (x1, y1, x2, y2), cx, cy, size, crop, colour) in enumerate(dets):
       k = assigned.get(i)
       if k is None:
         k = {"segment": segment, "frames": [], "vx": 0.0, "vy": 0.0}
@@ -89,10 +142,12 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
         dt = max(t - k["last_t"], 1e-3)
         k["vx"], k["vy"] = (cx - k["cx"]) / dt, (cy - k["cy"]) / dt
       k.update(last_t=t, cx=cx, cy=cy, size=size)
+      if colour in ("red", *NOT_SPEED_COLOURS):
+        k["colour"] = colour  # the last sure colour: the next frame must not clash with it
       k["frames"].append({"t_s": r["t_s"], "class": r["class"], "confidence": float(r["confidence"]), "sure": r["sure"],
-                          "box": [round(v) for v in (x1, y1, x2, y2)], "size": size,
-                          "crop": str(crop_path(eval_dir, r).relative_to(eval_dir))})
-  out, taken = [], {}
+                          "box": [round(v) for v in (x1, y1, x2, y2)], "size": size, "colour": colour,
+                          "crop": str(crop.relative_to(eval_dir))})
+  out, taken, coloured = [], {}, []
   for k in tracks:
     frames = k["frames"]
     classes = Counter(fr["class"] for fr in frames if fr["sure"] == "1")
@@ -105,10 +160,22 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
     taken[track_id] = taken.get(track_id, 0) + 1
     if taken[track_id] > 1:  # two signs first seen in the same frame: the first keeps the plain id (labels made with it)
       track_id += f"#{taken[track_id]}"
-    out.append({"id": track_id, "segment": k["segment"], "t_s": frames[0]["t_s"],
-                "model": classes.most_common(1)[0][0] if classes else "(unsure)", "frames": frames})
+    seen = Counter(fr["colour"] for fr in frames if fr["colour"] in ("red", *NOT_SPEED_COLOURS))
+    colour, n = seen.most_common(1)[0] if seen else ("", 0)
+    track = {"id": track_id, "segment": k["segment"], "t_s": frames[0]["t_s"], "colour": colour,
+             "model": classes.most_common(1)[0][0] if classes else "(unsure)", "frames": frames}
+    if colour in NOT_SPEED_COLOURS and n >= 0.6 * len(frames) and not keep_coloured:
+      # blue (Taiwan's minimum speed, or an information sign), green or yellow: not a speed limit; kept apart
+      coloured.append({**track, "suggested": "minimum_speed" if colour == "blue" and classes and
+                       any(c.startswith(SPEEDISH) for c in classes) else "other_sign"})
+      continue
+    out.append(track)
   set_dir.mkdir(parents=True, exist_ok=True)
   (set_dir / "tracks.json").write_text(json.dumps(out), encoding="utf-8")
+  (set_dir / "colour_excluded.json").write_text(json.dumps(coloured), encoding="utf-8")
+  if coloured:
+    print(f"{len(coloured)} blue/green/yellow tracks kept apart (colour_excluded.json): " +
+          ", ".join(f"{c} {n}" for c, n in Counter(t["colour"] for t in coloured).most_common()))
   by_model = Counter(k["model"] for k in out)
   print(f"{len(rows)} readings -> {len(tracks)} tracks, {len(out)} to label ({sum(len(k['frames']) for k in out)} frames)")
   for name, n in by_model.most_common():
@@ -145,7 +212,7 @@ function img(p){return '<img src="/img?p='+encodeURIComponent(p)+'">'}
 function show(){while(i<tracks.length&&labels[tracks[i].id]!==undefined&&!window.revisit)i++;window.revisit=false;
  const done=Object.keys(labels).length;if(i>=tracks.length){document.getElementById('top').textContent='All '+tracks.length+' tracks labelled. Run export.';return}
  const k=tracks[i],fr=k.frames.slice().sort((a,b)=>b.size-a.size);
- document.getElementById('top').textContent=(i+1)+' / '+tracks.length+'  ('+done+' labelled)  model: '+k.model+'  frames: '+k.frames.length+(labels[k.id]?'  current: '+labels[k.id]:'');
+ document.getElementById('top').textContent=(i+1)+' / '+tracks.length+'  ('+done+' labelled)  model: '+k.model+'  frames: '+k.frames.length+(k.colour?'  colour: '+k.colour:'')+(labels[k.id]?'  current: '+labels[k.id]:'');
  document.getElementById('big').innerHTML=img(fr[0].crop);
  const step=Math.max(1,Math.floor(k.frames.length/8));let s='';for(let j=0;j<k.frames.length&&j/step<8;j+=step)s+=img(k.frames[j].crop);
  document.getElementById('strip').innerHTML=s;document.getElementById('e').className='k'+(led?' on':'')}
@@ -243,11 +310,13 @@ def main() -> None:
   ap.add_argument("--set", required=True, type=Path, help="training-set directory")
   ap.add_argument("--port", type=int, default=8765)
   ap.add_argument("--all", action="store_true", help="build: also tracks the model called not_a_sign")
+  ap.add_argument("--no-colour", action="store_true", help="build: no colour check of the crops (needs pillow, numpy)")
+  ap.add_argument("--keep-coloured", action="store_true", help="build: label blue/green/yellow tracks too")
   a = ap.parse_args()
   if not (a.eval / "readings.csv").is_file():
     sys.exit(f"{a.eval / 'readings.csv'} not found")
   if a.command == "build":
-    build(a.eval, a.set, a.all)
+    build(a.eval, a.set, a.all, not a.no_colour, a.keep_coloured)
   elif a.command == "label":
     serve(a.eval, a.set, a.port)
   else:
