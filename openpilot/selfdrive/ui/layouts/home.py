@@ -10,6 +10,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, T
 from openpilot.system.ui.lib.multilang import tr, trn
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets import Widget
+from openpilot.selfdrive.ui.ui_state import ui_state
 
 HEADER_HEIGHT = 80
 HEAD_BUTTON_FONT_SIZE = 40
@@ -171,6 +172,19 @@ class HomeLayout(Widget):
     gui_label(version_rect, self._version_text, 48, rl.WHITE, alignment=TextAlignment.RIGHT)
 
   def _render_home_content(self):
+    # snjvirtual/sp: with Navigation (Alpha) on, the navigation panel (route, map, destination page PIN) on the right,
+    # so a destination can be set and checked before driving.
+    content = self.content_rect
+    if ui_state.navigation_enabled:
+      if getattr(self, "_nav_panel", None) is None:
+        from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
+        self._nav_panel = NavigationPanel()
+      nav_width = min(560, content.width * 0.42)
+      self._nav_panel.render(rl.Rectangle(content.x + content.width - nav_width, content.y, nav_width, content.height))
+      content = rl.Rectangle(content.x, content.y, content.width - nav_width - SPACING, content.height)
+    self._render_welcome(content)
+
+  def _render_welcome(self, content):
     # Display banner + logo + welcome text centered in content area (3xl style)
     font = gui_app.high_res_text_font(FontWeight.BOLD)
     tag_font = gui_app.high_res_text_font(FontWeight.NORMAL)
@@ -192,8 +206,8 @@ class HomeLayout(Widget):
     gap1 = 50   # logo -> title
     gap2 = 24   # title -> tagline
 
-    cx = self.content_rect.x + self.content_rect.width / 2
-    cy = self.content_rect.y + self.content_rect.height / 2
+    cx = content.x + content.width / 2
+    cy = content.y + content.height / 2
 
     total_h = logo_h + gap1 + text_size.y + gap2 + tag_size.y + gap_b + banner_h
     start_y = int(cy - total_h / 2)

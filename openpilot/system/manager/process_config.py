@@ -35,7 +35,7 @@ def ublox(started: bool, params: Params, CP: car.CarParams) -> bool:
   use_ublox = ublox_available()
   if use_ublox != params.get_bool("UbloxAvailable"):
     params.put_bool("UbloxAvailable", use_ublox, block=True)
-  return started and use_ublox
+  return (started or nav_preroute(params)) and use_ublox
 
 def joystick(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("JoystickDebugMode")
@@ -52,8 +52,12 @@ def lat_maneuver(started: bool, params: Params, CP: car.CarParams) -> bool:
 def not_long_maneuver(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and not params.get_bool("LongitudinalManeuverMode")
 
+def nav_preroute(params: Params) -> bool:
+  """snjvirtual/sp: Navigation (Alpha) on and a destination set: GPS runs while parked so navd can route before driving."""
+  return params.get_bool("NavigationEnabled") and params.get("NavDestination") is not None
+
 def qcomgps(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return started and not ublox_available()
+  return (started or nav_preroute(params)) and not ublox_available()
 
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
@@ -120,7 +124,8 @@ procs = [
   # snjvirtual/sp: Mr-One's phone_navi replaced by NavAlpha (navd + Nav2Pilot waypoints/Mapbox token) and the local
   # destination page; both publish navInstruction/navRoute, so only one may run.
   # PythonProcess("phone_navi", "openpilot.selfdrive.phone_navi.agent", always_run),
-  PythonProcess("navd", "openpilot.sunnypilot.navd.navd", navigation),
+  PythonProcess("navd", "openpilot.sunnypilot.navd.navd", navigation_offroad_too),  # routes before driving too
+  PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", navigation_offroad_too),  # map image via Mapbox
   PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too),
   #PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),  # disabled
 
