@@ -171,3 +171,14 @@ def test_language_refused_is_retried_and_errors_are_reported(navd, monkeypatch):
   e2.update()
   s = status(tmp)
   assert s["state"] == "error" and "401" in s["detail"] and "Invalid Token" in s["detail"] and "pk." not in s["detail"]
+
+
+def test_gps_wait_says_why(navd):
+  m, _ = navd
+  sm = FakeSM(m.GPS_SERVICES)
+  assert m.gps_wait_detail(sm, now=10.) == "no GPS receiver is sending data"
+  sm.data["gpsLocationExternal"] = Msg(hasFix=False, satelliteCount=4)
+  sm.recv_time["gpsLocationExternal"] = 9.5
+  assert m.gps_wait_detail(sm, now=10.).startswith("u-blox sees 4 satellites")
+  sm.data["gpsLocationExternal"] = Msg(hasFix=False, satelliteCount=0)
+  assert m.gps_wait_detail(sm, now=10.).startswith("u-blox has no fix yet")

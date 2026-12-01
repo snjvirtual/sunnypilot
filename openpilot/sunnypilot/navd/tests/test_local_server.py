@@ -278,3 +278,16 @@ def test_token_is_checked_with_mapbox_and_an_empty_save_keeps_it(monkeypatch, tm
     assert _post(port, "/api/token_remove", {}, cookie)[0] == 200 and not (tmp_path / "MapboxToken").exists()
   finally:
     server.shutdown()
+
+
+def test_assistnow_token_is_saved_as_the_param_pigeond_reads(monkeypatch, tmp_path):
+  server, port = _server(monkeypatch, tmp_path)
+  try:
+    _, _, cookie = _post(port, "/api/status", {"pin": "123456"})
+    assert _post(port, "/api/assistnow", {"token": "bad token!"}, cookie)[0] == 400
+    status, j, _ = _post(port, "/api/assistnow", {"token": "AbCdEfGhIjKlMnOpQrStUv"}, cookie)
+    assert status == 200 and ls.Handler.params.store["AssistNowToken"] == "AbCdEfGhIjKlMnOpQrStUv"
+    assert _post(port, "/api/assistnow", {"token": ""}, cookie)[0] == 200 and "AssistNowToken" not in ls.Handler.params.store
+    assert _post(port, "/api/assistnow", {"token": "AbCdEfGhIjKlMnOpQrStUv"})[0] == 403  # needs a login
+  finally:
+    server.shutdown()

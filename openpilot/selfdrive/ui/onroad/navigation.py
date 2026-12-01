@@ -110,8 +110,10 @@ class NavigationPanel(Widget):
       lines = ((instruction.maneuverPrimaryText or '', 30, rl.WHITE, FontWeight.BOLD),
                (instruction.maneuverSecondaryText or '', 24, self._muted, FontWeight.MEDIUM))
     else:
+      status, _, detail = self._nav_status().partition(': ')
       lines = (('Navigation (Alpha)', 26, self._accent, FontWeight.BOLD),
-               (self._nav_status(), 22, rl.WHITE, FontWeight.MEDIUM),
+               (status, 22, rl.WHITE, FontWeight.MEDIUM),
+               (detail[:60], 18, self._muted, FontWeight.MEDIUM),  # the reason, e.g. "u-blox sees 4 satellites ..."
                (f'Set one at {self._page_address()}', 20, self._muted, FontWeight.MEDIUM),
                (f'PIN {self._nav_pin()}' if self._nav_pin() else '', 22, self._accent, FontWeight.BOLD))
     y = rect.y + 12

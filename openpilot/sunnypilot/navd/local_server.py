@@ -13,6 +13,7 @@ the first time the PIN is right (one year, so the phone stays signed in):
   POST /api/clear | /api/status | /api/logout
   POST /api/token        {"token": "pk.xxx"}: checked with Mapbox, then saved; "" tests the saved one
   POST /api/token_remove
+  POST /api/assistnow    {"token": "<u-blox AssistNow token>" or ""}: the AssistNowToken param pigeond uses
   POST /api/pin          {"pin": "<current>", "new_pin": "4-8 digits"}   the user's own fixed PIN; signs other phones out
   POST /api/places | /api/place_save {"name", "text"} | /api/place_delete {"slug"} | /api/place_go {"slug"}
   POST /api/shortcut_reset   new key: the old shortcut links stop working
@@ -354,6 +355,10 @@ kept on the device and never shown again in full: the status line above shows it
 field to test the saved token.</small>
 <input id="token" autocomplete="off" placeholder="pk.… (empty: test the saved token)"><button class="alt" onclick="send('token')">Save / test token</button>
 <button class="alt" onclick="if(confirm('Remove the saved Mapbox token?'))send('token_remove')">Remove token</button></fieldset>
+<fieldset><legend>GPS assistance (optional)</legend><small>A u-blox AssistNow token lets the GPS find its position in
+seconds instead of minutes. Without one it still works, just slower on a cold start.</small>
+<input id="assist" autocomplete="off" placeholder="u-blox AssistNow token (empty: remove)">
+<button class="alt" onclick="send('assistnow')">Save AssistNow token</button></fieldset>
 <fieldset><legend>PIN</legend><small>Choose your own fixed PIN (4-8 digits). Other phones are signed out.</small>
 <input id="curpin" inputmode="numeric" autocomplete="current-password" placeholder="Current PIN">
 <input id="newpin" inputmode="numeric" autocomplete="new-password" placeholder="New PIN">
@@ -369,6 +374,7 @@ async function api(kind,extra){const body=Object.assign({},extra||{});if($('pin'
 async function send(kind,extra){const m=$('msg');m.textContent='…';extra=extra||{};
   if(kind==='destination')extra.text=$('text').value;if(kind==='token')extra.token=$('token').value.trim();
   if(kind==='pin'){extra.new_pin=$('newpin').value.trim();extra.pin=$('curpin').value.trim()}
+  if(kind==='assistnow')extra.token=$('assist').value.trim();
   try{const [code,j]=await api(kind,extra);m.textContent=j.success?(j.message||'Done'):(j.error||'Failed');
     if(j.success){try{localStorage.setItem('navpin',kind==='pin'?extra.new_pin:$('pin').value)}catch(e){}
       if(kind==='pin'){$('pin').value=extra.new_pin;$('newpin').value='';$('curpin').value=''}}
@@ -596,6 +602,22 @@ class Handler(BaseHTTPRequestHandler):
         self._json(500, {"success": 0, "error": f"Couldn't save the token on the device: {e}"}, cookie)
         return
       reply(f"Token …{token[-4:]} saved. {message}")
+    elif path == "/api/assistnow":
+      # u-blox AssistNow token: pigeond downloads the satellite data straight from u-blox with it (fix in seconds
+      # instead of a cold start); without one it tries comma's AGPS proxy, which this device can't use
+      token = str(data.get("token", "")).strip()
+      if token and not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", token):
+        self._json(400, {"success": 0, "error": "That doesn't look like a u-blox AssistNow token"}, cookie)
+        return
+      try:
+        if token:
+          self.params.put("AssistNowToken", token)
+        else:
+          self.params.remove("AssistNowToken")
+      except Exception as e:
+        self._json(500, {"success": 0, "error": f"Couldn't save it on the device: {type(e).__name__}"}, cookie)
+        return
+      reply("AssistNow token saved: the GPS uses it on its next download" if token else "AssistNow token removed")
     elif path == "/api/token_remove":
       remove_mapbox_token(self.params)
       reply("Token removed")

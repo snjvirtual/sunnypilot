@@ -64,6 +64,24 @@ def latest_gps(sm, now: float | None = None):
   return (best, sm[best]) if best else (None, None)
 
 
+GPS_NAMES = {'gpsLocationSP': 'fused GPS', 'gpsLocationExternal': 'u-blox', 'gpsLocation': 'Qualcomm GPS'}
+
+
+def gps_wait_detail(sm, now: float | None = None) -> str:
+  """Why there is no fix: no receiver sending at all (its daemon not running, or no GPS hardware), or which receiver
+  is talking and how many satellites it sees."""
+  now = time.monotonic() if now is None else now
+  talking = [s for s in GPS_SERVICES if s in sm.data and 0 <= now - sm.recv_time[s] < 5]
+  if not talking:
+    return "no GPS receiver is sending data"
+  parts = []
+  for s in talking:
+    count = getattr(sm[s], 'satelliteCount', 0)
+    parts.append(f"{GPS_NAMES.get(s, s)} sees {count} satellite{'s' if count != 1 else ''}" if count else
+                 f"{GPS_NAMES.get(s, s)} has no fix yet")
+  return ", ".join(parts) + " (needs open sky; a cold start can take minutes)"
+
+
 def mapbox_error(resp) -> str:
   """'<status> <Mapbox message>' without the request URL (it holds the token)."""
   try:
@@ -123,7 +141,7 @@ class RouteEngineSP(RouteEngine):
     if self.params.get(DESTINATION_PARAM) is None:
       self.set_status("idle")
     elif self.last_position is None:
-      self.set_status("no_gps")
+      self.set_status("no_gps", gps_wait_detail(self.sm))
     elif self.route is not None and self.status and self.status[0] in ("routing", "requesting"):
       self.set_status("routing", self.status[1])
     elif self.status is not None:
