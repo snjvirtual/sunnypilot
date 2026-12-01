@@ -559,7 +559,16 @@ struct SpeedVisionSP @0xc2243c65e0340384 {
   rawSignRoad @18 :Text;
 }
 
-struct CustomReserved12 @0x9ccdc8676701b412 {
+# snjvirtual/sp: the speed camera ahead that applies to the car (speedcamd, Taiwan data.gov.tw 7320).
+struct SpeedCameraSP @0x9ccdc8676701b412 {
+  active @0 :Bool;          # an applicable camera is ahead
+  distance @1 :Float32;     # m
+  limitKmh @2 :Float32;
+  overLimit @3 :Bool;       # speed > limit + margin
+  beepCounter @4 :UInt32;   # increments each time the beeper should play the speed-camera tune
+  kind @5 :Text;            # "fixed" or "average" (average-speed zone)
+  address @6 :Text;
+  dataAgeDays @7 :Float32;  # age of the stored camera list, -1 without one
 }
 
 struct CustomReserved13 @0xcd96dafb67a082d0 {

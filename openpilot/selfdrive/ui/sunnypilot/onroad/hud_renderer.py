@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiRen
 from openpilot.selfdrive.ui.sunnypilot.onroad.road_name import RoadNameRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.rocket_fuel import RocketFuel
 from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
+from openpilot.selfdrive.ui.sunnypilot.onroad.speed_camera import SpeedCameraRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.smart_cruise_control import SmartCruiseControlRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators import BlindSpotIndicators
 from openpilot.selfdrive.ui.sunnypilot.onroad.turn_signal import TurnSignalController
@@ -33,6 +34,7 @@ class HudRendererSP(HudRenderer):
     self.road_name_renderer = RoadNameRenderer()
     self.rocket_fuel = RocketFuel()
     self.speed_limit_renderer = SpeedLimitRenderer()
+    self.speed_camera_renderer = SpeedCameraRenderer()  # snjvirtual/sp
     self.smart_cruise_control_renderer = SmartCruiseControlRenderer()
     self.turn_signal_controller = TurnSignalController()
     self.blind_spot_indicators = BlindSpotIndicators()
@@ -143,8 +145,8 @@ class HudRendererSP(HudRenderer):
 
     self.developer_ui.render(rect)
     self.road_name_renderer.render(rect)
-    # speed limit sign hidden on the onroad view (user request)
-    # self.speed_limit_renderer.render(rect)
+    self.speed_limit_renderer.render(rect)  # snjvirtual/sp: shown again (Mr-One hid it in 0efac0f)
+    self.speed_camera_renderer.render(rect)  # snjvirtual/sp: blue speed-camera badge
     self.smart_cruise_control_renderer.render(rect)
     self.blind_spot_indicators.render(rect)
     self.turn_signal_controller.render(rect)

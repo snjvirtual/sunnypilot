@@ -24,6 +24,9 @@ ALERTS: dict[str, tuple[str, str, bool, list[tuple[float, float]]]] = {
   "promptRepeat": ("Repeating Prompt", "Prompts that repeat until acted on.", True, [(0.01, 0.01)] * 3),
   "promptDistracted": ("Attention Prompt", "Driver attention prompts (steering-wheel touch reminders).", True,
                        [(0.01, 0.01)] * 3),
+  # ~2 s tune: three short beeps, a pause, one long beep
+  "speedCamera": ("Speed Camera", "A speed camera on your road is ahead and you're over its limit by more than the margin.",
+                  True, [(0.12, 0.12), (0.12, 0.12), (0.12, 0.35), (0.8, 0.0)]),
 }
 
 

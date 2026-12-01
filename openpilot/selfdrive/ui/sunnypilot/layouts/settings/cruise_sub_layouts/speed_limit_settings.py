@@ -17,6 +17,7 @@ from openpilot.system.ui.sunnypilot.widgets import get_highlighted_description
 from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp, option_item_sp, simple_button_item_sp, LineSeparatorSP, \
   toggle_item_sp
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.vision_slot import set_vision_assist_opt_in, vision_assist_opt_in
+from openpilot.sunnypilot.speedcam import data as speedcam_data, settings as speedcam_settings
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.network import NavButton
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -74,6 +75,13 @@ class SpeedLimitSettingsLayout(Widget):
       initial_state=vision_assist_opt_in(),
       callback=set_vision_assist_opt_in,
     )
+    # snjvirtual/sp: Taiwan speed-camera warnings (beeper tune + blue icon), data from data.gov.tw (monthly)
+    self._speed_camera = toggle_item_sp(
+      title=lambda: tr("Speed Camera Warnings"),
+      description=self._speed_camera_description,
+      initial_state=speedcam_settings.enabled(),
+      callback=speedcam_settings.set_enabled,
+    )
     self._source_button = simple_button_item_sp(
       button_text=lambda: tr("Customize Source"),
       button_width=720,
@@ -100,6 +108,7 @@ class SpeedLimitSettingsLayout(Widget):
     items = [
       self._speed_limit_mode,
       self._vision_assist,
+      self._speed_camera,
       LineSeparatorSP(40),
       self._source_button,
       LineSeparatorSP(40),
@@ -112,6 +121,22 @@ class SpeedLimitSettingsLayout(Widget):
     self._current_panel = panel
     if panel == PanelType.POLICY:
       self._policy_layout.show_event()
+
+  _speedcam_info = ("", -1e9)
+
+  @classmethod
+  def _speed_camera_description(cls):
+    import time
+    text, read_at = cls._speedcam_info
+    if time.monotonic() - read_at > 10.0:  # the camera list is ~0.5 MB: don't parse it every frame
+      stored = speedcam_data.load()
+      text = (tr("Camera list: {} cameras, {} days old (updated monthly while parked online).").format(
+                stored.get("count", 0), int((time.time() - float(stored.get("fetched", 0))) / 86400))
+              if stored else tr("Camera list not downloaded yet: it downloads while parked with internet."))
+      cls._speedcam_info = (text, time.monotonic())
+    info = text
+    return tr("Beep and show a blue camera icon when a speed camera on your road and direction is ahead and you are "
+              "more than {} km/h over its limit. ").format(speedcam_settings.margin_kmh()) + info
 
   @staticmethod
   def _get_mode_description():
@@ -167,6 +192,7 @@ class SpeedLimitSettingsLayout(Widget):
       self._speed_limit_mode.action_item.set_enabled_buttons(None)
 
     self._vision_assist.action_item.set_state(vision_assist_opt_in())
+    self._speed_camera.action_item.set_state(speedcam_settings.enabled())
 
     offset_type = ui_state.params.get("SpeedLimitOffsetType", return_default=True)
     self._speed_limit_value_offset.set_visible(offset_type != int(SpeedLimitOffsetType.off))

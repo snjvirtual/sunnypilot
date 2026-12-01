@@ -184,6 +184,10 @@ procs += [
   # snjvirtual/sp: speed limits read on the road camera (cristianku/openpilot speedvisiond)
   PythonProcess("speedvisiond", "openpilot.sunnypilot.speed_limits.speedvisiond", and_(only_onroad, speed_vision)),
   PythonProcess("speed_limits_warmup", "openpilot.sunnypilot.speed_limits.warmup", and_(only_offroad, speed_vision)),
+
+  # snjvirtual/sp: Taiwan speed-camera warnings (data.gov.tw 7320): monthly list update offroad, detection onroad
+  PythonProcess("speedcam_updater", "openpilot.sunnypilot.speedcam.updater", only_offroad),
+  PythonProcess("speedcamd", "openpilot.sunnypilot.speedcam.speedcamd", only_onroad),
 ]
 
 if os.path.exists("../../third_party/copyparty/copyparty-sfx.py"):

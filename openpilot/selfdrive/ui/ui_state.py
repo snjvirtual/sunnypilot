@@ -72,6 +72,7 @@ class UIState(UIStateSP):
         "gpsLocationExternal",
         "gpsLocation",
         "navInstruction",
+        "speedCameraSP",
         "carOutput",
         "carControl",
         "vehicleParameters",

@@ -22,6 +22,7 @@ class Beepd:
     self.params = Params()
     self._settings = beep_settings.load()
     self._settings_read_at = time.monotonic()
+    self._speedcam_counter = None
     self.enable_gpio()
     #self.startup_beep()
 
@@ -90,6 +91,14 @@ class Beepd:
     if name:
       self.dispatch_beep(lambda: self.play(name, force=True))
 
+  def check_speed_camera(self, sm):
+    """snjvirtual/sp: speedcamd raises speedCameraSP.beepCounter when the speed-camera tune should play."""
+    if sm.updated['speedCameraSP']:
+      counter = sm['speedCameraSP'].beepCounter
+      if self._speedcam_counter is not None and counter > self._speedcam_counter and self._alert_enabled("speedCamera"):
+        self.dispatch_beep(lambda: self.play("speedCamera"))
+      self._speedcam_counter = counter
+
   def get_audible_alert(self, sm):
     if sm.updated['selfdriveState']:
       new_alert = sm['selfdriveState'].alertSound.raw
@@ -120,13 +129,14 @@ class Beepd:
     if test:
       threading.Thread(target=self.test_beepd_thread, daemon=True).start()
 
-    sm = messaging.SubMaster(['selfdriveState'])
+    sm = messaging.SubMaster(['selfdriveState', 'speedCameraSP'])
     rk = Ratekeeper(20)
 
     while True:
       sm.update(0)
       self.get_audible_alert(sm)
       self.check_test_request()
+      self.check_speed_camera(sm)
       rk.keep_time()
 
 def main():
