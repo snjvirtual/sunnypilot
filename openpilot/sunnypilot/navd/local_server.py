@@ -29,6 +29,7 @@ import math
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 import urllib.parse
@@ -203,6 +204,13 @@ def _write_private(path: Path, text: str) -> None:
   os.replace(tmp, path)
 
 
+def device_hostname() -> str:
+  """The device's name (comma-<serial>): avahi announces <name>.local, which stays the same when the phone's hotspot
+  gives the device another address. '' when the name isn't a plain DNS label."""
+  name = socket.gethostname().strip().lower()
+  return name if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name) else ""
+
+
 def slugify(name: str) -> str:
   return re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")[:24]
 
@@ -330,7 +338,8 @@ ol{padding-left:1.2em}
 <input id="pname" placeholder="Name, e.g. Home or Work" maxlength="40">
 <button class="alt" onclick="savePlace()">Save the place in the box above</button>
 <div id="howto" hidden><p><b>Shortcut for <span id="hname"></span></b>: this link sets it as the destination. It was copied:</p>
-<code id="hlink"></code><ol>
+<code id="hlink"></code><div id="halt" hidden><small>If the shortcut doesn't open the page, use this one, by the
+device's current address, instead: </small><code id="hlink2"></code></div><ol>
 <li><b>Home Screen icon</b>: open the link in Safari, tap Share, then <i>Add to Home Screen</i>.</li>
 <li><b>Siri or the Shortcuts app</b>: Shortcuts, +, add the action <i>Open URLs</i>, paste the link, name it
 (e.g. <i>Drive <span id="hname2"></span></i>). Siri then runs it by that name.</li></ol>
@@ -345,7 +354,7 @@ else; "New shortcut links" disables all old ones.</small></div>
 <input id="newpin" inputmode="numeric" autocomplete="new-password" placeholder="New PIN">
 <button class="alt" onclick="send('pin')">Change PIN</button></fieldset>
 <script>
-const $=id=>document.getElementById(id);let key='';
+const $=id=>document.getElementById(id);let key='',host='';
 try{$('pin').value=localStorage.getItem('navpin')||''}catch(e){}
 function esc(t){const d=document.createElement('div');d.textContent=t;return d.innerHTML}
 function signedIn(on){$('login').hidden=on;$('signed').hidden=!on}
@@ -360,11 +369,12 @@ async function send(kind,extra){const m=$('msg');m.textContent='…';extra=extra
       if(kind==='pin'){$('pin').value=extra.new_pin;$('newpin').value='';$('curpin').value=''}}
     if(kind==='logout'){signedIn(false);return}
     if(code===403){if(kind!=='pin')signedIn(false);return}
-    signedIn(true);if(j.status)$('status').innerHTML='<small>'+j.status+'</small>';
-    if(j.places)showPlaces(j.places,j.key);else loadPlaces()}
+    signedIn(true);if(j.hostname!==undefined)host=j.hostname;if(j.status)$('status').innerHTML='<small>'+j.status+'</small>';
+    if(j.places)showPlaces(j.places,j.key,j.hostname);else loadPlaces()}
   catch(e){m.textContent='Device not reachable'}}
-function link(slug){return location.origin+'/go/'+encodeURIComponent(slug)+'?k='+encodeURIComponent(key)}
-function showPlaces(places,k){key=k||key;const box=$('places');
+function link(slug,origin){return (origin||location.origin)+'/go/'+encodeURIComponent(slug)+'?k='+encodeURIComponent(key)}
+function byName(){return host?'http://'+host+'.local'+(location.port?':'+location.port:''):''}
+function showPlaces(places,k,h){key=k||key;if(h!==undefined)host=h;const box=$('places');
   if(!places.length){box.innerHTML='<small>No saved places yet: paste a link above, name it and save.</small>';return}
   box.innerHTML=places.map(p=>'<div class="place"><b>'+esc(p.name)+'</b><button data-go="'+esc(p.slug)+'">Go</button>'+
     '<button class="alt" data-sc="'+esc(p.slug)+'" data-name="'+esc(p.name)+'">Shortcut</button>'+
@@ -372,12 +382,13 @@ function showPlaces(places,k){key=k||key;const box=$('places');
 $('places').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.go)send('place_go',{slug:b.dataset.go});
   if(b.dataset.del&&confirm('Delete this place?'))send('place_delete',{slug:b.dataset.del});
-  if(b.dataset.sc){const url=link(b.dataset.sc);$('hlink').textContent=url;$('hname').textContent=b.dataset.name;
+  if(b.dataset.sc){const named=byName(),url=named&&location.hostname!==host+'.local'?link(b.dataset.sc,named):link(b.dataset.sc);
+    $('hlink').textContent=url;$('halt').hidden=url===link(b.dataset.sc);$('hlink2').textContent=link(b.dataset.sc);$('hname').textContent=b.dataset.name;
     $('hname2').textContent=b.dataset.name;$('howto').hidden=false;
     try{navigator.clipboard.writeText(url).catch(()=>{})}catch(err){}$('howto').scrollIntoView({behavior:'smooth'})}});
 function savePlace(){const name=$('pname').value.trim();if(!name){$('msg').textContent='Give the place a name';return}
   send('place_save',{name:name,text:$('text').value})}
-async function loadPlaces(){try{const [code,j]=await api('places');if(code===200){signedIn(true);showPlaces(j.places,j.key);
+async function loadPlaces(){try{const [code,j]=await api('places');if(code===200){signedIn(true);showPlaces(j.places,j.key,j.hostname);
   if(j.status)$('status').innerHTML='<small>'+j.status+'</small>'}else signedIn(false)}catch(e){}}
 loadPlaces();
 </script></body></html>"""
@@ -522,7 +533,8 @@ class Handler(BaseHTTPRequestHandler):
       return
 
     def reply(message: str, **extra):
-      self._json(200, {"success": 1, "message": message, "status": self._status(), **extra}, cookie)
+      self._json(200, {"success": 1, "message": message, "status": self._status(), "hostname": device_hostname(), **extra},
+                 cookie)
 
     if path == "/api/destination":
       destination, error = parse_route(str(data.get("text", "")))
