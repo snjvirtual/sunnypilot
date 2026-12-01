@@ -28,6 +28,9 @@ Settings → Visuals → **Alert Beeper** opens a page: the master switch plus o
 ## 5. Offline check on recorded drives (PC)
 `tools/speed_limits_eval.py --drives <realdata folder> --out <dir>` runs SignNet + the classifier (onnxruntime, same preprocessing as the device) over each `fcamera.hevc` at 5 fps. It writes `readings.csv`, `limits.csv` (rule-based confirmation), `summary.txt` and sign crops sorted by predicted class (`crops/`) for review or labelling. Needs `pip install numpy onnxruntime pillow`, ffmpeg, and `git submodule update --init` for the models.
 
+## Camera speed-limit plausibility filter
+The Swiss-trained sign model misreads Taiwan signs (90 as 20/30/50/60, 110 as 100/120, freeway LED 90s). Before the camera limit reaches the resolver (`vision_slot.plausible_vision_limit`) it is dropped (no camera limit, never a lower one) when: in Taiwan, the value isn't one Taiwan signs (20-110 in tens); or, above 50 km/h, it is more than 40 km/h under the current speed. The car's own limit and map limits are never filtered. Until a Taiwan-trained model exists, keep "Use Camera Limits for Assist" off.
+
 ## Tests (run off-device)
 ```bash
 python -m pytest -q -o addopts='' openpilot/sunnypilot/speed_limits/tests \
