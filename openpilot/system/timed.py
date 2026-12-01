@@ -5,7 +5,8 @@ import time
 from typing import NoReturn
 
 import openpilot.cereal.messaging as messaging
-from openpilot.common.time_helpers import min_date, MAX_DATE, system_time_valid
+from openpilot.common.time_helpers import min_date, MAX_DATE, system_time_valid, system_time_trusted, GPS_TIME_FLAG, \
+  LAST_TIME_FILE
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.gps import get_gps_location_service
@@ -24,6 +25,17 @@ def set_time(new_time):
     cloudlog.exception("timed.failed_setting_time")
 
 
+def save_last_time() -> None:
+  """snjvirtual/sunnypilot: the last trusted time, restored by launch_env.sh at the next boot (no battery clock)."""
+  try:
+    LAST_TIME_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = LAST_TIME_FILE.with_suffix(".tmp")
+    tmp.write_text(str(int(time.time())))
+    tmp.replace(LAST_TIME_FILE)
+  except OSError:
+    cloudlog.exception("timed.failed_saving_time")
+
+
 def main() -> NoReturn:
   """
     timed has two responsibilities:
@@ -38,8 +50,12 @@ def main() -> NoReturn:
 
   pm = messaging.PubMaster(['clocks'])
   sm = messaging.SubMaster([gps_location_service])
+  last_save = float('-inf')
   while True:
     sm.update(1000)
+    if system_time_trusted() and time.monotonic() - last_save > 600:
+      save_last_time()
+      last_save = time.monotonic()
 
     msg = messaging.new_message('clocks')
     msg.valid = system_time_valid()
@@ -56,6 +72,10 @@ def main() -> NoReturn:
       continue
 
     set_time(gps_time)
+    try:
+      GPS_TIME_FLAG.touch()  # snjvirtual/sunnypilot: the clock is now trustworthy (pigeond may send it to the u-blox)
+    except OSError:
+      pass
     time.sleep(10)
 
 if __name__ == "__main__":

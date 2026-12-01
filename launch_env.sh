@@ -37,3 +37,13 @@ if [ "$(date +%Y%m%d)" -lt 20261009 ]; then
   sudo date -s "2026-10-09 12:00:00" >/dev/null 2>&1
   printf 'seeded %s (was earlier than 2026-10-09)\n' "$(date -Is)" >> /data/time_seed.log 2>/dev/null
 fi
+# snjvirtual/sunnypilot: better, the last trusted time timed saved (off only by how long the device was unpowered).
+# Still only a guess: pigeond doesn't tell it to the u-blox until NTP or a GPS fix confirms the clock.
+LAST_TIME="$(cat /data/params_extra/LastKnownTime 2>/dev/null)"
+case "$LAST_TIME" in
+  ''|*[!0-9]*) ;;
+  *) if [ "$LAST_TIME" -gt "$(date +%s)" ]; then
+       sudo date -s "@$LAST_TIME" >/dev/null 2>&1
+       printf 'restored %s (last saved time)\n' "$(date -Is)" >> /data/time_seed.log 2>/dev/null
+     fi ;;
+esac

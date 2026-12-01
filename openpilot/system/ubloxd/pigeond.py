@@ -10,7 +10,7 @@ from datetime import datetime, UTC
 
 from openpilot.cereal import log, messaging
 from openpilot.common.api import Api
-from openpilot.common.time_helpers import system_time_valid
+from openpilot.common.time_helpers import system_time_trusted, system_time_valid
 from openpilot.common.params import Params
 from openpilot.common.serial import Serial
 from openpilot.common.swaglog import cloudlog
@@ -149,7 +149,8 @@ class TTYPigeon:
     return False
 
 def send_time(pigeon: TTYPigeon) -> None:
-  if not system_time_valid():
+  if not system_time_trusted():  # snjvirtual/sunnypilot: a seeded clock is "valid" but can be weeks off
+    cloudlog.warning("System time not synced (NTP or GPS): not sent to ublox")
     return
 
   cloudlog.warning("Sending current time to ublox")
@@ -200,7 +201,9 @@ def send_position(pigeon: TTYPigeon) -> None:
 
   with log.Event.from_bytes(position) as evt:
     gps = evt.gpsLocationExternal
-    if datetime.now(UTC).timestamp() - gps.unixTimestampMillis / 1000 > 7 * 24 * 3600:
+    # the age check needs a trusted clock; without one the position is still sent (it doesn't depend on the time,
+    # and its 100 km accuracy covers a car that hasn't been driven far since)
+    if system_time_trusted() and datetime.now(UTC).timestamp() - gps.unixTimestampMillis / 1000 > 7 * 24 * 3600:
       return
     cloudlog.warning("Sending last position to ublox")
 
@@ -302,12 +305,11 @@ def init(pigeon: TTYPigeon) -> None:
   init_baudrate(pigeon)
   init_pigeon(pigeon)
 
-  if system_time_valid():
-    try:
-      send_time(pigeon)
-      send_position(pigeon)
-    except Exception:
-      cloudlog.exception("failed to send time and position to ublox")
+  try:
+    send_time(pigeon)  # only with a trusted clock (see send_time)
+    send_position(pigeon)
+  except Exception:
+    cloudlog.exception("failed to send time and position to ublox")
 
 def run_receiving(duration: int = 0):
   pm = messaging.PubMaster(['ubloxRaw'])
