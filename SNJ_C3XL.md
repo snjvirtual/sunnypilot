@@ -1,4 +1,4 @@
-# snjvirtual/sp: C3XL experimental branch `c3xl-dev-vision`
+# snjvirtual/sunnypilot (formerly snjvirtual/sp): C3XL experimental branch `c3xl-dev-vision`
 
 Based on Mr-One `c3xl-dev` (prebuilt) plus `c3xl-dev` (OSM and Cruise speed-limit menus restored). Python-only changes, so no rebuild is needed. For private experimentation.
 

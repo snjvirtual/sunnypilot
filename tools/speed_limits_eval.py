@@ -15,7 +15,7 @@ vision.py), but with onnxruntime on a PC instead of tinygrad on the device, over
 
 Usage (Windows: Git Bash or PowerShell; needs ffmpeg on PATH):
   pip install numpy onnxruntime pillow
-  git clone -b c3xl-dev-vision --recurse-submodules https://github.com/snjvirtual/sp.git   (or: git submodule update --init)
+  git clone -b c3xl-dev-vision --recurse-submodules https://github.com/snjvirtual/sunnypilot.git   (or: git submodule update --init)
   python sp/tools/speed_limits_eval.py --drives %USERPROFILE%/c3xl_drives/realdata --out eval_out [--route 00000176--a16915ac07]
 """
 import argparse
