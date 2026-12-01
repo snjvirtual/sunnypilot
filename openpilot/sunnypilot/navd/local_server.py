@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
 """
-snjvirtual/sp: local "set destination" page for NavAlpha (navd), for a C3XL with no comma/sunnylink cloud path.
+snjvirtual/sunnypilot: local "set destination" page for NavAlpha (navd), for a C3XL with no comma/sunnylink cloud path.
 
 Open http://<device IP>:8099 from a phone on the same network (home Wi-Fi or the phone's hotspot), enter the PIN,
 paste coordinates or a Google / Apple Maps link (short links too), and press Go. Several lines = waypoints in order,
 the last line is the destination. It writes the NavDestination param exactly like Nav2Pilot's setNavRoute
 (openpilot/sunnypilot/navd/athena.py), so navd routes it the same way, with the Mapbox token if one is saved.
 
-JSON API (for an iOS Shortcut / Android share action):
+JSON API (for an iOS Shortcut / Android share action). Each call takes the PIN, or the login cookie the page gets
+the first time the PIN is right (one year, so the phone stays signed in):
   POST /api/destination  {"pin": "123456", "text": "<link or 'lat, lon', one per line>"}
-  POST /api/clear        {"pin": "123456"}
-  POST /api/token        {"pin": "123456", "token": "pk.xxx" or ""}
-  POST /api/status       {"pin": "123456"}
+  POST /api/clear | /api/status | /api/logout
+  POST /api/token        {"token": "pk.xxx" or ""}
+  POST /api/pin          {"pin": "<current>", "new_pin": "4-8 digits"}   the user's own fixed PIN; signs other phones out
+  POST /api/places | /api/place_save {"name", "text"} | /api/place_delete {"slug"} | /api/place_go {"slug"}
+  POST /api/shortcut_reset   new key: the old shortcut links stop working
+  GET  /go/<place>?k=<key>   sets a saved place as the destination: the link an iOS Shortcut or a Home Screen icon opens
 
-The PIN is generated on first start and kept in /data/params_extra/NavLocalPin (shown on the onroad navigation panel).
-Plain HTTP on the device's networks: anyone without the PIN gets 403; 5 wrong PINs lock that client out for 60 s.
+The PIN is fixed: generated once (or chosen on the page) and kept in /data/params_extra/NavLocalPin (shown on the
+navigation panel and in Developer settings); nothing rotates it. Plain HTTP on the device's networks: anyone without
+the PIN, a login or a place key gets 403; 5 wrong PINs or keys lock that client out for 60 s.
 """
+import hashlib
 import hmac
 import html
 import json
@@ -26,6 +32,7 @@ import secrets
 import threading
 import time
 import urllib.parse
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -35,6 +42,11 @@ from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, MAX_WAYPOINTS
 
 PORT = int(os.environ.get("NAV_LOCAL_PORT", "8099"))
 PIN_FILE = EXTRA_PARAMS_DIR / "NavLocalPin"
+STORE_FILE = EXTRA_PARAMS_DIR / "NavLocal.json"  # logins (hashed), saved places, the shortcut key
+SESSION_COOKIE = "navsession"
+SESSION_MAX_AGE = 365 * 24 * 3600
+MAX_SESSIONS = 20
+MAX_PLACES = 20
 MAX_BODY = 16 * 1024
 MAX_FAILURES = 5
 LOCKOUT_S = 60.0
@@ -166,17 +178,108 @@ def parse_route(text: str, resolver=resolve_short_link) -> tuple[dict | None, st
 def load_or_create_pin(path: Path = PIN_FILE) -> str:
   try:
     pin = path.read_text(encoding="utf-8").strip()
-    if re.fullmatch(r"\d{6}", pin):
+    if valid_pin(pin):
       return pin
   except OSError:
     pass
   pin = f"{secrets.randbelow(10**6):06d}"
-  path.parent.mkdir(parents=True, exist_ok=True)
-  tmp = path.with_suffix(".tmp")
-  tmp.write_text(pin, encoding="utf-8")
-  os.chmod(tmp, 0o600)  # the UI runs as the same user and shows it
-  os.replace(tmp, path)
+  save_pin(pin, path)
   return pin
+
+
+def valid_pin(pin) -> bool:
+  return isinstance(pin, str) and re.fullmatch(r"\d{4,8}", pin) is not None
+
+
+def save_pin(pin: str, path: Path = PIN_FILE) -> None:
+  _write_private(path, pin)
+
+
+def _write_private(path: Path, text: str) -> None:
+  path.parent.mkdir(parents=True, exist_ok=True)
+  tmp = path.with_suffix(path.suffix + ".tmp")
+  tmp.write_text(text, encoding="utf-8")
+  os.chmod(tmp, 0o600)  # the UI runs as the same user and shows the PIN
+  os.replace(tmp, path)
+
+
+def slugify(name: str) -> str:
+  return re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")[:24]
+
+
+class Store:
+  """Logins, saved places and the shortcut key, in one private JSON file. Logins are kept as SHA-256 of the cookie,
+  so the file never holds one."""
+  def __init__(self, path: Path = STORE_FILE):
+    self.path = path
+    self.lock = threading.Lock()
+    try:
+      data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+      data = {}
+    self.sessions: dict[str, float] = data.get("sessions", {}) if isinstance(data.get("sessions"), dict) else {}
+    self.places: dict[str, dict] = data.get("places", {}) if isinstance(data.get("places"), dict) else {}
+    self.key: str = data.get("key") if isinstance(data.get("key"), str) and len(data.get("key")) >= 16 else ""
+    if not self.key:
+      self.key = secrets.token_urlsafe(18)
+      self._save()
+
+  def _save(self) -> None:
+    _write_private(self.path, json.dumps({"sessions": self.sessions, "places": self.places, "key": self.key}))
+
+  @staticmethod
+  def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+  def new_session(self) -> str:
+    token = secrets.token_urlsafe(32)
+    with self.lock:
+      self.sessions[self._hash(token)] = time.time()
+      for old in sorted(self.sessions, key=self.sessions.get)[:-MAX_SESSIONS]:
+        self.sessions.pop(old)
+      self._save()
+    return token
+
+  def valid_session(self, token) -> bool:
+    if not isinstance(token, str) or not token:
+      return False
+    created = self.sessions.get(self._hash(token))
+    return created is not None and time.time() - created < SESSION_MAX_AGE
+
+  def end_session(self, token) -> None:
+    with self.lock:
+      if isinstance(token, str) and self.sessions.pop(self._hash(token), None) is not None:
+        self._save()
+
+  def end_all_sessions(self) -> None:
+    with self.lock:
+      self.sessions = {}
+      self._save()
+
+  def valid_key(self, candidate) -> bool:
+    return isinstance(candidate, str) and hmac.compare_digest(candidate.encode(), self.key.encode())
+
+  def reset_key(self) -> str:
+    with self.lock:
+      self.key = secrets.token_urlsafe(18)
+      self._save()
+    return self.key
+
+  def save_place(self, name: str, destination: dict) -> str:
+    slug = slugify(name)
+    with self.lock:
+      if slug not in self.places and len(self.places) >= MAX_PLACES:
+        raise ValueError(f"At most {MAX_PLACES} places")
+      self.places[slug] = {"name": name.strip()[:40], "destination": destination}
+      self._save()
+    return slug
+
+  def delete_place(self, slug: str) -> bool:
+    with self.lock:
+      if self.places.pop(slug, None) is None:
+        return False
+      self._save()
+    return True
 
 
 class Guard:
@@ -212,26 +315,78 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport"
 textarea,input,button{font-size:17px;width:100%;box-sizing:border-box;margin:6px 0;padding:10px;border-radius:10px;border:1px solid #8888}
 button{background:#1677ff;color:#fff;border:0;font-weight:600}button.alt{background:#8884;color:inherit}
 #msg{min-height:1.4em;font-weight:600}small{opacity:.7}fieldset{border:1px solid #8886;border-radius:12px;margin:14px 0}
+.place{display:grid;grid-template-columns:1fr auto auto auto;gap:6px;align-items:center}.place button{width:auto;padding:8px 12px}
+.place b{overflow:hidden;text-overflow:ellipsis}code{word-break:break-all;font-size:14px}[hidden]{display:none!important}
+ol{padding-left:1.2em}
 </style></head><body>
 <h2>C3XL navigation</h2>
-<input id="pin" inputmode="numeric" autocomplete="off" placeholder="PIN (shown on the device's navigation panel)">
+<div id="login"><input id="pin" inputmode="numeric" autocomplete="current-password" placeholder="PIN (shown on the device's navigation panel)">
+<small>The PIN is asked once: this phone then stays signed in.</small></div>
+<div id="signed" hidden><small>Signed in on this phone. <a href="#" onclick="send('logout');return false">Sign out</a></small></div>
 <textarea id="text" rows="4" placeholder="Paste a Google/Apple Maps link or 'lat, lon'.&#10;Several lines = waypoints, last line = destination."></textarea>
 <button onclick="send('destination')">Go</button><button class="alt" onclick="send('clear')">Clear destination</button>
 <div id="msg"></div><div id="status"><small>__STATUS__</small></div>
+<fieldset><legend>Saved places</legend><div id="places"><small>Sign in to see them.</small></div>
+<input id="pname" placeholder="Name, e.g. Home or Work" maxlength="40">
+<button class="alt" onclick="savePlace()">Save the place in the box above</button>
+<div id="howto" hidden><p><b>Shortcut for <span id="hname"></span></b>: this link sets it as the destination. It was copied:</p>
+<code id="hlink"></code><ol>
+<li><b>Home Screen icon</b>: open the link in Safari, tap Share, then <i>Add to Home Screen</i>.</li>
+<li><b>Siri or the Shortcuts app</b>: Shortcuts, +, add the action <i>Open URLs</i>, paste the link, name it
+(e.g. <i>Drive <span id="hname2"></span></i>). Siri then runs it by that name.</li></ol>
+<small>It works while the phone and the device are on the same network (the phone's hotspot). If the device gets
+another address there, make the shortcut again. Anyone with the link can set this place as the destination, nothing
+else; "New shortcut links" disables all old ones.</small></div>
+<button class="alt" onclick="if(confirm('Disable all shortcut links made so far?'))send('shortcut_reset')">New shortcut links</button></fieldset>
 <fieldset><legend>Mapbox token</legend><small>Route requests go to Mapbox with your public token (pk.…). Leave empty and save to remove it.</small>
 <input id="token" autocomplete="off" placeholder="pk.…"><button class="alt" onclick="send('token')">Save token</button></fieldset>
+<fieldset><legend>PIN</legend><small>Choose your own fixed PIN (4-8 digits). Other phones are signed out.</small>
+<input id="curpin" inputmode="numeric" autocomplete="current-password" placeholder="Current PIN">
+<input id="newpin" inputmode="numeric" autocomplete="new-password" placeholder="New PIN">
+<button class="alt" onclick="send('pin')">Change PIN</button></fieldset>
 <script>
-const pin=document.getElementById('pin');try{pin.value=localStorage.getItem('navpin')||''}catch(e){}
-async function send(kind){
-  const body={pin:pin.value};if(kind==='destination')body.text=document.getElementById('text').value;
-  if(kind==='token')body.token=document.getElementById('token').value.trim();
-  const m=document.getElementById('msg');m.textContent='…';
-  try{const r=await fetch('/api/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const j=await r.json();m.textContent=j.success?(j.message||'Done'):(j.error||'Failed');
-    if(j.success){try{localStorage.setItem('navpin',pin.value)}catch(e){}}
-    if(j.status)document.getElementById('status').innerHTML='<small>'+j.status+'</small>';}
+const $=id=>document.getElementById(id);let key='';
+try{$('pin').value=localStorage.getItem('navpin')||''}catch(e){}
+function esc(t){const d=document.createElement('div');d.textContent=t;return d.innerHTML}
+function signedIn(on){$('login').hidden=on;$('signed').hidden=!on}
+async function api(kind,extra){const body=Object.assign({},extra||{});if($('pin').value&&!body.pin)body.pin=$('pin').value;
+  const r=await fetch('/api/'+kind,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  return [r.status,await r.json()]}
+async function send(kind,extra){const m=$('msg');m.textContent='…';extra=extra||{};
+  if(kind==='destination')extra.text=$('text').value;if(kind==='token')extra.token=$('token').value.trim();
+  if(kind==='pin'){extra.new_pin=$('newpin').value.trim();extra.pin=$('curpin').value.trim()}
+  try{const [code,j]=await api(kind,extra);m.textContent=j.success?(j.message||'Done'):(j.error||'Failed');
+    if(j.success){try{localStorage.setItem('navpin',kind==='pin'?extra.new_pin:$('pin').value)}catch(e){}
+      if(kind==='pin'){$('pin').value=extra.new_pin;$('newpin').value='';$('curpin').value=''}}
+    if(kind==='logout'){signedIn(false);return}
+    if(code===403){if(kind!=='pin')signedIn(false);return}
+    signedIn(true);if(j.status)$('status').innerHTML='<small>'+j.status+'</small>';
+    if(j.places)showPlaces(j.places,j.key);else loadPlaces()}
   catch(e){m.textContent='Device not reachable'}}
+function link(slug){return location.origin+'/go/'+encodeURIComponent(slug)+'?k='+encodeURIComponent(key)}
+function showPlaces(places,k){key=k||key;const box=$('places');
+  if(!places.length){box.innerHTML='<small>No saved places yet: paste a link above, name it and save.</small>';return}
+  box.innerHTML=places.map(p=>'<div class="place"><b>'+esc(p.name)+'</b><button data-go="'+esc(p.slug)+'">Go</button>'+
+    '<button class="alt" data-sc="'+esc(p.slug)+'" data-name="'+esc(p.name)+'">Shortcut</button>'+
+    '<button class="alt" data-del="'+esc(p.slug)+'">✕</button></div>').join('')}
+$('places').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.go)send('place_go',{slug:b.dataset.go});
+  if(b.dataset.del&&confirm('Delete this place?'))send('place_delete',{slug:b.dataset.del});
+  if(b.dataset.sc){const url=link(b.dataset.sc);$('hlink').textContent=url;$('hname').textContent=b.dataset.name;
+    $('hname2').textContent=b.dataset.name;$('howto').hidden=false;
+    try{navigator.clipboard.writeText(url).catch(()=>{})}catch(err){}$('howto').scrollIntoView({behavior:'smooth'})}});
+function savePlace(){const name=$('pname').value.trim();if(!name){$('msg').textContent='Give the place a name';return}
+  send('place_save',{name:name,text:$('text').value})}
+async function loadPlaces(){try{const [code,j]=await api('places');if(code===200){signedIn(true);showPlaces(j.places,j.key);
+  if(j.status)$('status').innerHTML='<small>'+j.status+'</small>'}else signedIn(false)}catch(e){}}
+loadPlaces();
 </script></body></html>"""
+
+GO_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="__NAME__">
+<title>__NAME__</title><style>:root{color-scheme:light dark}body{font-family:-apple-system,system-ui,sans-serif;
+max-width:30rem;margin:0 auto;padding:24px;text-align:center}h1{font-size:28px}p{opacity:.8}a{color:#1677ff}</style></head>
+<body><h1>__TITLE__</h1><p>__TEXT__</p><p><a href="/">Open the navigation page</a></p></body></html>"""
 
 
 def describe(destination) -> str:
@@ -244,6 +399,9 @@ def describe(destination) -> str:
 
 class Handler(BaseHTTPRequestHandler):
   guard: Guard
+  pin_file: Path = PIN_FILE
+  key_guard: Guard  # wrong place keys lock a client out like wrong PINs (its pin is never used)
+  store: Store
   params = None
   server_version = "c3xl-nav/1"
   timeout = 10  # seconds per request (slow or stalled clients are dropped)
@@ -255,31 +413,77 @@ class Handler(BaseHTTPRequestHandler):
     except Exception:
       pass
 
-  def _json(self, code: int, payload: dict):
-    body = json.dumps(payload).encode()
+  def _send(self, code: int, body: bytes, ctype: str, cookie: str | None = None):
     self.send_response(code)
-    self.send_header("Content-Type", "application/json")
+    self.send_header("Content-Type", ctype)
     self.send_header("Content-Length", str(len(body)))
     self.send_header("Cache-Control", "no-store")
+    if cookie is not None:
+      self.send_header("Set-Cookie", cookie)
     self.end_headers()
     self.wfile.write(body)
+
+  def _json(self, code: int, payload: dict, cookie: str | None = None):
+    self._send(code, json.dumps(payload).encode(), "application/json", cookie)
+
+  def _html(self, code: int, body: str):
+    self._send(code, body.encode(), "text/html; charset=utf-8")
+
+  def _session(self) -> str:
+    try:
+      cookie = SimpleCookie(self.headers.get("Cookie") or "")
+    except CookieError:
+      return ""
+    morsel = cookie.get(SESSION_COOKIE)
+    return morsel.value if morsel else ""
+
+  @staticmethod
+  def _cookie(token: str, max_age: int = SESSION_MAX_AGE) -> str:
+    return f"{SESSION_COOKIE}={token}; Max-Age={max_age}; Path=/; HttpOnly; SameSite=Strict"
 
   def _status(self) -> str:
     saved = get_mapbox_token(self.params)
     token = f"Mapbox token saved (…{saved[-4:]})." if saved else "No Mapbox token: routes can't be computed."
     return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token)
 
+  def _places(self) -> list[dict]:
+    return [{"slug": slug, "name": p.get("name", slug), "summary": describe(p.get("destination"))}
+            for slug, p in sorted(self.store.places.items(), key=lambda kv: kv[1].get("name", kv[0]).lower())]
+
+  def _set_destination(self, destination: dict) -> None:
+    self.params.put(DESTINATION_PARAM, destination, block=True)
+
   def do_GET(self):
-    if urllib.parse.urlparse(self.path).path != "/":
-      self._json(404, {"success": 0, "error": "not found"})
+    url = urllib.parse.urlparse(self.path)
+    if url.path == "/":
+      self._html(200, PAGE.replace("__STATUS__", "Enter the PIN and press Go or Save to see the status."))
       return
-    body = PAGE.replace("__STATUS__", "Enter the PIN and press Go or Save to see the status.").encode()
-    self.send_response(200)
-    self.send_header("Content-Type", "text/html; charset=utf-8")
-    self.send_header("Content-Length", str(len(body)))
-    self.send_header("Cache-Control", "no-store")
-    self.end_headers()
-    self.wfile.write(body)
+    if url.path.startswith("/go/"):
+      slug = urllib.parse.unquote(url.path[4:]).strip("/")
+      key = urllib.parse.parse_qs(url.query).get("k", [""])[0]
+      client = self.client_address[0]
+      if not (self.store.valid_session(self._session()) or self._key_ok(key, client)):
+        self._html(403, GO_PAGE.replace("__NAME__", "C3XL").replace("__TITLE__", "Not allowed")
+                   .replace("__TEXT__", "This shortcut link is no longer valid: make it again on the navigation page."))
+        return
+      place = self.store.places.get(slug)
+      if place is None or not isinstance(place.get("destination"), dict):
+        self._html(404, GO_PAGE.replace("__NAME__", "C3XL").replace("__TITLE__", "Unknown place")
+                   .replace("__TEXT__", "This place was deleted on the device."))
+        return
+      self._set_destination(place["destination"])
+      name = html.escape(place.get("name", slug))
+      self._html(200, GO_PAGE.replace("__NAME__", name).replace("__TITLE__", f"Navigating to {name}")
+                 .replace("__TEXT__", html.escape(describe(place["destination"]))))
+      return
+    self._json(404, {"success": 0, "error": "not found"})
+
+  def _key_ok(self, key, client: str) -> bool:
+    """A place key, with the PIN guard's lockout against guessing (the guard's own PIN is never matched)."""
+    if self.store.valid_key(key):
+      return self.key_guard.check(self.key_guard.pin, client)[0]
+    self.key_guard.check(None, client)
+    return False
 
   def do_POST(self):
     path = urllib.parse.urlparse(self.path).path
@@ -294,23 +498,42 @@ class Handler(BaseHTTPRequestHandler):
     try:
       data = json.loads(raw or b"{}") if "json" in (self.headers.get("Content-Type") or "") or raw[:1] == b"{" \
         else {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode()).items()}
+      if not isinstance(data, dict):
+        raise ValueError
     except (ValueError, UnicodeDecodeError):
       self._json(400, {"success": 0, "error": "bad request"})
       return
-    ok, reason = self.guard.check(data.get("pin"), self.client_address[0])
-    if not ok:
-      self._json(403, {"success": 0, "error": reason})
+
+    session, cookie = self._session(), None
+    if path == "/api/logout":
+      self.store.end_session(session)
+      self._json(200, {"success": 1, "message": "Signed out"}, self._cookie("", 0))
       return
+    pin = data.get("pin")
+    if pin not in (None, ""):
+      ok, reason = self.guard.check(pin, self.client_address[0])
+      if not ok:
+        self._json(403, {"success": 0, "error": reason})
+        return
+      if not self.store.valid_session(session):  # remember this phone
+        cookie = self._cookie(self.store.new_session())
+    elif not self.store.valid_session(session):
+      self._json(403, {"success": 0, "error": "Enter the PIN"})
+      return
+
+    def reply(message: str, **extra):
+      self._json(200, {"success": 1, "message": message, "status": self._status(), **extra}, cookie)
+
     if path == "/api/destination":
       destination, error = parse_route(str(data.get("text", "")))
       if destination is None:
-        self._json(400, {"success": 0, "error": error})
+        self._json(400, {"success": 0, "error": error}, cookie)
         return
-      self.params.put(DESTINATION_PARAM, destination, block=True)
-      self._json(200, {"success": 1, "message": "Destination sent to the car", "status": self._status()})
+      self._set_destination(destination)
+      reply("Destination sent to the car")
     elif path == "/api/clear":
       self.params.remove(DESTINATION_PARAM)
-      self._json(200, {"success": 1, "message": "Destination cleared", "status": self._status()})
+      reply("Destination cleared")
     elif path == "/api/token":
       token = str(data.get("token", "")).strip()
       if token == "":
@@ -319,16 +542,63 @@ class Handler(BaseHTTPRequestHandler):
         try:
           put_mapbox_token(token, self.params)
         except OSError as e:
-          self._json(500, {"success": 0, "error": f"Couldn't save the token on the device: {e}"})
+          self._json(500, {"success": 0, "error": f"Couldn't save the token on the device: {e}"}, cookie)
           return
       else:
-        self._json(400, {"success": 0, "error": "A Mapbox public token starts with pk."})
+        self._json(400, {"success": 0, "error": "A Mapbox public token starts with pk."}, cookie)
         return
-      self._json(200, {"success": 1, "message": "Token saved" if token else "Token removed", "status": self._status()})
+      reply("Token saved" if token else "Token removed")
+    elif path == "/api/pin":
+      new_pin = str(data.get("new_pin", "")).strip()
+      if pin in (None, ""):
+        self._json(400, {"success": 0, "error": "Enter the current PIN too"}, cookie)
+        return
+      if not valid_pin(new_pin):
+        self._json(400, {"success": 0, "error": "The PIN is 4 to 8 digits"}, cookie)
+        return
+      try:
+        save_pin(new_pin, self.pin_file)
+      except OSError as e:
+        self._json(500, {"success": 0, "error": f"Couldn't save the PIN on the device: {e}"}, cookie)
+        return
+      self.guard.pin = new_pin
+      self.store.end_all_sessions()  # other phones sign in again with the new PIN; this one stays signed in
+      cookie = self._cookie(self.store.new_session())
+      reply("PIN changed")
+    elif path == "/api/places":
+      reply("OK", places=self._places(), key=self.store.key)
+    elif path == "/api/place_save":
+      name = str(data.get("name", "")).strip()
+      if not slugify(name):
+        self._json(400, {"success": 0, "error": "Give the place a name (letters or digits)"}, cookie)
+        return
+      destination, error = parse_route(str(data.get("text", "")))
+      if destination is None:
+        self._json(400, {"success": 0, "error": error}, cookie)
+        return
+      try:
+        self.store.save_place(name, destination)
+      except (ValueError, OSError) as e:
+        self._json(400, {"success": 0, "error": str(e)}, cookie)
+        return
+      reply(f"Saved {name}", places=self._places(), key=self.store.key)
+    elif path == "/api/place_delete":
+      self.store.delete_place(str(data.get("slug", "")))
+      reply("Deleted", places=self._places(), key=self.store.key)
+    elif path == "/api/place_go":
+      place = self.store.places.get(str(data.get("slug", "")))
+      if place is None:
+        self._json(404, {"success": 0, "error": "Unknown place"}, cookie)
+        return
+      self._set_destination(place["destination"])
+      reply(f"Navigating to {place.get('name')}")
+    elif path == "/api/shortcut_reset":
+      self.store.reset_key()
+      reply("New shortcut links: make the shortcuts again", places=self._places(), key=self.store.key)
     elif path == "/api/status":
-      self._json(200, {"success": 1, "message": "OK", "status": self._status()})
+      reply("OK")
     else:
-      self._json(404, {"success": 0, "error": "not found"})
+      self._json(404, {"success": 0, "error": "not found"}, cookie)
 
 
 def main():
@@ -336,6 +606,8 @@ def main():
   from openpilot.common.swaglog import cloudlog
   Handler.params = Params()
   Handler.guard = Guard(load_or_create_pin())
+  Handler.key_guard = Guard(secrets.token_hex(16))
+  Handler.store = Store()
   server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
   cloudlog.warning(f"nav_local: destination page on port {PORT}")
   server.serve_forever()

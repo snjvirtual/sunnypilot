@@ -90,7 +90,7 @@ def test_lockout_is_per_client():
   assert g.check("123456", "10.0.0.2") == (True, "")
 
 
-def test_http_rejects_bad_length_before_pin_and_accepts_destination(monkeypatch):
+def test_http_rejects_bad_length_before_pin_and_accepts_destination(monkeypatch, tmp_path):
   import sys
   import types
   fake_params_module = types.ModuleType("openpilot.common.params")  # the real one needs the device's libparams
@@ -114,6 +114,9 @@ def test_http_rejects_bad_length_before_pin_and_accepts_destination(monkeypatch)
 
   ls.Handler.params = FakeParams()
   ls.Handler.guard = ls.Guard("123456")
+  ls.Handler.key_guard = ls.Guard("unused-key-guard")
+  ls.Handler.store = ls.Store(tmp_path / "NavLocal.json")
+  ls.Handler.pin_file = tmp_path / "NavLocalPin"
   server = ThreadingHTTPServer(("127.0.0.1", 0), ls.Handler)
   threading.Thread(target=server.serve_forever, daemon=True).start()
   port = server.server_address[1]
@@ -131,5 +134,126 @@ def test_http_rejects_bad_length_before_pin_and_accepts_destination(monkeypatch)
     r = c.getresponse()
     assert r.status == 200 and json.loads(r.read())["success"] == 1
     assert ls.Handler.params.store["NavDestination"] == {"latitude": 25.0, "longitude": 121.5}
+  finally:
+    server.shutdown()
+
+
+# ---------------------------------------------------------------- logins, fixed PIN, saved places, shortcut links
+
+def _server(monkeypatch, tmp_path):
+  import sys
+  import threading
+  import types
+  from http.server import ThreadingHTTPServer
+  fake = types.ModuleType("openpilot.common.params")
+  fake.UnknownKeyName = type("UnknownKeyName", (Exception,), {})
+  fake.Params = object
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", fake)
+
+  class FakeParams:
+    def __init__(self):
+      self.store = {}
+    def get(self, key):
+      return self.store.get(key)
+    def put(self, key, value, block=False):
+      self.store[key] = value
+    def remove(self, key):
+      self.store.pop(key, None)
+
+  ls.Handler.params = FakeParams()
+  ls.Handler.guard = ls.Guard("123456")
+  ls.Handler.key_guard = ls.Guard("unused-key-guard")
+  ls.Handler.store = ls.Store(tmp_path / "NavLocal.json")
+  ls.Handler.pin_file = tmp_path / "NavLocalPin"
+  server = ThreadingHTTPServer(("127.0.0.1", 0), ls.Handler)
+  threading.Thread(target=server.serve_forever, daemon=True).start()
+  return server, server.server_address[1]
+
+
+def _post(port, path, body, cookie=""):
+  import http.client
+  import json
+  c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+  headers = {"Content-Type": "application/json"}
+  if cookie:
+    headers["Cookie"] = cookie
+  c.request("POST", path, json.dumps(body), headers)
+  r = c.getresponse()
+  set_cookie = r.getheader("Set-Cookie") or ""
+  return r.status, json.loads(r.read()), set_cookie.split(";")[0]
+
+
+def _get(port, path, cookie=""):
+  import http.client
+  c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+  c.request("GET", path, headers={"Cookie": cookie} if cookie else {})
+  r = c.getresponse()
+  return r.status, r.read().decode()
+
+
+def test_pin_once_then_the_login_cookie_is_enough(monkeypatch, tmp_path):
+  server, port = _server(monkeypatch, tmp_path)
+  try:
+    assert _post(port, "/api/status", {})[0] == 403
+    status, _, cookie = _post(port, "/api/status", {"pin": "123456"})
+    assert status == 200 and cookie.startswith("navsession=")
+    assert "navsession" not in (tmp_path / "NavLocal.json").read_text()  # only hashes are stored
+    status, j, _ = _post(port, "/api/destination", {"text": "25.0, 121.5"}, cookie)
+    assert status == 200 and ls.Handler.params.store["NavDestination"] == {"latitude": 25.0, "longitude": 121.5}
+    ls.Handler.store = ls.Store(tmp_path / "NavLocal.json")  # survives a restart
+    assert _post(port, "/api/status", {}, cookie)[0] == 200
+    assert _post(port, "/api/logout", {}, cookie)[0] == 200
+    assert _post(port, "/api/status", {}, cookie)[0] == 403
+  finally:
+    server.shutdown()
+
+
+def test_change_pin_is_fixed_and_signs_other_phones_out(monkeypatch, tmp_path):
+  server, port = _server(monkeypatch, tmp_path)
+  try:
+    _, _, other = _post(port, "/api/status", {"pin": "123456"})
+    assert _post(port, "/api/pin", {"new_pin": "2468"}, other)[0] == 400  # needs the current PIN
+    assert _post(port, "/api/pin", {"pin": "123456", "new_pin": "12"})[0] == 400
+    status, _, mine = _post(port, "/api/pin", {"pin": "123456", "new_pin": "2468"})
+    assert status == 200 and mine.startswith("navsession=")
+    assert (tmp_path / "NavLocalPin").read_text() == "2468" and ls.load_or_create_pin(tmp_path / "NavLocalPin") == "2468"
+    assert _post(port, "/api/status", {}, other)[0] == 403
+    assert _post(port, "/api/status", {}, mine)[0] == 200
+    assert _post(port, "/api/status", {"pin": "123456"})[0] == 403
+    assert _post(port, "/api/status", {"pin": "2468"})[0] == 200
+  finally:
+    server.shutdown()
+
+
+def test_saved_place_and_its_shortcut_link(monkeypatch, tmp_path):
+  server, port = _server(monkeypatch, tmp_path)
+  try:
+    _, _, cookie = _post(port, "/api/status", {"pin": "123456"})
+    status, j, _ = _post(port, "/api/place_save", {"name": "Work", "text": "25.033, 121.565"}, cookie)
+    assert status == 200 and j["places"][0]["slug"] == "work" and j["key"]
+    key = j["key"]
+    assert _get(port, "/go/work?k=wrong")[0] == 403
+    status, page = _get(port, f"/go/work?k={key}")  # a Shortcut / Home Screen icon: no cookie, only the key
+    assert status == 200 and "Navigating to Work" in page
+    assert ls.Handler.params.store["NavDestination"] == {"latitude": 25.033, "longitude": 121.565}
+    assert _get(port, f"/go/home?k={key}")[0] == 404
+    _, j, _ = _post(port, "/api/shortcut_reset", {}, cookie)
+    assert j["key"] != key and _get(port, f"/go/work?k={key}")[0] == 403
+    assert _get(port, f"/go/work?k={j['key']}")[0] == 200
+    _post(port, "/api/place_delete", {"slug": "work"}, cookie)
+    assert _get(port, f"/go/work?k={j['key']}")[0] == 404
+  finally:
+    server.shutdown()
+
+
+def test_wrong_place_keys_lock_the_client_out(monkeypatch, tmp_path):
+  server, port = _server(monkeypatch, tmp_path)
+  try:
+    _, _, cookie = _post(port, "/api/status", {"pin": "123456"})
+    key = _post(port, "/api/place_save", {"name": "Home", "text": "25.0, 121.5"}, cookie)[1]["key"]
+    for _ in range(ls.MAX_FAILURES):
+      assert _get(port, "/go/home?k=guess")[0] == 403
+    assert _get(port, f"/go/home?k={key}")[0] == 403  # locked out for LOCKOUT_S, even with the right key
+    assert _get(port, "/go/home", cookie)[0] == 200    # the signed-in page still works
   finally:
     server.shutdown()
