@@ -7,7 +7,8 @@ See the LICENSE.md file in the root directory for more details.
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr, tr_noop
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, multiple_button_item_sp
+from openpilot.selfdrive.ui.sunnypilot.layouts.settings.beeper_settings import BeeperSettingsLayout
+from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, multiple_button_item_sp, simple_button_item_sp
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets import Widget
 
@@ -25,16 +26,14 @@ class VisualsLayout(Widget):
     super().__init__()
 
     self._params = Params()
+    # snjvirtual/sp: "Alert Beeper" opens its own page (master switch + per-alert toggles)
+    self._show_beeper = False
+    self._beeper_layout = BeeperSettingsLayout(lambda: self._set_beeper_page(False))
     items = self._initialize_items()
     self._scroller = Scroller(items, line_separator=True, spacing=0)
 
   def _initialize_items(self):
     self._toggle_defs = {
-      "BeepEnabled": (
-        lambda: tr("Alert Beeper"),
-        tr("Play engage, disengage, and warning beeps using the hardware beeper."),
-        None,
-      ),
       "BlindSpot": (
         lambda: tr("Show Blind Spot Warnings"),
         tr("Enabling this will display warnings when a vehicle is detected in your " +
@@ -135,7 +134,13 @@ class VisualsLayout(Widget):
       inline=False
     )
 
-    items = [self._camera_view] + list(self._toggles.values()) + [
+    self._beeper_button = simple_button_item_sp(
+      button_text=lambda: tr("Alert Beeper"),
+      button_width=720,
+      callback=lambda: self._set_beeper_page(True),
+    )
+
+    items = [self._camera_view, self._beeper_button] + list(self._toggles.values()) + [
       self._chevron_info,
       self._dev_ui_info,
     ]
@@ -171,10 +176,19 @@ class VisualsLayout(Widget):
     except Exception:
       pass
 
+  def _set_beeper_page(self, show: bool):
+    self._show_beeper = show
+    if show:
+      self._beeper_layout.show_event()
+
   def _render(self, rect):
-    self._scroller.render(rect)
+    if self._show_beeper:
+      self._beeper_layout.render(rect)
+    else:
+      self._scroller.render(rect)
 
   def show_event(self):
+    self._show_beeper = False
     self._scroller.show_event()
     if not ui_state.has_longitudinal_control:
       self._chevron_info.set_description(tr(CHEVRON_INFO_DESCRIPTION["disabled"]))

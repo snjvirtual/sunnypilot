@@ -7,6 +7,12 @@ import openpilot.cereal.messaging as messaging
 from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
+from openpilot.selfdrive.selfdrived import beep_settings
+
+# AudibleAlert ordinals (opendbc car.capnp), so the raw value maps to a name whatever the enum's Python type
+ALERT_ORDER = ["none", "engage", "disengage", "refuse", "warningSoft", "warningImmediate", "prompt", "promptRepeat",
+               "promptDistracted"]
+SETTINGS_REFRESH_S = 2.0
 
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
 
@@ -14,6 +20,8 @@ class Beepd:
   def __init__(self):
     self.current_alert = AudibleAlert.none
     self.params = Params()
+    self._settings = beep_settings.load()
+    self._settings_read_at = time.monotonic()
     self.enable_gpio()
     #self.startup_beep()
 
@@ -33,8 +41,8 @@ class Beepd:
                    stdout=subprocess.DEVNULL,
                    encoding='utf8')
 
-  def _beep(self, on):
-    if on and not self.params.get_bool("BeepEnabled"):
+  def _beep(self, on, force=False):
+    if on and not force and not self.params.get_bool("BeepEnabled"):
       return
     val = "1" if on else "0"
     subprocess.run(f"echo \"{val}\" | sudo tee /sys/class/gpio/gpio42/value",
@@ -43,24 +51,8 @@ class Beepd:
                    stdout=subprocess.DEVNULL,
                    encoding='utf8')
 
-  def engage(self):
-    self._beep(True)
-    time.sleep(0.05)
-    self._beep(False)
 
-  def disengage(self):
-    for _ in range(2):
-      self._beep(True)
-      time.sleep(0.01)
-      self._beep(False)
-      time.sleep(0.01)
 
-  def warning(self):
-    for _ in range(3):
-      self._beep(True)
-      time.sleep(0.01)
-      self._beep(False)
-      time.sleep(0.01)
 
   #def startup_beep(self):
     #self._beep(True)
@@ -71,15 +63,32 @@ class Beepd:
     threading.Thread(target=func, daemon=True).start()
 
   def update_alert(self, new_alert):
+    # snjvirtual/sp: per-alert selection (Settings > Visuals > Alert Beeper), see beep_settings.py
     if new_alert != self.current_alert:
       self.current_alert = new_alert
-      print(f"[BEEP] New alert: {new_alert}")
-      if new_alert == AudibleAlert.engage:
-        self.dispatch_beep(self.engage)
-      elif new_alert == AudibleAlert.disengage:
-        self.dispatch_beep(self.disengage)
-      if new_alert in [AudibleAlert.refuse, AudibleAlert.prompt, AudibleAlert.warningSoft]:
-        self.dispatch_beep(self.warning)
+      name = ALERT_ORDER[int(new_alert)] if 0 <= int(new_alert) < len(ALERT_ORDER) else "none"
+      print(f"[BEEP] New alert: {name}")
+      if name in beep_settings.ALERTS and self._alert_enabled(name):
+        self.dispatch_beep(lambda: self.play(name))
+
+  def _alert_enabled(self, name):
+    now = time.monotonic()
+    if now - self._settings_read_at > SETTINGS_REFRESH_S:
+      self._settings_read_at = now
+      self._settings = beep_settings.load()
+    return self._settings.get(name, False)
+
+  def play(self, name, force=False):
+    for on_s, off_s in beep_settings.ALERTS[name][3]:
+      self._beep(True, force=force)
+      time.sleep(on_s)
+      self._beep(False)
+      time.sleep(off_s)
+
+  def check_test_request(self):
+    name = beep_settings.take_test_request()
+    if name:
+      self.dispatch_beep(lambda: self.play(name, force=True))
 
   def get_audible_alert(self, sm):
     if sm.updated['selfdriveState']:
@@ -117,6 +126,7 @@ class Beepd:
     while True:
       sm.update(0)
       self.get_audible_alert(sm)
+      self.check_test_request()
       rk.keep_time()
 
 def main():
