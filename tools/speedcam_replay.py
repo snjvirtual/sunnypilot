@@ -29,12 +29,26 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from openpilot.sunnypilot.speedcam import data  # noqa: E402
-from openpilot.sunnypilot.speedcam.detector import SpeedCamDetector, local_xy  # noqa: E402
+from openpilot.sunnypilot.speedcam.detector import (CROSS_TRACK_M, CROSS_TRACK_UNKNOWN_M, DIRECTION_DEG,  # noqa: E402
+                                                     SpeedCamDetector, angle_diff, local_xy, relation)
 
 GPS_SERVICES = ("gpsLocationSP", "gpsLocation", "gpsLocationExternal")
 STEP_NS = int(0.25e9)
 PASS_M = 60.0
 APPROACH_M = 500.0
+TRUNCATED: list[str] = []
+
+
+def skip_reason(lat: float, lon: float, heading: float, cam: dict) -> str:
+  """Why a camera close by did not apply, from where it was closest (no positions are written)."""
+  distance, bearing, cross = relation(lat, lon, heading, cam)
+  headings = cam.get("headings")
+  if headings is None:
+    return "unknown direction, off road" if cross > CROSS_TRACK_UNKNOWN_M else "unknown direction"
+  diff = min(angle_diff(h, heading) for h in headings)
+  if diff > DIRECTION_DEG:
+    return "opposite direction" if diff >= 135 else "other direction"
+  return "off road" if cross > CROSS_TRACK_M else "applicable"
 
 
 def load_schema():
@@ -56,8 +70,17 @@ def read_rlog(path: Path) -> bytes:
 
 
 def segment_events(log, path: Path):
-  """(t_ns, kind, payload) for GPS fixes and carState, in log order."""
-  for event in log.Event.read_multiple_bytes(read_rlog(path)):
+  """(t_ns, kind, payload) for GPS fixes and carState, in log order. A log cut off mid-record (power loss) keeps the
+  events read before the break."""
+  events = iter(log.Event.read_multiple_bytes(read_rlog(path)))
+  while True:
+    try:
+      event = next(events)
+    except StopIteration:
+      return
+    except Exception as e:  # capnp.KjException: "Message ends prematurely"
+      TRUNCATED.append(f"{path.parent.name}: {str(e).splitlines()[0][:80]}")
+      return
     which = event.which()
     if which in GPS_SERVICES:
       g = getattr(event, which)
@@ -141,10 +164,13 @@ def main():
         if d <= APPROACH_M:
           if rec is None:
             rec = near[key] = {"cam": cam, "closest": d, "segment": seg.name, "t_s": t_s, "max_kmh": 0.0,
-                               "applicable": False, "beeped": False}
+                               "applicable": False, "beeped": False, "reason": ""}
           rec["max_kmh"] = max(rec["max_kmh"], v_cluster * 3.6)
-          if d < rec["closest"]:
-            rec["closest"], rec["segment"], rec["t_s"] = d, seg.name, t_s
+          if d < rec["closest"] or not rec["reason"]:
+            rec["closest"], rec["segment"], rec["t_s"] = min(d, rec["closest"]), seg.name, t_s
+            # judged a little before the camera, where the heading is still the approach heading
+            if d >= 25.0 and speed >= 2.0:
+              rec["reason"] = skip_reason(lat, lon, bearing, cam)
           if detector.camera is cam:
             rec["applicable"] = True
             rec["beeped"] = rec["beeped"] or detector.beep
@@ -161,14 +187,25 @@ def main():
     w.writerows(warnings)
   with open(a.out / "approaches.csv", "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
-    w.writerow(["segment", "t_s", "closest_m", "max_kmh", "limit_kmh", "applicable", "beeped", "direction", "address"])
+    w.writerow(["segment", "t_s", "closest_m", "max_kmh", "limit_kmh", "applicable", "beeped", "reason", "direction",
+                "address"])
     for r in approaches:
       c = r["cam"]
       w.writerow([r["segment"], f"{r['t_s']:.1f}", f"{r['closest']:.0f}", f"{r['max_kmh']:.0f}", f"{c['limit_kmh']:.0f}",
-                  int(r["applicable"]), int(r["beeped"]), c.get("direction_text", ""), c.get("address", "")])
+                  int(r["applicable"]), int(r["beeped"]), "applicable" if r["applicable"] else r["reason"] or "too slow",
+                  c.get("direction_text", ""), c.get("address", "")])
   summary = (f"{len(segments)} segments, {gps_points} GPS steps, {len(cameras)} cameras, margin {a.margin} km/h\n"
              f"cameras passed within {PASS_M:.0f} m: {len(approaches)} (applicable: {sum(r['applicable'] for r in approaches)}, "
              f"beeped: {sum(r['beeped'] for r in approaches)})\nwarnings: {len(warnings)}\n")
+  reasons: dict[str, int] = {}
+  over = 0
+  for r in approaches:
+    key = "applicable" if r["applicable"] else r["reason"] or "too slow"
+    reasons[key] = reasons.get(key, 0) + 1
+    over += r["applicable"] and r["max_kmh"] > r["cam"]["limit_kmh"] + a.margin
+  summary += "passed cameras by reason: " + ", ".join(f"{k} {v}" for k, v in sorted(reasons.items())) + "\n"
+  summary += f"applicable cameras approached over limit+margin: {over}\n"
+  summary += f"truncated rlogs (events before the break kept): {len(TRUNCATED)}\n" + "".join(f"  {t}\n" for t in TRUNCATED)
   (a.out / "summary.txt").write_text(summary, encoding="utf-8")
   print(summary)
 
