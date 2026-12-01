@@ -28,7 +28,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 TRACK_GAP_S = 0.6     # a sign is followed frame to frame (eval runs at 5 fps)
-TRACK_MOVE = 1.5      # max centre move between readings, in box sizes (min 60 px)
+TRACK_MOVE = 0.75     # max centre miss from the predicted position, in box sizes (min MIN_MOVE_PX)
+MIN_MOVE_PX = 20.0
+MAX_GROWTH = 1.6      # a sign's box grows or shrinks less than this between readings 0.2-0.6 s apart
 SPEEDISH = ("maximum_speed", "variable_display", "cancellation", "zone")
 MAX_THUMBS = 8
 
@@ -47,25 +49,47 @@ def build(eval_dir: Path, set_dir: Path, all_tracks: bool) -> None:
     rows = list(csv.DictReader(f))
   rows.sort(key=lambda r: (r["segment"].rsplit("--", 1)[0], int(r["segment"].rsplit("--", 1)[1]), float(r["t_s"])))
   tracks, open_tracks = [], []
+  frames_rows: dict[tuple[str, str], list[dict]] = {}
   for r in rows:
-    t, (x1, y1, x2, y2) = float(r["t_s"]), box(r)
-    cx, cy, size = (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1)
-    open_tracks = [k for k in open_tracks if k["segment"] == r["segment"] and t - k["last_t"] <= TRACK_GAP_S]
-    best = None
-    for k in open_tracks:
-      d = ((cx - k["cx"]) ** 2 + (cy - k["cy"]) ** 2) ** 0.5
-      if d <= max(60.0, TRACK_MOVE * max(size, k["size"])) and (best is None or d < best[0]):
-        best = (d, k)
-    if best is None:
-      k = {"segment": r["segment"], "frames": []}
-      tracks.append(k)
-      open_tracks.append(k)
-    else:
-      k = best[1]
-    k.update(last_t=t, cx=cx, cy=cy, size=size)
-    k["frames"].append({"t_s": r["t_s"], "class": r["class"], "confidence": float(r["confidence"]), "sure": r["sure"],
-                        "box": [round(v) for v in (x1, y1, x2, y2)], "size": size,
-                        "crop": str(crop_path(eval_dir, r).relative_to(eval_dir))})
+    frames_rows.setdefault((r["segment"], r["t_s"]), []).append(r)
+  for (segment, t_s), frame in frames_rows.items():  # in time order (rows are sorted)
+    t = float(t_s)
+    open_tracks = [k for k in open_tracks if k["segment"] == segment and t - k["last_t"] <= TRACK_GAP_S]
+    dets = []
+    for r in frame:
+      x1, y1, x2, y2 = box(r)
+      dets.append((r, (x1, y1, x2, y2), (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1)))
+    # one detection per track per frame: two signs side by side (a gantry, a truck limit next to a car limit) never
+    # merge. Cheapest pairs first, against where the track should be now (constant velocity from its last two frames).
+    pairs = []
+    for i, (_, _, cx, cy, size) in enumerate(dets):
+      for k in open_tracks:
+        dt = t - k["last_t"]
+        px, py = k["cx"] + k["vx"] * dt, k["cy"] + k["vy"] * dt
+        d = ((cx - px) ** 2 + (cy - py) ** 2) ** 0.5
+        ratio = size / max(k["size"], 1.0)
+        if d <= max(MIN_MOVE_PX, TRACK_MOVE * max(size, k["size"])) and 1 / MAX_GROWTH <= ratio <= MAX_GROWTH:
+          pairs.append((d, i, k))
+    pairs.sort(key=lambda p: p[0])
+    assigned: dict[int, dict] = {}
+    used: set[int] = set()
+    for d, i, k in pairs:
+      if i not in assigned and id(k) not in used:
+        assigned[i] = k
+        used.add(id(k))
+    for i, (r, (x1, y1, x2, y2), cx, cy, size) in enumerate(dets):
+      k = assigned.get(i)
+      if k is None:
+        k = {"segment": segment, "frames": [], "vx": 0.0, "vy": 0.0}
+        tracks.append(k)
+        open_tracks.append(k)
+      else:
+        dt = max(t - k["last_t"], 1e-3)
+        k["vx"], k["vy"] = (cx - k["cx"]) / dt, (cy - k["cy"]) / dt
+      k.update(last_t=t, cx=cx, cy=cy, size=size)
+      k["frames"].append({"t_s": r["t_s"], "class": r["class"], "confidence": float(r["confidence"]), "sure": r["sure"],
+                          "box": [round(v) for v in (x1, y1, x2, y2)], "size": size,
+                          "crop": str(crop_path(eval_dir, r).relative_to(eval_dir))})
   out, taken = [], {}
   for k in tracks:
     frames = k["frames"]
