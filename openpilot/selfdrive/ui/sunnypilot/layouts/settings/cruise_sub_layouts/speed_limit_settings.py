@@ -14,7 +14,9 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import OffsetType as SpeedLimitOffsetType
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets import get_highlighted_description
-from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp, option_item_sp, simple_button_item_sp, LineSeparatorSP
+from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp, option_item_sp, simple_button_item_sp, LineSeparatorSP, \
+  toggle_item_sp
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.vision_slot import set_vision_assist_opt_in, vision_assist_opt_in
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.network import NavButton
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -63,6 +65,15 @@ class SpeedLimitSettingsLayout(Widget):
       button_width=380,
     )
 
+    # snjvirtual/sp: the comma camera's limit (speedvisiond) fills the car source; for Assist it needs this opt-in
+    self._vision_assist = toggle_item_sp(
+      title=lambda: tr("Use Camera Limits for Assist"),
+      description=lambda: tr("Let speed limits read by the comma camera adjust the cruise speed in Assist mode. "
+                             "Off: camera limits are used for Information and Warning only. Experimental: trained on "
+                             "Swiss signs."),
+      initial_state=vision_assist_opt_in(),
+      callback=set_vision_assist_opt_in,
+    )
     self._source_button = simple_button_item_sp(
       button_text=lambda: tr("Customize Source"),
       button_width=720,
@@ -88,6 +99,7 @@ class SpeedLimitSettingsLayout(Widget):
 
     items = [
       self._speed_limit_mode,
+      self._vision_assist,
       LineSeparatorSP(40),
       self._source_button,
       LineSeparatorSP(40),
@@ -153,6 +165,8 @@ class SpeedLimitSettingsLayout(Widget):
       })
     else:
       self._speed_limit_mode.action_item.set_enabled_buttons(None)
+
+    self._vision_assist.action_item.set_state(vision_assist_opt_in())
 
     offset_type = ui_state.params.get("SpeedLimitOffsetType", return_default=True)
     self._speed_limit_value_offset.set_visible(offset_type != int(SpeedLimitOffsetType.off))

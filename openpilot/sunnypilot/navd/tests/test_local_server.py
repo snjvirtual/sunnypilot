@@ -80,3 +80,56 @@ def test_pin_file_created_and_reused(tmp_path):
   path = tmp_path / "NavLocalPin"
   pin = ls.load_or_create_pin(path)
   assert len(pin) == 6 and pin.isdigit() and ls.load_or_create_pin(path) == pin
+
+
+def test_lockout_is_per_client():
+  g = ls.Guard("123456")
+  for _ in range(ls.MAX_FAILURES):
+    g.check("000000", "10.0.0.9")
+  assert g.check("123456", "10.0.0.9")[0] is False
+  assert g.check("123456", "10.0.0.2") == (True, "")
+
+
+def test_http_rejects_bad_length_before_pin_and_accepts_destination(monkeypatch):
+  import sys
+  import types
+  fake_params_module = types.ModuleType("openpilot.common.params")  # the real one needs the device's libparams
+  fake_params_module.UnknownKeyName = type("UnknownKeyName", (Exception,), {})
+  fake_params_module.Params = object
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", fake_params_module)
+  import http.client
+  import json
+  import threading
+  from http.server import ThreadingHTTPServer
+
+  class FakeParams:
+    def __init__(self):
+      self.store = {}
+    def get(self, key):
+      return self.store.get(key)
+    def put(self, key, value, block=False):
+      self.store[key] = value
+    def remove(self, key):
+      self.store.pop(key, None)
+
+  ls.Handler.params = FakeParams()
+  ls.Handler.guard = ls.Guard("123456")
+  server = ThreadingHTTPServer(("127.0.0.1", 0), ls.Handler)
+  threading.Thread(target=server.serve_forever, daemon=True).start()
+  port = server.server_address[1]
+  try:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.putrequest("POST", "/api/status")
+    c.putheader("Content-Length", "-1")
+    c.endheaders()
+    assert c.getresponse().status == 400
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", "/api/destination", json.dumps({"pin": "000000", "text": "25.0, 121.5"}), {"Content-Type": "application/json"})
+    assert c.getresponse().status == 403
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", "/api/destination", json.dumps({"pin": "123456", "text": "25.0, 121.5"}), {"Content-Type": "application/json"})
+    r = c.getresponse()
+    assert r.status == 200 and json.loads(r.read())["success"] == 1
+    assert ls.Handler.params.store["NavDestination"] == {"latitude": 25.0, "longitude": 121.5}
+  finally:
+    server.shutdown()

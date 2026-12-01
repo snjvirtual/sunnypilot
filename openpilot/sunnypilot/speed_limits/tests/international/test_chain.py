@@ -72,7 +72,7 @@ def chain(candidate):
     get_gps_location_service=lambda _: 'gpsLocationExternal',
     # snjvirtual/sp: the resolver's car source goes through vision_slot (camera fallback when the car reports none)
     car_or_vision_speed_limit=execute(runtime / 'openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/vision_slot.py',
-                                      {})['car_or_vision_speed_limit'],
+                                      {'os': __import__('os'), 'Path': Path})['car_or_vision_speed_limit'],
     get_sanitize_int_param=lambda k, low, high, p: p.get(k),
     car=NS(CarParams=object, CarState=NS(ButtonEvent=NS(Type=NS(accelCruise=1, resumeCruise=2, decelCruise=3, setCruise=4)))),
     CONTROL_N=17,

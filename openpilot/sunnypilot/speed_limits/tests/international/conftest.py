@@ -28,6 +28,8 @@ _NOT_PORTED = {
                     "harness only fakes the fork resolver's inputs"),
   "test_daemon.py::test_full_stream_only_with_the_switch_and_the_stream": "full-resolution reading disabled on the C3XL",
   "test_daemon.py::test_full_planes_of_the_same_frame_only": "full-resolution reading disabled on the C3XL",
+  "test_brain.py::test_the_published_brain_still_loads": ("upstream test expects the older brain picture (road_type); "
+                                                          "the pinned models 92daba9 use the 'brain' picture"),
 }
 _CHAIN_PORTED_OK = {"test_schema_roundtrip_old_and_new_logs"}  # holds here: checks the speedVisionSP schema
 

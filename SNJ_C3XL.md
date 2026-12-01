@@ -6,6 +6,7 @@ Based on Mr-One `c3xl-dev` (prebuilt) plus `c3xl-dev` (OSM and Cruise speed-limi
 - `openpilot/sunnypilot/speed_limits/`: `speedvisiond` reads the road camera at about 5 fps. SignNet finds signs, the classifier reads them, and a limit is confirmed after 2 frames within 1.5 s. It publishes `speedVisionSP` (schema slot `customReserved11 @137`, because `@136` is `gpsLocationSP` here).
 - Models: git submodule `openpilot/sunnypilot/speed_limits/models` → `cristianku/speed-limits-models` @ `92daba9` (trained on Swiss signs). They're compiled for the GPU on the device by `speed_limits_warmup` while offroad (a minute or two each).
 - **Wiring:** the resolver's *car* source = the car's own limit when it reports one, **else the camera's** (`speed_limit/vision_slot.py`). Every policy (Car only / Car priority / Map priority / Combined) and Speed Limit Assist work unchanged.
+- **Assist needs an opt-in:** Settings → Cruise → Speed Limit → **Use Camera Limits for Assist** (default off). Without it the camera's limit is used for Information/Warning only and is ignored in Assist mode.
 - Runs only while Speed Limit Mode isn't Off and the policy isn't "Map data only". No new param keys (this build's `libparams` is prebuilt). The full-resolution options don't apply to the OX03C10.
 
 ## 2. NavAlpha + Nav2Pilot (from `cristianku/openpilot` `sunny-nav-alpha` @ `830632906`)
@@ -20,6 +21,12 @@ Based on Mr-One `c3xl-dev` (prebuilt) plus `c3xl-dev` (OSM and Cruise speed-limi
 - Paste coordinates or a Google / Apple Maps link (short links are resolved over the device's internet). Several lines = waypoints in order, with the destination last. You can also save the Mapbox token there.
 - **iOS Shortcut** (share sheet): *Receive URLs and Text* → *Get Contents of URL* `http://<device IP>:8099/api/destination`, Method POST, Request Body JSON: `pin` = your PIN, `text` = Shortcut Input.
 - API: `POST /api/destination {pin, text}`, `/api/clear {pin}`, `/api/token {pin, token}`, `/api/status {pin}`. Five wrong PINs lock it out for 60 s.
+
+## 4. Alert beeper per alert
+Settings → Visuals → **Alert Beeper** opens a page: the master switch plus one toggle per alert sound (engage, disengage, refuse, warning, take control immediately, prompts) and test buttons. Stored in `/data/params_extra/BeepAlerts.json`.
+
+## 5. Offline check on recorded drives (PC)
+`tools/speed_limits_eval.py --drives <realdata folder> --out <dir>` runs SignNet + the classifier (onnxruntime, same preprocessing as the device) over each `fcamera.hevc` at 5 fps. It writes `readings.csv`, `limits.csv` (rule-based confirmation), `summary.txt` and sign crops sorted by predicted class (`crops/`) for review or labelling. Needs `pip install numpy onnxruntime pillow`, ffmpeg, and `git submodule update --init` for the models.
 
 ## Tests (run off-device)
 ```bash

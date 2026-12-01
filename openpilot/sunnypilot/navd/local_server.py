@@ -14,7 +14,7 @@ JSON API (for an iOS Shortcut / Android share action):
   POST /api/status       {"pin": "123456"}
 
 The PIN is generated on first start and kept in /data/params_extra/NavLocalPin (shown on the onroad navigation panel).
-The page only listens on the device's own networks; anyone without the PIN gets 403, and repeated failures lock out.
+Plain HTTP on the device's networks: anyone without the PIN gets 403; 5 wrong PINs lock that client out for 60 s.
 """
 import hmac
 import html
@@ -174,31 +174,33 @@ def load_or_create_pin(path: Path = PIN_FILE) -> str:
   path.parent.mkdir(parents=True, exist_ok=True)
   tmp = path.with_suffix(".tmp")
   tmp.write_text(pin, encoding="utf-8")
-  os.chmod(tmp, 0o644)  # the UI (another user on some builds) shows it
+  os.chmod(tmp, 0o600)  # the UI runs as the same user and shows it
   os.replace(tmp, path)
   return pin
 
 
 class Guard:
-  """PIN check with a lockout after MAX_FAILURES wrong PINs in a row (per server, not per client: the LAN is small)."""
+  """PIN check with a lockout after MAX_FAILURES wrong PINs in a row, per client address (another device can't lock the
+  owner out)."""
   def __init__(self, pin: str):
     self.pin = pin
-    self.failures = 0
-    self.locked_until = 0.0
+    self.failures: dict[str, int] = {}
+    self.locked_until: dict[str, float] = {}
     self.lock = threading.Lock()
 
-  def check(self, candidate) -> tuple[bool, str]:
+  def check(self, candidate, client: str = "") -> tuple[bool, str]:
     with self.lock:
       now = time.monotonic()
-      if now < self.locked_until:
-        return False, f"Too many wrong PINs, try again in {int(self.locked_until - now) + 1} s"
-      if isinstance(candidate, str) and hmac.compare_digest(candidate.strip(), self.pin):
-        self.failures = 0
+      until = self.locked_until.get(client, 0.0)
+      if now < until:
+        return False, f"Too many wrong PINs, try again in {int(until - now) + 1} s"
+      if isinstance(candidate, str) and hmac.compare_digest(candidate.strip().encode(), self.pin.encode()):
+        self.failures.pop(client, None)
         return True, ""
-      self.failures += 1
-      if self.failures >= MAX_FAILURES:
-        self.failures = 0
-        self.locked_until = now + LOCKOUT_S
+      self.failures[client] = self.failures.get(client, 0) + 1
+      if self.failures[client] >= MAX_FAILURES:
+        self.failures[client] = 0
+        self.locked_until[client] = now + LOCKOUT_S
       return False, "Wrong PIN"
 
 
@@ -244,10 +246,14 @@ class Handler(BaseHTTPRequestHandler):
   guard: Guard
   params = None
   server_version = "c3xl-nav/1"
+  timeout = 10  # seconds per request (slow or stalled clients are dropped)
 
   def log_message(self, fmt, *args):
-    from openpilot.common.swaglog import cloudlog
-    cloudlog.debug("nav_local %s " + fmt, self.address_string(), *args)
+    try:  # logging must never break a request
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.debug("nav_local %s " + fmt, self.address_string(), *args)
+    except Exception:
+      pass
 
   def _json(self, code: int, payload: dict):
     body = json.dumps(payload).encode()
@@ -276,9 +282,12 @@ class Handler(BaseHTTPRequestHandler):
 
   def do_POST(self):
     path = urllib.parse.urlparse(self.path).path
-    length = int(self.headers.get("Content-Length") or 0)
-    if length > MAX_BODY:
-      self._json(413, {"success": 0, "error": "too large"})
+    try:
+      length = int(self.headers.get("Content-Length") or 0)
+    except ValueError:
+      length = -1
+    if length < 0 or length > MAX_BODY:
+      self._json(400 if length < 0 else 413, {"success": 0, "error": "bad length" if length < 0 else "too large"})
       return
     raw = self.rfile.read(length) if length else b""
     try:
@@ -287,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
     except (ValueError, UnicodeDecodeError):
       self._json(400, {"success": 0, "error": "bad request"})
       return
-    ok, reason = self.guard.check(data.get("pin"))
+    ok, reason = self.guard.check(data.get("pin"), self.client_address[0])
     if not ok:
       self._json(403, {"success": 0, "error": reason})
       return
