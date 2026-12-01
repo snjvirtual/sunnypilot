@@ -514,6 +514,7 @@ def main():
   sock = messaging.sub_sock('ubloxRaw', timeout=100, conflate=False)
   params = Params()
   last_position_save = float('-inf')
+  last_saved = None  # (latitude, longitude) of the last LastGPSPosition write
 
   while True:
     msg = messaging.recv_one(sock)
@@ -534,8 +535,12 @@ def main():
       pm.send(service, dat)
 
       if service == 'gpsLocationExternal' and dat.gpsLocationExternal.hasFix and time.monotonic() - last_position_save > 60:
-        params.put("LastGPSPosition", dat.to_bytes())
-        last_position_save = time.monotonic()
+        # snjvirtual/sunnypilot: with the GPS on while parked too, write only after moving or every 10 minutes
+        fix = dat.gpsLocationExternal
+        moved = last_saved is None or abs(fix.latitude - last_saved[0]) + abs(fix.longitude - last_saved[1]) > 0.0005
+        if moved or time.monotonic() - last_position_save > 600:
+          params.put("LastGPSPosition", dat.to_bytes())
+          last_position_save, last_saved = time.monotonic(), (fix.latitude, fix.longitude)
 
 
 if __name__ == '__main__':

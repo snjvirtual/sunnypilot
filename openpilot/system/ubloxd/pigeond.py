@@ -276,6 +276,12 @@ def init_pigeon(pigeon: TTYPigeon) -> bool:
 
 def deinitialize_and_exit(pigeon: TTYPigeon | None):
   if pigeon is not None:
+    # snjvirtual/sunnypilot: keep what it knows for the next start (it is power-cycled then, and this board has no
+    # backup supply for the receiver's RAM)
+    try:
+      save_almanac(pigeon)
+    except Exception:
+      pass
     # controlled GNSS stop
     pigeon.send(b"\xB5\x62\x06\x04\x04\x00\x00\x00\x08\x00\x16\x74")
 
@@ -311,6 +317,7 @@ def run_receiving(duration: int = 0):
 
   start_time = time.monotonic()
   last_almanac_save = time.monotonic()
+  almanac_saved = False
   assist_attempted = False
   assist_messages = None
 
@@ -351,10 +358,12 @@ def run_receiving(duration: int = 0):
       msg.ubloxRaw = dat[:]
       pm.send('ubloxRaw', msg)
 
-      # save almanac every 5 minutes
-      if (time.monotonic() - last_almanac_save) > 60*5:
+      # save almanac 5 minutes after start, then every 30 minutes (snjvirtual/sunnypilot: it now runs whenever the
+      # device is on; every 5 minutes for good would wear the receiver's flash)
+      if (time.monotonic() - last_almanac_save) > (60*5 if not almanac_saved else 60*30):
         save_almanac(pigeon)
         last_almanac_save = time.monotonic()
+        almanac_saved = True
     else:
       # prevent locking up a CPU core if ublox disconnects
       time.sleep(0.001)

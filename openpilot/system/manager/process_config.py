@@ -35,7 +35,10 @@ def ublox(started: bool, params: Params, CP: car.CarParams) -> bool:
   use_ublox = ublox_available()
   if use_ublox != params.get_bool("UbloxAvailable"):
     params.put_bool("UbloxAvailable", use_ublox, block=True)
-  return (started or nav_preroute(params)) and use_ublox
+  # snjvirtual/sunnypilot: the u-blox runs whenever the device is on (this board never powers down: Mr-One's
+  # power_monitoring), so it keeps its satellites and clock and the car drives off with a fix in seconds. Started
+  # only for a drive, pigeond power-cycles it and every drive began with a cold start of minutes.
+  return use_ublox
 
 def joystick(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("JoystickDebugMode")
