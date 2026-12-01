@@ -68,16 +68,36 @@ class NavigationPanel(Widget):
   def map_ready(self):
     return self._texture is not None and 0 <= rl.get_time() - self._frame_time < STALE_SECONDS
 
+  def _nav_pin(self) -> str:
+    """The local destination page's PIN (written by nav_local), re-read every few seconds."""
+    now = rl.get_time()
+    if now - getattr(self, '_pin_read_at', -1e9) > 5.0:
+      self._pin_read_at = now
+      try:
+        with open('/data/params_extra/NavLocalPin', encoding='utf-8') as f:
+          self._pin = f.read().strip()[:6]
+      except OSError:
+        self._pin = ''
+    return self._pin
+
   def _draw_status(self, rect):
-    """What the phone map is waiting on, in place of the map."""
-    statuses = (
-      ('Phone stream', self._client.is_connected()),
-      ('Route', self.routing),
-      ('Map frames', self.map_ready),
-    )
-    for i, (name, ok) in enumerate(statuses):
-      gui_label(rl.Rectangle(rect.x + 10, rect.y + 12 + i * 28, rect.width - 20, 26), f'{name}: {"yes" if ok else "no"}', 22,
-                self._accent if ok else self._muted, FontWeight.MEDIUM, alignment_vertical=TextAlignmentVertical.TOP)
+    """snjvirtual/sp: in place of the map. NavAlpha (navd) has no map image on this device (comma's tile API isn't
+    reachable), so show the maneuver text while routing, else how to set a destination (local page, nav_local)."""
+    if self.routing:
+      instruction = ui_state.sm['navInstruction']
+      lines = ((instruction.maneuverPrimaryText or '', 30, rl.WHITE, FontWeight.BOLD),
+               (instruction.maneuverSecondaryText or '', 24, self._muted, FontWeight.MEDIUM))
+    else:
+      lines = (('Navigation (Alpha)', 26, self._accent, FontWeight.BOLD),
+               ('Destination set' if ui_state.nav_destination_set else 'No destination', 22, rl.WHITE, FontWeight.MEDIUM),
+               ('Set one at http://<device IP>:8099', 20, self._muted, FontWeight.MEDIUM),
+               (f'PIN {self._nav_pin()}' if self._nav_pin() else '', 22, self._accent, FontWeight.BOLD))
+    y = rect.y + 12
+    for text, size, color, weight in lines:
+      if text:
+        gui_label(rl.Rectangle(rect.x + 10, y, rect.width - 20, size + 6), text, size, color, weight,
+                  alignment_vertical=TextAlignmentVertical.TOP)
+      y += size + 10
 
   def _render(self, rect):
     x, y = rect.x, rect.y

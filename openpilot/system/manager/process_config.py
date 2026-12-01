@@ -84,6 +84,17 @@ def is_stock_model(started, params, CP: car.CarParams) -> bool:
 def mapd_ready(started: bool, params: Params, CP: car.CarParams) -> bool:
   return bool(os.path.exists(Paths.mapd_root()))
 
+def speed_vision(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """snjvirtual/sp: the speed-limits networks run while Speed Limit is on and not "map data only" (their reading fills
+  the car's speed-limit slot when the car reports none). No new param key: this build's libparams is prebuilt."""
+  mode = params.get("SpeedLimitMode", return_default=True)
+  policy = params.get("SpeedLimitPolicy", return_default=True)
+  return bool(mode) and policy != 1  # SpeedLimitMode.off = 0, Policy.map_data_only = 1
+
+def navigation_offroad_too(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """The local destination page runs whenever Navigation (Alpha) is on, so a destination can be set while parked."""
+  return params.get_bool("NavigationEnabled")
+
 def or_(*fns):
   return lambda *args: operator.or_(*(fn(*args) for fn in fns))
 
@@ -106,7 +117,11 @@ procs = [
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, is_stock_model)),
-  PythonProcess("phone_navi", "openpilot.selfdrive.phone_navi.agent", always_run),
+  # snjvirtual/sp: Mr-One's phone_navi replaced by NavAlpha (navd + Nav2Pilot waypoints/Mapbox token) and the local
+  # destination page; both publish navInstruction/navRoute, so only one may run.
+  # PythonProcess("phone_navi", "openpilot.selfdrive.phone_navi.agent", always_run),
+  PythonProcess("navd", "openpilot.sunnypilot.navd.navd", navigation),
+  PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too),
   #PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),  # disabled
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
@@ -160,6 +175,10 @@ procs += [
   PythonProcess("mapd_manager", "openpilot.sunnypilot.mapd.mapd_manager", always_run),
 
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
+
+  # snjvirtual/sp: speed limits read on the road camera (cristianku/openpilot speedvisiond)
+  PythonProcess("speedvisiond", "openpilot.sunnypilot.speed_limits.speedvisiond", and_(only_onroad, speed_vision)),
+  PythonProcess("speed_limits_warmup", "openpilot.sunnypilot.speed_limits.warmup", and_(only_offroad, speed_vision)),
 ]
 
 if os.path.exists("../../third_party/copyparty/copyparty-sfx.py"):

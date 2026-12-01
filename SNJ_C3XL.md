@@ -1,0 +1,30 @@
+# snjvirtual/sp: C3XL experimental branch `c3xl-dev-vision`
+
+Based on Mr-One `c3xl-dev` (prebuilt) plus `c3xl-dev` (OSM and Cruise speed-limit menus restored). Python-only changes, so no rebuild is needed. For private experimentation.
+
+## 1. Camera speed-limit detection (from `cristianku/openpilot` @ `7f3a70cea`)
+- `openpilot/sunnypilot/speed_limits/`: `speedvisiond` reads the road camera at about 5 fps. SignNet finds signs, the classifier reads them, and a limit is confirmed after 2 frames within 1.5 s. It publishes `speedVisionSP` (schema slot `customReserved11 @137`, because `@136` is `gpsLocationSP` here).
+- Models: git submodule `openpilot/sunnypilot/speed_limits/models` → `cristianku/speed-limits-models` @ `92daba9` (trained on Swiss signs). They're compiled for the GPU on the device by `speed_limits_warmup` while offroad (a minute or two each).
+- **Wiring:** the resolver's *car* source = the car's own limit when it reports one, **else the camera's** (`speed_limit/vision_slot.py`). Every policy (Car only / Car priority / Map priority / Combined) and Speed Limit Assist work unchanged.
+- Runs only while Speed Limit Mode isn't Off and the policy isn't "Map data only". No new param keys (this build's `libparams` is prebuilt). The full-resolution options don't apply to the OX03C10.
+
+## 2. NavAlpha + Nav2Pilot (from `cristianku/openpilot` `sunny-nav-alpha` @ `830632906`)
+- Upstream `navd` (turn-by-turn) plus Nav2Pilot waypoints and your own **Mapbox public token** (route requests go straight to `api.mapbox.com`). The token is stored in `/data/params_extra/MapboxToken`, because `MapboxToken` isn't a registered key in this build.
+- athena registers `setNavRoute` / `setMapboxToken` (useful only if a cloud path to the device exists: Mr-One's athena, or sunnylink if restored).
+- Mr-One's `phone_navi` is **disabled** (only one navigation source can publish). No map image (comma's tile API isn't reachable); the panel shows the maneuver text.
+- Turn it on/off with Settings → Developer → **Navigation (Alpha)**.
+
+## 3. Local destination page (`openpilot/sunnypilot/navd/local_server.py`)
+- With Navigation (Alpha) on: open **`http://<device IP>:8099`** from a phone on the same network (home Wi-Fi or the phone's hotspot).
+- The **PIN** is shown on the onroad navigation panel when no destination is set (also in `/data/params_extra/NavLocalPin`).
+- Paste coordinates or a Google / Apple Maps link (short links are resolved over the device's internet). Several lines = waypoints in order, with the destination last. You can also save the Mapbox token there.
+- **iOS Shortcut** (share sheet): *Receive URLs and Text* → *Get Contents of URL* `http://<device IP>:8099/api/destination`, Method POST, Request Body JSON: `pin` = your PIN, `text` = Shortcut Input.
+- API: `POST /api/destination {pin, text}`, `/api/clear {pin}`, `/api/token {pin, token}`, `/api/status {pin}`. Five wrong PINs lock it out for 60 s.
+
+## Tests (run off-device)
+```bash
+python -m pytest -q -o addopts='' openpilot/sunnypilot/speed_limits/tests \
+  openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/tests/test_vision_slot.py \
+  openpilot/sunnypilot/navd/tests/test_local_server.py openpilot/sunnypilot/navd/tests/test_mapbox_token_fallback.py
+```
+Fork-only tests (Smartspeed resolver, full resolution) are skipped with a reason in `speed_limits/tests/international/conftest.py`. The fork's `navd` tests need the device runtime (aarch64 `libparams`, `msgq`).

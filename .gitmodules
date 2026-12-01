@@ -1,0 +1,3 @@
+[submodule "openpilot/sunnypilot/speed_limits/models"]
+	path = openpilot/sunnypilot/speed_limits/models
+	url = https://github.com/cristianku/speed-limits-models.git
