@@ -37,6 +37,35 @@ DESCRIPTIONS = {
 }
 
 
+
+_nav_info_cache = {"t": -1e9, "text": ""}
+
+
+def _navigation_description() -> str:
+  """snjvirtual/sp: where and how to set a destination (nav_local), visible offroad: the page's address and PIN."""
+  import socket
+  import time
+  now = time.monotonic()
+  if now - _nav_info_cache["t"] > 5.0:
+    _nav_info_cache["t"] = now
+    try:
+      with open("/data/params_extra/NavLocalPin", encoding="utf-8") as f:
+        pin = f.read().strip()[:6]
+    except OSError:
+      pin = ""
+    ip = ""
+    try:
+      with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect(("8.8.8.8", 80))  # no packet is sent; picks the outgoing interface's address
+        ip = sock.getsockname()[0]
+    except OSError:
+      pass
+    text = tr("Turn-by-turn directions, routed with your Mapbox token. Set a destination from a phone on the same network:")
+    text += f" http://{ip or '<device IP>'}:8099"
+    text += f"  PIN: {pin}" if pin else " (" + tr("the PIN appears after Navigation is turned on") + ")"
+    _nav_info_cache["text"] = text
+  return _nav_info_cache["text"]
+
 class DeveloperLayout(Widget):
   def __init__(self):
     super().__init__()
@@ -93,7 +122,7 @@ class DeveloperLayout(Widget):
 
     self._navigation_toggle = toggle_item(
       lambda: tr("Navigation (Alpha)"),
-      description=lambda: tr(DESCRIPTIONS["navigation"]),
+      description=_navigation_description,
       initial_state=self._params.get_bool("NavigationEnabled"),
       callback=self._on_navigation_enabled,
       enabled=ui_state.is_offroad,
