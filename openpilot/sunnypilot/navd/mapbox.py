@@ -23,36 +23,42 @@ def _token_file() -> Path:
 
 
 def get_mapbox_token(params=None) -> str | None:
+  """The saved token: the file first (one-time save, survives updates: /data/params_extra is outside /data/openpilot),
+  else the MapboxToken param on builds that register it."""
+  try:
+    token = _token_file().read_text(encoding="utf-8").strip()
+    if token:
+      return token
+  except OSError:
+    pass
   from openpilot.common.params import Params, UnknownKeyName
   try:
     return (params or Params()).get(MAPBOX_TOKEN_PARAM)
   except UnknownKeyName:
-    try:
-      token = _token_file().read_text(encoding="utf-8").strip()
-    except OSError:
-      return None
-    return token or None
+    return None
 
 
 def put_mapbox_token(token: str, params=None) -> None:
-  from openpilot.common.params import Params, UnknownKeyName
-  try:
-    (params or Params()).put(MAPBOX_TOKEN_PARAM, token, block=True)
-  except UnknownKeyName:
-    path = _token_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(token, encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+  """Save once to the file and read it back; raises OSError when it couldn't be stored."""
+  path = _token_file()
+  path.parent.mkdir(parents=True, exist_ok=True)
+  tmp = path.with_suffix(".tmp")
+  tmp.write_text(token, encoding="utf-8")
+  os.chmod(tmp, 0o600)
+  os.replace(tmp, path)
+  os.sync()
+  if path.read_text(encoding="utf-8").strip() != token:
+    raise OSError("Mapbox token didn't persist")
 
 
 def remove_mapbox_token(params=None) -> None:
+  _token_file().unlink(missing_ok=True)
   from openpilot.common.params import Params, UnknownKeyName
   try:
     (params or Params()).remove(MAPBOX_TOKEN_PARAM)
   except UnknownKeyName:
-    _token_file().unlink(missing_ok=True)
+    pass
+
 MAPBOX_HOST = "https://api.mapbox.com"
 
 # "pk." then the two base64url parts of a public token; secret (sk.) and temporary (tk.) tokens are refused

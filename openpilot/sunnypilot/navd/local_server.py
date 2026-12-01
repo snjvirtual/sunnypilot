@@ -265,7 +265,8 @@ class Handler(BaseHTTPRequestHandler):
     self.wfile.write(body)
 
   def _status(self) -> str:
-    token = "Mapbox token saved." if get_mapbox_token(self.params) else "No Mapbox token: routes can't be computed."
+    saved = get_mapbox_token(self.params)
+    token = f"Mapbox token saved (…{saved[-4:]})." if saved else "No Mapbox token: routes can't be computed."
     return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token)
 
   def do_GET(self):
@@ -315,7 +316,11 @@ class Handler(BaseHTTPRequestHandler):
       if token == "":
         remove_mapbox_token(self.params)
       elif valid_mapbox_token(token):
-        put_mapbox_token(token, self.params)
+        try:
+          put_mapbox_token(token, self.params)
+        except OSError as e:
+          self._json(500, {"success": 0, "error": f"Couldn't save the token on the device: {e}"})
+          return
       else:
         self._json(400, {"success": 0, "error": "A Mapbox public token starts with pk."})
         return
