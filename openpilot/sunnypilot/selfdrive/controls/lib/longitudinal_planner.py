@@ -73,6 +73,10 @@ class LongitudinalPlannerSP:
     self.output_v_target, self.output_a_target = targets[self.source]
     return self.output_v_target, self.output_a_target
 
+  def radar_state_anticipation(self, sm: messaging.SubMaster):
+    """snjvirtual/sp: radarState for the MPC, with the radar's cut-in safety exception as leadTwo when it applies."""
+    return self.anticipation.radar_state_for_mpc(sm['radarState'], sm['carState'].vEgo)
+
   def cap_accel_anticipation(self, a_target: float) -> float:
     """snjvirtual/sp: the acceleration cap of radar anticipation / traffic lights (caution: 0), else a_target."""
     return self.anticipation.cap_accel(a_target)

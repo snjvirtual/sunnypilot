@@ -16,6 +16,7 @@ from openpilot.common.simple_kalman import KF1D
 from opendbc.car import structs
 from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
+from openpilot.sunnypilot.anticipation import settings as anticipation_settings
 
 
 # Default lead acceleration decay set to 50% at 1s
@@ -28,6 +29,13 @@ SPEED, ACCEL = 0, 1     # Kalman filter states enum
 V_EGO_STATIONARY = 4.   # no stationary object flag below this speed
 
 RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
+
+# snjvirtual/sp: lead guards (Settings > Cruise > Radar & Traffic Lights > Radar Lead Guards, off by default).
+# A: the camera lead's distance/speed uncertainty, capped for matching. On the Sportage's logs the model often reported
+#    thousands, so matching was decided by the sideways position alone and picked standing objects.
+# B: above GUARD_V_EGO a camera lead that moves is never matched to a radar track that has never moved.
+GUARD_X_STD, GUARD_V_STD = 5.0, 3.0  # m, m/s
+GUARD_V_EGO, GUARD_MOVING = 4.0, 2.0  # m/s
 
 
 class KalmanParams:
@@ -61,6 +69,7 @@ class Track:
     self.K_C = kalman_params.C
     self.K_K = kalman_params.K
     self.kf = KF1D([[v_lead], [0.0]], self.K_A, self.K_C, self.K_K)
+    self.seen_moving = False  # snjvirtual/sp: lead guard B
 
   def update(self, d_rel: float, y_rel: float, v_rel: float, v_lead: float):
     # relative values, copy
@@ -68,6 +77,7 @@ class Track:
     self.yRel = y_rel   # -LAT_DIST
     self.vRel = v_rel   # REL_SPEED
     self.vLead = v_lead
+    self.seen_moving = self.seen_moving or v_lead > GUARD_MOVING
 
     # computed velocity and accelerations
     if self.cnt > 0:
@@ -114,18 +124,26 @@ def laplacian_pdf(x: float, mu: float, b: float):
   return math.exp(-abs(x-mu)/b)
 
 
-def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks: dict[int, Track]):
+def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks: dict[int, Track], guards: bool = False):
   offset_vision_dist = lead.x[0] - RADAR_TO_CAMERA
+  x_std, v_std = lead.xStd[0], lead.vStd[0]
+  candidates = list(tracks.values())
+  if guards:
+    x_std, v_std = min(x_std, GUARD_X_STD), min(v_std, GUARD_V_STD)
+    if v_ego > GUARD_V_EGO and lead.v[0] > GUARD_MOVING:
+      candidates = [c for c in candidates if c.seen_moving]
+    if not candidates:
+      return None
 
   def prob(c):
-    prob_d = laplacian_pdf(c.dRel, offset_vision_dist, lead.xStd[0])
+    prob_d = laplacian_pdf(c.dRel, offset_vision_dist, x_std)
     prob_y = laplacian_pdf(c.yRel, -lead.y[0], lead.yStd[0])
-    prob_v = laplacian_pdf(c.vRel + v_ego, lead.v[0], lead.vStd[0])
+    prob_v = laplacian_pdf(c.vRel + v_ego, lead.v[0], v_std)
 
     # This isn't exactly right, but it's a good heuristic
     return prob_d * prob_y * prob_v
 
-  track = max(tracks.values(), key=prob)
+  track = max(candidates, key=prob)
 
   # if no 'sane' match is found return -1
   # stationary radar points can be false positives
@@ -156,10 +174,10 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
 
 def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
              model_v_ego: float, lead_prob: float, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
-             low_speed_override: bool = True) -> dict[str, Any]:
+             low_speed_override: bool = True, guards: bool = False) -> dict[str, Any]:
   # Determine leads, this is where the essential logic happens
   if len(tracks) > 0 and ready and lead_prob > .5:
-    track = match_vision_to_track(v_ego, lead_msg, tracks)
+    track = match_vision_to_track(v_ego, lead_msg, tracks, guards)
   else:
     track = None
 
@@ -186,7 +204,9 @@ def get_custom_yrel(CP: structs.CarParams, CP_SP: structs.CarParamsSP, lead_dict
                     lead_msg: capnp._DynamicStructReader) -> dict[str, Any]:
   if CP.brand == "hyundai" and (CP_SP.flags & HyundaiFlagsSP.ENHANCED_SCC or
                                 CP.flags & (HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CAMERA_SCC)):
-    lead_dict['yRel'] = float(-lead_msg.y[0])
+    # snjvirtual/sp: the CAN FD radar tracks measure yRel; only the single cruise-control lead has none (nan)
+    if not (CP_SP.flags & HyundaiFlagsSP.RADAR_TRACKS_CANFD and math.isfinite(lead_dict.get('yRel', math.nan))):
+      lead_dict['yRel'] = float(-lead_msg.y[0])
 
   return lead_dict
 
@@ -257,10 +277,11 @@ class RadarD:
         else:
           self.lead_prob_filters[i].update(lead_prob)
 
+      guards = bool(anticipation_settings.cached()["radar_lead_guards"])  # snjvirtual/sp
       self.radar_state.leadOne = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
-                                          self.CP, self.CP_SP, low_speed_override=True)
+                                          self.CP, self.CP_SP, low_speed_override=True, guards=guards)
       self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego, self.lead_prob_filters[1].x,
-                                          self.CP, self.CP_SP, low_speed_override=False)
+                                          self.CP, self.CP_SP, low_speed_override=False, guards=guards)
 
   def publish(self, pm: messaging.PubMaster):
     assert self.radar_state is not None

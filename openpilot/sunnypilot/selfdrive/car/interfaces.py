@@ -10,6 +10,7 @@ from opendbc.car import structs
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.sunnypilot.anticipation import settings as anticipation_settings
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import get_nn_model_path
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import set_speed_limit_assist_availability
 
@@ -126,4 +127,8 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "VagAvoidEPSLockout",
   ])
 
-  return [{k: params.get(k, return_default=True)} for k in keys]
+  out = [{k: params.get(k, return_default=True)} for k in keys]
+
+  # snjvirtual/sp: from /data/params_extra/Anticipation.json, this prebuilt build can't add param keys
+  out.append({"AnticipationRadarTracks": anticipation_settings.load()["radar_tracks"]})
+  return out

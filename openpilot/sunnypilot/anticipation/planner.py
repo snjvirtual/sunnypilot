@@ -43,6 +43,18 @@ def allowed(limit: limits.Limit, mode: int) -> limits.Limit:
   return limits.Limit(limit.source, v_cap, limit.a_max, limit.reason)
 
 
+class _Lead:
+  def __init__(self, fields: dict):
+    self.__dict__.update(fields)
+
+
+class LeadOverride:
+  """radarState as the MPC reads it (leadOne, leadTwo), with leadTwo replaced."""
+  def __init__(self, radar_state, lead_two: dict):
+    self.leadOne = radar_state.leadOne
+    self.leadTwo = _Lead(lead_two)
+
+
 class AnticipationPlanner:
   def __init__(self, CP, CP_SP, providers: list | None = None):
     self.CP = CP
@@ -71,6 +83,21 @@ class AnticipationPlanner:
 
   def cap_accel(self, a_target: float) -> float:
     return min(a_target, self.limit.a_max) if math.isfinite(self.limit.a_max) else a_target
+
+  def radar_state_for_mpc(self, radar_state, v_ego: float):
+    """radarState for the MPC: as it is, unless a provider's extra lead (the radar's cut-in safety exception) is nearer
+    than leadTwo while active; that lead then stands in for leadTwo (the MPC plans around the nearer of the two)."""
+    if not self.active:
+      return radar_state
+    extra = None
+    for provider in self.providers:
+      lead = provider.extra_lead(v_ego) if hasattr(provider, "extra_lead") else None
+      if lead is not None and (extra is None or lead["dRel"] < extra["dRel"]):
+        extra = lead
+    two = radar_state.leadTwo
+    if extra is None or (two.present and two.dRel <= extra["dRel"]):
+      return radar_state
+    return LeadOverride(radar_state, extra)
 
   def fill(self, anticipation) -> None:
     """anticipation: longitudinalPlanSP.anticipation (builder)."""

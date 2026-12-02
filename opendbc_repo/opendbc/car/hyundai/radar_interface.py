@@ -6,6 +6,8 @@ from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.hyundai.values import DBC
 
 from opendbc.sunnypilot.car.hyundai.radar_interface_ext import RadarInterfaceExt
+from opendbc.sunnypilot.car.hyundai.radar_tracks_canfd import CanFdRadarTracks
+from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 
 RADAR_START_ADDR = 0x500
 RADAR_MSG_COUNT = 32
@@ -34,7 +36,17 @@ class RadarInterface(RadarInterfaceBase, RadarInterfaceExt):
     if self.rcp is None:
       self.initialize_radar_ext(self.trigger_msg)
 
+    # snjvirtual/sp: the CAN FD radar's 32 tracks when the user chose them and they are on the bus
+    self.canfd_tracks = CanFdRadarTracks(CP) if CP_SP.flags & HyundaiFlagsSP.RADAR_TRACKS_CANFD else None
+
   def update(self, can_strings):
+    if self.canfd_tracks is None:
+      return self._update_stock(can_strings)
+    tracks = self.canfd_tracks.update(can_strings)
+    stock = self._update_stock(can_strings)  # always fed, so the single lead is current the moment the tracks stop
+    return tracks if self.canfd_tracks.alive else stock
+
+  def _update_stock(self, can_strings):
     if self.radar_off_can or (self.rcp is None):
       return super().update(None)
 

@@ -117,6 +117,7 @@ def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
   _initialize_coop_steering(CP, CP_SP, params_dict)
   _initialize_tesla_mads_screen_button(CP, CP_SP, params_dict)
   _initialize_radar_tracks(CP, CP_SP, can_recv, can_send)
+  _initialize_hyundai_canfd_radar_tracks(CP, CP_SP, params_dict)
   _initialize_stop_and_go(CP, CP_SP, params_dict)
   _initialize_toyota(CP, CP_SP, params_dict)
   _initialize_volkswagen(CP, CP_SP, params_dict)
@@ -168,6 +169,14 @@ def _initialize_radar_tracks(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
     if CP.flags & HyundaiFlags.MANDO_RADAR and (CP.radarUnavailable or CP_SP.flags & HyundaiFlagsSP.ENHANCED_SCC):
       tracks_enabled = hyundai_enable_radar_tracks(can_recv, can_send, bus=0, addr=0x7d0)
       CP.radarUnavailable = not tracks_enabled
+
+
+def _initialize_hyundai_canfd_radar_tracks(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict) -> None:
+  """snjvirtual/sp: the user's choice to read the CAN FD radar's 32 tracks (0x210-0x21F on A-CAN) instead of the
+  camera's single cruise-control lead. The tracks are always broadcast on these cars; nothing is sent to the radar.
+  Without them on the bus the radar interface keeps the single lead (radar_tracks_canfd.py)."""
+  if CP.brand == 'hyundai' and CP.flags & HyundaiFlags.CANFD and bool(params_dict.get("AnticipationRadarTracks", False)):
+    CP_SP.flags |= HyundaiFlagsSP.RADAR_TRACKS_CANFD.value
 
 
 def _initialize_stop_and_go(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:
