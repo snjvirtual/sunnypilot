@@ -17,18 +17,49 @@ BUILD_DIR="${BUILD_DIR:-/data/build/sunnypilot}"
 JOBS="${JOBS:-4}"
 DEFAULT_TARGETS=(openpilot/system/loggerd/loggerd)
 
+# openpilot's own Python environment: scons, capnpc and the vendored headers/libraries (comma-deps-capnproto, -zstd,
+# -zeromq, -ffmpeg, eigen, json11, acados) are installed there, not in /usr/include. An SSH shell doesn't have it on PATH.
+find_python() {
+  local pid exe
+  for pid in $(pgrep -f "manager.py" 2>/dev/null); do
+    exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)"
+    if [ -n "$exe" ] && "$exe" -c "import capnproto" 2>/dev/null; then echo "$exe"; return; fi
+  done
+  for exe in /usr/local/venv/bin/python3 /usr/local/venv/bin/python /data/openpilot/.venv/bin/python3 "$(command -v python3)"; do
+    if [ -x "$exe" ] && "$exe" -c "import capnproto" 2>/dev/null; then echo "$exe"; return; fi
+  done
+  command -v python3
+}
+PY="$(find_python)"
+export PATH="$(dirname "$PY"):$PATH"
+
 check() {
   local ok=1
+  echo "== openpilot python: $PY"
   echo "== build tools"
-  for tool in clang clang++ scons capnp capnpc-c++ git python3; do
+  for tool in clang clang++ git; do
     if command -v "$tool" >/dev/null 2>&1; then echo "  $tool: $(command -v "$tool")"; else echo "  $tool: MISSING"; ok=0; fi
   done
-  python3 -c "import SCons" 2>/dev/null && echo "  python SCons: yes" || { echo "  python SCons: MISSING"; ok=0; }
-  echo "== libraries the logger links (headers)"
-  for h in /usr/include/zstd.h /usr/include/zmq.h /usr/include/capnp/message.h /usr/include/libavcodec/avcodec.h \
-           /usr/include/libyuv.h; do
-    if [ -e "$h" ]; then echo "  $h: yes"; else echo "  $h: MISSING"; ok=0; fi
-  done
+  "$PY" -c "import SCons" 2>/dev/null && echo "  scons (python SCons): yes" || { echo "  scons (python SCons): MISSING"; ok=0; }
+  echo "== vendored dependencies (python packages with headers and libraries)"
+  if ! "$PY" - <<'PYEOF'
+import importlib, os, sys
+bad = 0
+for name in ("capnproto", "zstd", "zeromq", "ffmpeg", "eigen", "json11", "acados", "ncurses"):
+  try:
+    m = importlib.import_module(name)
+    inc = getattr(m, "INCLUDE_DIR", "")
+    print(f"  {name}: yes ({'headers ok' if inc and os.path.isdir(inc) else 'no include dir'})")
+    bad += 0 if inc and os.path.isdir(inc) else 1
+  except Exception as e:
+    print(f"  {name}: MISSING ({type(e).__name__})")
+    bad += 1
+import capnproto
+capnpc = os.path.join(getattr(capnproto, "BIN_DIR", ""), "capnpc-c++")
+print(f"  capnpc-c++: {'yes' if os.path.exists(capnpc) else 'MISSING'}")
+sys.exit(1 if bad or not os.path.exists(capnpc) else 0)
+PYEOF
+  then ok=0; fi
   echo "== space"
   df -h /data | tail -1
   if [ "$ok" = 1 ]; then echo "RESULT: this device can build"; else echo "RESULT: something is missing (above)"; fi
@@ -48,7 +79,8 @@ build() {
   cd "$BUILD_DIR"
   echo "== building at $(git rev-parse --short HEAD): ${targets[*]}"
   # services.h comes from services.py (cereal/SConscript): rebuilt first so every service in services.py is known
-  scons -j"$JOBS" openpilot/cereal/services.h "${targets[@]}"
+  CAPNP_BIN="$("$PY" -c "import capnproto; print(capnproto.BIN_DIR)")"
+  PATH="$CAPNP_BIN:$PATH" "$PY" -m SCons -j"$JOBS" openpilot/cereal/services.h "${targets[@]}"
   echo "== built"
   for t in "${targets[@]}"; do
     ls -la "$t"
@@ -56,7 +88,7 @@ build() {
   done
   if printf '%s\n' "${targets[@]}" | grep -q loggerd; then
     echo "== services the new logger knows (from services.py)"
-    python3 - <<'EOF'
+    "$PY" - <<'EOF'
 import re
 names = re.findall(r'^\s*"(\w+)":\s*\(', open("openpilot/cereal/services.py").read(), re.M)
 data = open("openpilot/system/loggerd/loggerd", "rb").read()

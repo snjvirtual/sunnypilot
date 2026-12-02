@@ -7,8 +7,9 @@ hotspot included), not only on the home network. Off until switched on from the 
   /data/tailscale (outside /data/openpilot: survives updates); not committed (~30 MB)
 - tailscaled in userspace-networking mode (no kernel support needed: this board runs a 4.9 kernel); inbound
   connections to the device's tailnet address reach its own services (sshd on 22, the destination page on 8099)
-- the one-time auth key from the Tailscale admin page is used once by `tailscale up`, then deleted; the login stays in
-  /data/tailscale/tailscaled.state
+- the auth key from the Tailscale admin page is kept on the device (/data/params_extra/TailscaleAuthKey, mode 0600)
+  and used only when tailscaled needs to log in (the login itself stays in /data/tailscale/tailscaled.state across
+  reboots and updates); a key Tailscale refuses isn't tried again until another one is saved
 - state for the page: /data/params_extra/TailscaleStatus.json (backend state, tailnet address and name, errors)
 """
 import hashlib
@@ -216,23 +217,27 @@ class Manager:
       return
     if status["state"] in ("needs_login", "stopped"):
       key = AUTHKEY_FILE.read_text().strip() if AUTHKEY_FILE.exists() else ""
+      key_sha = hashlib.sha256(key.encode()).hexdigest() if key else ""
+      refused = read_status().get("refused_key_sha", "")
+      if key and key_sha == refused:  # refused before: wait for the user to save another key
+        key = ""
       args = ["up", f"--hostname={hostname()}", "--accept-dns=false", "--timeout=60s"]
       if key:
         args.append(f"--auth-key={key}")
       elif status["state"] == "needs_login":
-        write_status("needs_login")
+        write_status("needs_login", **({"refused_key_sha": refused, "error": "the saved key was refused: save a new one"}
+                                       if refused and AUTHKEY_FILE.exists() else {}))
         return
       result = cli(*args, run=self.run, timeout=90)
       if result.returncode == 0:
-        AUTHKEY_FILE.unlink(missing_ok=True)  # used once; the login lives in tailscaled.state
+        # the key stays saved for a later login; the login itself lives in tailscaled.state
         status = parse_status(cli("status", "--json", run=self.run, timeout=20).stdout or "{}")
       else:
         error = (result.stderr or result.stdout or "").strip().splitlines()
-        if key:  # a refused key isn't tried again: the user pastes a new one
-          AUTHKEY_FILE.unlink(missing_ok=True)
-        write_status("needs_login", error=(error[-1] if error else "login failed")[:160].replace(key or "\0", "<key>"))
+        write_status("needs_login", refused_key_sha=key_sha,
+                     error=(error[-1] if error else "login failed")[:160].replace(key or "\0", "<key>"))
         return
-    write_status(**status)
+    write_status(**status, key_saved=AUTHKEY_FILE.exists())
 
 
 def main():

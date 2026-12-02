@@ -362,8 +362,9 @@ seconds instead of minutes. Without one it still works, just slower on a cold st
 <input id="assist" autocomplete="off" placeholder="u-blox AssistNow token (empty: remove)">
 <button class="alt" onclick="send('assistnow')">Save AssistNow token</button></fieldset>
 <fieldset><legend>Remote access (Tailscale)</legend><small>Lets your computer reach this device's SSH from anywhere,
-the phone's hotspot included. Create an auth key in the Tailscale admin console (Settings, Keys), paste it here once:
-it is used to join your network, then deleted from the device. Status: <span id="tsstate">see the status line</span>.</small>
+the phone's hotspot included. Create an auth key in the Tailscale admin console (Settings, Keys; a reusable key is best)
+and paste it here once. It is kept on the device, never shown again, and used only if the device ever has to sign in
+to Tailscale again. Status: <span id="tsstate">see the status line</span>.</small>
 <input id="tskey" autocomplete="off" placeholder="tskey-auth-… (only needed once)">
 <button class="alt" onclick="send('tailscale',{enabled:true,authkey:$('tskey').value.trim()})">Turn on / join</button>
 <button class="alt" onclick="send('tailscale',{enabled:false})">Turn off</button></fieldset>
@@ -629,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
         return
       reply("AssistNow token saved: the GPS uses it on its next download" if token else "AssistNow token removed")
     elif path == "/api/tailscale":
-      # on/off, and the one-time auth key from the Tailscale admin page (used once by tailscale_manager, then deleted)
+      # on/off, and the auth key from the Tailscale admin page (kept on the device for later logins: tailscale_manager)
       key = str(data.get("authkey", "")).strip()
       if key and not tailscale.valid_authkey(key):
         self._json(400, {"success": 0, "error": "A Tailscale auth key starts with tskey-"}, cookie)

@@ -90,8 +90,30 @@ def restore_backup() -> bool:
   return True
 
 
+VENDORED = ("capnproto", "zstd", "zeromq", "ffmpeg", "eigen", "json11", "acados")
+
+
+def capnp_bin_dir() -> str:
+  try:
+    import capnproto
+    return str(capnproto.BIN_DIR)
+  except Exception:
+    return ""
+
+
 def tools_missing() -> list[str]:
-  return [t for t in ("scons", "clang++", "capnpc-c++") if shutil.which(t) is None]
+  """What the build needs: clang++, scons and the vendored dependencies are python packages of openpilot's own
+  environment (this process runs in it), not system headers."""
+  import importlib
+  missing = [] if shutil.which("clang++") else ["clang++"]
+  for name in ("SCons", *VENDORED):
+    try:
+      importlib.import_module(name)
+    except Exception:
+      missing.append(name)
+  if not os.path.exists(os.path.join(capnp_bin_dir(), "capnpc-c++")):
+    missing.append("capnpc-c++")
+  return missing
 
 
 def needs_rebuild() -> tuple[bool, list[str]]:
@@ -111,7 +133,9 @@ def rebuild(run=subprocess.Popen) -> bool:
   shutil.copy2(LOGGERD, BACKUP)
   LOCK_FILE.write_text(str(os.getpid()))
   write_status("building", missing_before=missing_services())
-  proc = run(["nice", "-n", "15", "scons", f"-j{JOBS}", *TARGETS], cwd=BASEDIR,
+  env = dict(os.environ)  # capnpc and its plugin from comma-deps-capnproto, then this python's own bin dir
+  env["PATH"] = os.pathsep.join(p for p in (capnp_bin_dir(), os.path.dirname(sys.executable), env.get("PATH", "")) if p)
+  proc = run(["nice", "-n", "15", sys.executable, "-m", "SCons", f"-j{JOBS}", *TARGETS], cwd=BASEDIR, env=env,
              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
   def stop(signum, frame):  # going onroad: the manager stops this process

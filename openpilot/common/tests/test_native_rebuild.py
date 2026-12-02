@@ -34,7 +34,7 @@ class FakeScons:
     self.loggerd, self.writes, self.code = loggerd, writes, code
 
   def __call__(self, cmd, **kwargs):
-    assert "scons" in cmd and nr.building()  # the lock is held while scons runs
+    assert "SCons" in cmd and nr.building()  # the lock is held while scons runs
     if self.writes is not None:
       self.loggerd.write_bytes(self.writes)
     self.returncode = self.code

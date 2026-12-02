@@ -126,20 +126,28 @@ def test_login_once_with_the_key_then_connected(env):
   m.step(1)
   s = ts.read_status()
   assert s == {**s, "state": "connected", "ip": "100.101.102.103", "name": "comma-7ad90eb8.tail1234.ts.net"}
-  assert not ts.AUTHKEY_FILE.exists()                        # used once, then deleted
+  assert ts.AUTHKEY_FILE.read_text() == "tskey-auth-GOODKEY1234"   # kept for a later login
+  assert oct(ts.AUTHKEY_FILE.stat().st_mode & 0o777) == "0o600" and ts.read_status()["key_saved"] is True
   assert "100.101.102.103" in ts.describe()
   m.step(2)                                                  # stays connected, no new login
   assert sum(1 for c in fake.calls if c[:1] == ["up"]) == 1
+  fake.logged_in = False                                     # the login is lost (state wiped, node key expired)
+  m.step(3)                                                  # signs in again with the saved key, by itself
+  assert ts.read_status()["state"] == "connected" and sum(1 for c in fake.calls if c[:1] == ["up"]) == 2
 
 
-def test_refused_key_is_deleted_and_not_echoed(env):
+def test_refused_key_is_not_retried_nor_echoed_until_a_new_one(env):
   ts.set_enabled(True)
-  m, _ = manager()
+  m, fake = manager()
   ts.save_authkey("tskey-auth-WRONGKEY999")
   m.step(0)
   s = ts.read_status()
   assert s["state"] == "needs_login" and "WRONGKEY" not in s["error"] and "<key>" in s["error"]
-  assert not ts.AUTHKEY_FILE.exists()
+  m.step(1)                                                  # the same refused key: not sent again
+  assert sum(1 for c in fake.calls if c[:1] == ["up"]) == 1 and "refused" in ts.read_status()["error"]
+  ts.save_authkey("tskey-auth-GOODKEY1234")                  # a new key: used
+  m.step(2)
+  assert ts.read_status()["state"] == "connected"
 
 
 def test_authkey_format():
