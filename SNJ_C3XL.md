@@ -46,6 +46,17 @@ This is a prebuilt branch: the device runs the committed binaries, it doesn't co
 2. `bash tools/build_native_on_device.sh build` (clones the branch to `/data/build/sunnypilot`, regenerates services.h from services.py, builds the logger, and lists any service still missing from it; the running `/data/openpilot` isn't touched). `BRANCH=` builds another branch.
 3. Copy `/data/build/sunnypilot/openpilot/system/loggerd/loggerd` into the branch at the same path, commit, push; the device installs it with the next update.
 
+### Custom Event slots (shared by every snjvirtual/sunnypilot branch on this C3XL)
+| Slot | Service | Struct id | Branch | Logged by Mr-One's loggerd |
+|---|---|---|---|---|
+| @136 | gpsLocationSP | 0xcb9fd56c7057593a | Mr-One / sunnypilot base | yes |
+| @137 | speedVisionSP | 0xc2243c65e0340384 | c3xl-dev-vision | needs the rebuild |
+| @138 | speedCameraSP | 0x9ccdc8676701b412 | c3xl-dev-vision | needs the rebuild |
+| @139 | mapboxSpeedLimitSP | 0xcd96dafb67a082d0 | c3xl-dev-vision | needs the rebuild |
+| @140-@144 | free: reserved for c3xl-dev-vision | | | |
+| @145 | trafficLightSP | 0xa4f1eb3323f5f582 | c3xl-dev-radar / c3xl-dev-tlight | needs the rebuild |
+`longitudinalPlanSP.anticipation @8` and `LongitudinalPlanSource.anticipation @4` (c3xl-dev-radar) are in this branch's schema too, so one schema decodes every branch's logs in cabana. Take a new slot from this table and update it on every branch.
+
 ## Tests (run off-device)
 ```bash
 python -m pytest -q -o addopts='' openpilot/sunnypilot/speed_limits/tests \

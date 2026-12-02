@@ -99,6 +99,7 @@ _services: dict[str, tuple] = {
   "speedVisionSP": (True, 5., 5),
   "speedCameraSP": (True, 4., 4),
   "mapboxSpeedLimitSP": (True, 1., 1),
+  "trafficLightSP": (True, 4., 4),
 
   # debug
   "uiDebug": (True, 0., 1),
