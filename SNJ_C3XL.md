@@ -57,6 +57,10 @@ This is a prebuilt branch: the device runs the committed binaries, it doesn't co
 | @145 | trafficLightSP | 0xa4f1eb3323f5f582 | c3xl-dev-radar / c3xl-dev-tlight | needs the rebuild |
 `longitudinalPlanSP.anticipation @8` and `LongitudinalPlanSource.anticipation @4` (c3xl-dev-radar) are in this branch's schema too, so one schema decodes every branch's logs in cabana. Take a new slot from this table and update it on every branch.
 
+## Remote access (Tailscale) and the on-device logger rebuild
+- **Tailscale** (`tailscale_manager`, off by default): switched on from the destination page with a one-time auth key from the Tailscale admin console (Settings, Keys). The device downloads the official arm64 release from pkgs.tailscale.com, checks its SHA-256, keeps it in `/data/tailscale`, and runs tailscaled in userspace-networking mode (the 4.9 kernel has no WireGuard). The key is used once, then deleted. With Tailscale on your PC too, `ssh comma@<device tailnet name or 100.x address>` works from anywhere, still with your SSH key. Status on the page and in `TailscaleStatus.json`.
+- **native_rebuild** (offroad): when the installed loggerd doesn't name every service of services.py, it rebuilds loggerd on the device (backup, scons, verify, else restore). No compiler on the device: status `no_compiler`. Status in `NativeRebuild.json`; both in `tools/c3xl_nav_diag.py`.
+
 ## Tests (run off-device)
 ```bash
 python -m pytest -q -o addopts='' openpilot/sunnypilot/speed_limits/tests \

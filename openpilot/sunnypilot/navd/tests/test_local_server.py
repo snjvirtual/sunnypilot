@@ -291,3 +291,23 @@ def test_assistnow_token_is_saved_as_the_param_pigeond_reads(monkeypatch, tmp_pa
     assert _post(port, "/api/assistnow", {"token": "AbCdEfGhIjKlMnOpQrStUv"})[0] == 403  # needs a login
   finally:
     server.shutdown()
+
+
+def test_tailscale_switch_and_key_from_the_page(monkeypatch, tmp_path):
+  from openpilot.sunnypilot import tailscale_manager as tsm
+  extra = tmp_path / "extra"
+  for name, value in {"EXTRA": extra, "ENABLED_FILE": extra / "TailscaleEnabled", "AUTHKEY_FILE": extra / "TailscaleAuthKey",
+                      "STATUS_FILE": extra / "TailscaleStatus.json"}.items():
+    monkeypatch.setattr(tsm, name, value)
+  server, port = _server(monkeypatch, tmp_path)
+  try:
+    _, _, cookie = _post(port, "/api/status", {"pin": "123456"})
+    assert _post(port, "/api/tailscale", {"enabled": True, "authkey": "not-a-key"}, cookie)[0] == 400
+    status, j, _ = _post(port, "/api/tailscale", {"enabled": True, "authkey": "tskey-auth-ABCDEFGHIJKL"}, cookie)
+    assert status == 200 and tsm.enabled() and tsm.AUTHKEY_FILE.read_text() == "tskey-auth-ABCDEFGHIJKL"
+    assert oct(tsm.AUTHKEY_FILE.stat().st_mode & 0o777) == "0o600" and "tailscale" in j
+    _post(port, "/api/tailscale", {"enabled": False}, cookie)
+    assert not tsm.enabled()
+    assert _post(port, "/api/tailscale", {"enabled": True})[0] == 403  # needs a login
+  finally:
+    server.shutdown()

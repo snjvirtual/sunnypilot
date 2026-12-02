@@ -138,6 +138,8 @@ procs = [
   PythonProcess("sourcelogd", "openpilot.sunnypilot.navd.sourcelogd", only_onroad),
   # snjvirtual/sunnypilot: rebuilds loggerd on the device (offroad) when services.py has services it doesn't log
   PythonProcess("native_rebuild", "openpilot.sunnypilot.native_rebuild", only_offroad),
+  # snjvirtual/sunnypilot: Tailscale (off until switched on from the destination page): SSH from anywhere
+  PythonProcess("tailscale", "openpilot.sunnypilot.tailscale_manager", always_run),
   #PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),  # disabled
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),

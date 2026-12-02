@@ -13,6 +13,7 @@ the first time the PIN is right (one year, so the phone stays signed in):
   POST /api/clear | /api/status | /api/logout
   POST /api/token        {"token": "pk.xxx"}: checked with Mapbox, then saved; "" tests the saved one
   POST /api/token_remove
+  POST /api/tailscale    {"enabled": true|false, "authkey": "tskey-auth-..."}: remote access (tailscale_manager)
   POST /api/assistnow    {"token": "<u-blox AssistNow token>" or ""}: the AssistNowToken param pigeond uses
   POST /api/pin          {"pin": "<current>", "new_pin": "4-8 digits"}   the user's own fixed PIN; signs other phones out
   POST /api/places | /api/place_save {"name", "text"} | /api/place_delete {"slug"} | /api/place_go {"slug"}
@@ -41,6 +42,7 @@ from pathlib import Path
 
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR, get_mapbox_token, put_mapbox_token, remove_mapbox_token, \
   valid_mapbox_token
+from openpilot.sunnypilot import tailscale_manager as tailscale
 from openpilot.sunnypilot.navd.status import read_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, MAX_WAYPOINTS, parse_waypoints, valid_coordinate
 
@@ -359,6 +361,12 @@ field to test the saved token.</small>
 seconds instead of minutes. Without one it still works, just slower on a cold start.</small>
 <input id="assist" autocomplete="off" placeholder="u-blox AssistNow token (empty: remove)">
 <button class="alt" onclick="send('assistnow')">Save AssistNow token</button></fieldset>
+<fieldset><legend>Remote access (Tailscale)</legend><small>Lets your computer reach this device's SSH from anywhere,
+the phone's hotspot included. Create an auth key in the Tailscale admin console (Settings, Keys), paste it here once:
+it is used to join your network, then deleted from the device. Status: <span id="tsstate">see the status line</span>.</small>
+<input id="tskey" autocomplete="off" placeholder="tskey-auth-… (only needed once)">
+<button class="alt" onclick="send('tailscale',{enabled:true,authkey:$('tskey').value.trim()})">Turn on / join</button>
+<button class="alt" onclick="send('tailscale',{enabled:false})">Turn off</button></fieldset>
 <fieldset><legend>PIN</legend><small>Choose your own fixed PIN (4-8 digits). Other phones are signed out.</small>
 <input id="curpin" inputmode="numeric" autocomplete="current-password" placeholder="Current PIN">
 <input id="newpin" inputmode="numeric" autocomplete="new-password" placeholder="New PIN">
@@ -380,6 +388,7 @@ async function send(kind,extra){const m=$('msg');m.textContent='…';extra=extra
       if(kind==='pin'){$('pin').value=extra.new_pin;$('newpin').value='';$('curpin').value=''}}
     if(kind==='logout'){signedIn(false);return}
     if(code===403){if(kind!=='pin')signedIn(false);return}
+    if(j.tailscale){$('tsstate').textContent=j.tailscale;$('tskey').value=''}
     signedIn(true);if(j.hostname!==undefined)host=j.hostname;if(j.status)$('status').innerHTML='<small>'+j.status+'</small>';
     if(j.places)showPlaces(j.places,j.key,j.hostname);else loadPlaces()}
   catch(e){m.textContent='Device not reachable'}}
@@ -488,7 +497,8 @@ class Handler(BaseHTTPRequestHandler):
     saved = get_mapbox_token(self.params)
     token = f"Mapbox token saved (…{saved[-4:]})." if saved else "No Mapbox token: routes can't be computed."
     _, nav = read_status()
-    return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token + " Navigation: " + nav + ".")
+    return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token + " Navigation: " + nav + ". " +
+                       tailscale.describe() + ".")
 
   def _places(self) -> list[dict]:
     return [{"slug": slug, "name": p.get("name", slug), "summary": describe(p.get("destination"))}
@@ -618,6 +628,23 @@ class Handler(BaseHTTPRequestHandler):
         self._json(500, {"success": 0, "error": f"Couldn't save it on the device: {type(e).__name__}"}, cookie)
         return
       reply("AssistNow token saved: the GPS uses it on its next download" if token else "AssistNow token removed")
+    elif path == "/api/tailscale":
+      # on/off, and the one-time auth key from the Tailscale admin page (used once by tailscale_manager, then deleted)
+      key = str(data.get("authkey", "")).strip()
+      if key and not tailscale.valid_authkey(key):
+        self._json(400, {"success": 0, "error": "A Tailscale auth key starts with tskey-"}, cookie)
+        return
+      try:
+        if key:
+          tailscale.save_authkey(key)
+        if "enabled" in data:
+          tailscale.set_enabled(bool(data["enabled"]))
+      except OSError as e:
+        self._json(500, {"success": 0, "error": f"Couldn't save it on the device: {e}"}, cookie)
+        return
+      on = tailscale.enabled()
+      reply(("Tailscale on" if on else "Tailscale off") + (": joining your network with the key" if key and on else ""),
+            tailscale=tailscale.describe())
     elif path == "/api/token_remove":
       remove_mapbox_token(self.params)
       reply("Token removed")

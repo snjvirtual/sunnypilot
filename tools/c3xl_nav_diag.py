@@ -80,6 +80,16 @@ try:
 except Exception as e:
   print("mapd paths:", type(e).__name__)
 
+section("logger rebuild and Tailscale")
+for name in ("NativeRebuild.json", "TailscaleStatus.json"):
+  try:
+    data = json.loads((EXTRA / name).read_text())
+    data.pop("log_tail", None)
+    print(f"{name}:", data)
+  except (OSError, ValueError):
+    print(f"{name}: none")
+print("Tailscale enabled:", (EXTRA / "TailscaleEnabled").exists(), "| installed:", os.path.exists("/data/tailscale/bin/tailscaled"))
+
 section("Mapbox (with the saved token; the token is not printed)")
 if token:
   import requests
