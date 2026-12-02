@@ -316,3 +316,167 @@ def test_guard_b_no_match_returns_none():
   v_ego = 20.0
   pole = track(env, 4, 45.0, 0.0, 0.0, v_ego)
   assert env["match_vision_to_track"](v_ego, camera_lead(45.0, 0.0, 18.0), {4: pole}, True) is None
+
+
+# ---- faster pull-away and standstill gap ----
+
+def go_run(gaps_speeds, v_ego=0.0, in_control=True):
+  g = radar.GoDetector()
+  states = []
+  for k, (gap, v) in enumerate(gaps_speeds):
+    states.append(g.update(k * DT, v_ego, in_control, gap, v))
+  return states
+
+
+def test_go_fires_when_the_lead_pulls_away():
+  # standing at 4.4 m, then the lead accelerates at 1.5 m/s^2
+  seq = [(4.4, 0.0)] * 20
+  gap, v = 4.4, 0.0
+  for _ in range(30):
+    v += 1.5 * DT; gap += v * DT
+    seq.append((gap, v))
+  states = go_run(seq)
+  assert states[0] == radar.GO_ARMED and radar.GO_GO in states
+  fired = states.index(radar.GO_GO) - 20
+  assert fired * DT < 1.0  # within a second of the lead starting
+
+
+def test_go_ignores_a_creeping_lead():
+  # seen on the owner's drive: 0.5 m/s, 0.9 m forward, then stopped again
+  seq = [(3.5, 0.0)] * 10 + [(3.5 + 0.05 * k, 0.45) for k in range(18)] + [(4.4, 0.0)] * 20
+  assert radar.GO_GO not in go_run(seq)
+
+
+def test_go_needs_openpilot_in_control_and_a_lead():
+  seq = [(4.4, 0.0)] * 5 + [(4.4 + 0.2 * k, 2.0) for k in range(10)]
+  assert set(go_run(seq, in_control=False)) == {radar.GO_IDLE}
+  assert set(go_run([(math.nan, math.nan)] * 10)) == {radar.GO_IDLE}
+
+
+def test_go_window_ends_when_the_lead_stops():
+  g = radar.GoDetector()
+  for k in range(25):
+    g.update(k * DT, 0.0, True, 4.4, 0.0)
+  for k in range(25, 32):
+    g.update(k * DT, 0.0, True, 4.4 + 0.2 * (k - 24), 2.0)
+  assert g.state == radar.GO_GO
+  g.update(1.7, 0.5, True, 6.0, 0.1)
+  assert g.state == radar.GO_IDLE
+
+
+def test_go_window_ends_by_speed_and_time():
+  g = radar.GoDetector()
+  for k in range(25):
+    g.update(k * DT, 0.0, True, 4.4, 0.0)
+  for k in range(25, 32):
+    g.update(k * DT, 0.0, True, 4.4 + 0.2 * (k - 24), 2.0)
+  assert g.state == radar.GO_GO
+  g.update(1.7, radar.GO_END_V + 0.1, True, 8.0, 4.0)
+  assert g.state == radar.GO_IDLE
+
+
+class GoProvider:
+  go_relief, go_end_v = 2.5, 3.0
+
+  def __init__(self, acting):
+    self.go_acting = acting
+
+  def update(self, sm, v_ego, values):
+    return limits.NONE, settings.MODE_SHADOW
+
+  def fill(self, anticipation):
+    pass
+
+
+def go_planner(acting, extra=0, CP_long=True, enabled=True, v_ego=0.0):
+  p = planner.AnticipationPlanner(NS(openpilotLongitudinalControl=CP_long), None, providers=[GoProvider(acting)])
+  sm = SM(0.0, [], model(), v_ego=v_ego)
+  sm['carControl'] = NS(enabled=enabled, cruiseControl=NS(override=False))
+  p.update(sm)
+  p.values = dict(p.values, stop_gap_extra=extra)
+  return p
+
+
+def test_standstill_gap_offset_fades_with_speed():
+  assert go_planner(False, extra=2).lead_gap_offset(0.0) == -2.0
+  assert go_planner(False, extra=2).lead_gap_offset(5.0) == pytest.approx(-1.0)
+  assert go_planner(False, extra=2).lead_gap_offset(12.0) == 0.0
+  assert go_planner(False, extra=2, enabled=False).lead_gap_offset(0.0) == 0.0
+
+
+def test_pull_away_relief_blends_into_the_normal_gap():
+  p = go_planner(True, extra=2)
+  assert p.go_active
+  assert p.lead_gap_offset(0.0) == pytest.approx(2.5)
+  # at the window's end speed it equals the offset without the window: no jump when it ends
+  assert p.lead_gap_offset(3.0) == pytest.approx(go_planner(False, extra=2).lead_gap_offset(3.0))
+
+
+def test_pull_away_drops_the_model_candidate():
+  cands = [(0.6, "lead0", False), (0.5, "cruise", False), (0.09, "e2e", True)]
+  assert [c[1] for c in go_planner(True).filter_candidates(cands, "e2e")] == ["lead0", "cruise"]
+  assert go_planner(False).filter_candidates(cands, "e2e") == cands
+  assert go_planner(True, CP_long=False).filter_candidates(cands, "e2e") == cands
+
+
+def test_provider_go_only_switch_runs_without_anticipation():
+  p = radar.Provider(NS(openpilotLongitudinalControl=True), None)
+  values = dict(settings.defaults(), radar_go=True)
+  gap, v = 4.4, 0.0
+  for k in range(60):
+    if k >= 30:
+      v += 1.5 * DT; gap += v * DT
+    sm = SM(k * DT, [point(1_000_002, gap, 0.0, v)], model(), v_ego=0.0, lead=NS(present=True, dRel=gap, vLead=v, radar=True))
+    limit, mode = p.update(sm, 0.0, values)
+  assert not limit.any and p.go.state == radar.GO_GO and p.go_acting
+  assert p.start_kick(0.0) == radar.GO_KICK_ACCEL and p.start_kick(radar.GO_KICK_V) is None
+
+
+def test_provider_go_needs_the_published_lead():
+  p = radar.Provider(NS(openpilotLongitudinalControl=True), None)
+  values = dict(settings.defaults(), radar_go=True)
+  gap, v = 4.4, 0.0
+  for k in range(60):
+    if k >= 30:
+      v += 1.5 * DT; gap += v * DT
+    p.update(SM(k * DT, [point(1_000_002, gap, 0.0, v)], model(), v_ego=0.0), 0.0, values)  # no leadOne
+  assert p.go.state == radar.GO_IDLE
+
+
+def test_go_ignores_a_vehicle_already_moving_when_seen():
+  # a scooter appearing in front at 1.4 m, already at 2.5 m/s (seen on the owner's drive)
+  seq = [(4.4, 0.0)] * 25
+  g = radar.GoDetector()
+  for k, (gap, v) in enumerate(seq):
+    g.update(k * DT, 0.0, True, gap, v, 1)
+  for k in range(25, 45):
+    g.update(k * DT, 0.0, True, 1.4 + 0.125 * (k - 25), 2.5, 2)
+  assert g.state != radar.GO_GO
+
+
+class KickProvider(GoProvider):
+  def start_kick(self, v_ego):
+    return 0.5 if v_ego < 0.5 else None
+
+
+def kick_planner(acting=True, caution=False):
+  p = planner.AnticipationPlanner(NS(openpilotLongitudinalControl=True), None, providers=[KickProvider(acting)])
+  p.update(SM(0.0, [], model(), v_ego=0.0))
+  if caution:
+    p.limit = limits.Limit("radar", a_max=0.0)
+  return p
+
+
+def test_start_kick():
+  assert kick_planner().start_kick(0.06, True, 0.0) == (0.5, False)
+  assert kick_planner().start_kick(0.06, True, 0.6) == (0.06, True)     # rolling: the planner's own request
+  assert kick_planner().start_kick(-0.5, True, 0.0) == (-0.5, True)     # something asks to brake
+  assert kick_planner(acting=False).start_kick(0.06, True, 0.0) == (0.06, True)
+  assert kick_planner(caution=True).start_kick(0.06, True, 0.0) == (0.06, True)
+
+
+def test_settings_stop_gap_choices(tmp_path):
+  path = tmp_path / "a.json"
+  assert settings.put("stop_gap_extra", 3, path)["stop_gap_extra"] == 3
+  assert settings.put("stop_gap_extra", 5, path)["stop_gap_extra"] == 0
+  assert settings.put("radar_go", 1, path)["radar_go"] is True

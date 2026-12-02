@@ -54,6 +54,14 @@ class AnticipationSettingsLayout(Widget):
     self._modes[name] = (item, enabled)
     return item
 
+  def _choice(self, name: str, title: str, texts):
+    """A row of buttons for an integer setting whose values are 0..len(texts)-1."""
+    item = multiple_button_item_sp(title=lambda t=title: tr(t), description=lambda n=name: tr(settings.FIELDS[n][1]),
+                                   buttons=texts, selected_index=int(self._values[name]), button_width=200,
+                                   callback=lambda index, n=name: self._put(n, index), inline=False)
+    self._modes[name] = (item, lambda: True)
+    return item
+
   def _initialize_items(self):
     items = []
     if has_feature("radar"):
@@ -64,6 +72,9 @@ class AnticipationSettingsLayout(Widget):
         self._mode("radar_mode", "Radar Anticipation Mode", lambda: bool(self._values["radar_anticipation"])),
         self._toggle("radar_cutin_exception", "Cut-in Safety Exception",
                      enabled=lambda: bool(self._values["radar_anticipation"])),
+        self._choice("stop_gap_extra", "Standstill Gap", [lambda: tr("6 m"), lambda: tr("7 m"), lambda: tr("8 m"),
+                                                          lambda: tr("9 m")]),
+        self._toggle("radar_go", "Faster Pull-away"),
       ]
     if has_feature("traffic_light"):
       items += [

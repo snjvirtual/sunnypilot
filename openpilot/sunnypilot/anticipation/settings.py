@@ -29,6 +29,10 @@ FIELDS: dict[str, tuple[bool | int, str]] = {
   "radar_mode": (MODE_SHADOW, "0 shadow (log only), 1 acceleration caps, 2 caps + gentle braking (at most 1.0 m/s^2)."),
   "radar_cutin_exception": (False, "Safety exception: a close incoming vehicle (time gap under 0.8 s, slower than us) "
                                    "becomes the lead at once."),
+  "stop_gap_extra": (0, "Extra gap to a stopped lead, in metres on top of openpilot's 6 m. Fades out by 36 km/h, so "
+                        "the following distance on the road stays as it is."),
+  "radar_go": (False, "Faster pull-away: when the radar sees the stopped lead clearly pulling away, start at once "
+                      "instead of waiting for the full standing gap and the driving model's slower ramp."),
   # traffic lights (sunnypilot/traffic_lights, sunnypilot/anticipation/providers/traffic_light.py)
   "tlight": (False, "Traffic lights: read the lights on the narrow road camera."),
   "tlight_mode": (MODE_SHADOW, "0 shadow (log only), 1 acceleration caps, 2 caps + gentle braking (at most 1.0 m/s^2)."),
@@ -43,6 +47,10 @@ def defaults() -> dict:
   return {k: v[0] for k, v in FIELDS.items()}
 
 
+# allowed values of the integer fields (the others are modes)
+CHOICES: dict[str, tuple[int, ...]] = {"stop_gap_extra": (0, 1, 2, 3)}
+
+
 def _clean(name: str, value):
   default = FIELDS[name][0]
   if isinstance(default, bool):
@@ -51,7 +59,7 @@ def _clean(name: str, value):
     value = int(value)
   except (TypeError, ValueError):
     return default
-  return value if value in MODES else default
+  return value if value in CHOICES.get(name, MODES) else default
 
 
 def load(path: Path = SETTINGS_FILE) -> dict:

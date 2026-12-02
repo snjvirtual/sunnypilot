@@ -217,6 +217,10 @@ class LongitudinalMpc:
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
     self.source = LongitudinalPlanSource.cruise
+    # snjvirtual/sp: metres added to the lead obstacles (sunnypilot/anticipation). Negative keeps a larger gap to the lead
+    # (standstill gap), positive lets a departing lead's gap be shorter (faster pull-away). STOP_DISTANCE itself is
+    # compiled into the solver, which this prebuilt build can't rebuild; the obstacle is a runtime parameter.
+    self.lead_gap_offset = 0.0
 
   def reset(self):
     self.solver.reset()
@@ -319,7 +323,7 @@ class LongitudinalMpc:
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
-    x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle])
+    x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle]) + self.lead_gap_offset
     self.source = MPC_SOURCES[np.argmin(x_obstacles[0])]
 
     self.yref[:,:] = 0.0

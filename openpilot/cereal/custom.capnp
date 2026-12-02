@@ -342,6 +342,11 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       aMaxCap @11 :Float32;
       aMaxCapped @12 :Bool;
       leadTwoAheadDecel @13 :Float32;  # m/s^2, the car ahead of the lead, 0 when none
+      goEnabled @14 :Bool;          # faster pull-away switch (acts only when on; logged either way)
+      goState @15 :UInt8;           # 0 idle, 1 armed (stopped behind a lead), 2 the lead is pulling away
+      goLeadGap @16 :Float32;       # m, the standing/departing lead's gap, 0 none
+      goLeadSpeed @17 :Float32;     # m/s, its speed
+      gapOffset @18 :Float32;       # m added to the planner's lead obstacles: < 0 standstill gap, > 0 pull-away
     }
 
     struct TrafficLight {

@@ -74,8 +74,20 @@ class LongitudinalPlannerSP:
     return self.output_v_target, self.output_a_target
 
   def radar_state_anticipation(self, sm: messaging.SubMaster):
-    """snjvirtual/sp: radarState for the MPC, with the radar's cut-in safety exception as leadTwo when it applies."""
-    return self.anticipation.radar_state_for_mpc(sm['radarState'], sm['carState'].vEgo)
+    """snjvirtual/sp: radarState for the MPC, with the radar's cut-in safety exception as leadTwo when it applies. Also
+    sets the MPC's lead-gap offset (extra standstill gap, faster pull-away)."""
+    v_ego = sm['carState'].vEgo
+    self.mpc.lead_gap_offset = self.anticipation.lead_gap_offset(v_ego)
+    return self.anticipation.radar_state_for_mpc(sm['radarState'], v_ego)
+
+  def start_kick_anticipation(self, a_target: float, should_stop: bool, v_ego: float) -> tuple[float, bool]:
+    """snjvirtual/sp: during a faster pull-away, until the car rolls, a firm start request instead of the planner's slow
+    ramp (the car only leaves its standstill hold at about 0.4 m/s^2)."""
+    return self.anticipation.start_kick(a_target, should_stop, v_ego)
+
+  def candidates_anticipation(self, candidates: list, e2e_source) -> list:
+    """snjvirtual/sp: during a faster pull-away the driving model's slower candidate is left out."""
+    return self.anticipation.filter_candidates(candidates, e2e_source)
 
   def cap_accel_anticipation(self, a_target: float) -> float:
     """snjvirtual/sp: the acceleration cap of radar anticipation / traffic lights (caution: 0), else a_target."""

@@ -41,6 +41,20 @@ PLAN_DECEL = -0.5                     # m/s^2, the model's desired acceleration:
 LANE_JUMP, FREEZE_S = 0.5, 2.0        # our own lane change: lane centre jump (m), hold off the cut-in test (s)
 STALE_S = 0.3                         # radarTracks older than this (vs modelV2): no tracks
 CONFIRM_PLAN, CONFIRM_LEAD = 1, 2     # how a standing vehicle is confirmed (confirmed_standing)
+# faster pull-away (GoDetector)
+GO_IDLE, GO_ARMED, GO_GO = 0, 1, 2
+GO_STANDSTILL = 0.3                   # m/s: we are stopped
+GO_MAX_GAP, GO_Y = 10.0, 1.2          # m: the standing lead's distance; sideways limit when the lane is unknown
+GO_LEAD_MATCH = 2.5                   # m: openpilot's leadOne must be within this of the radar gap
+GO_STAND_FRAMES = 20                  # the same track standing (< GO_LEAD_STOPPED) for 1 s before it may fire
+GO_V, GO_HOLD, GO_OPEN = 0.6, 4, 0.5  # the lead: faster than 0.6 m/s for 4 frames (0.2 s), 0.5 m further than at its nearest
+GO_END_V, GO_MAX_S = 3.0, 3.0         # the window ends at 3 m/s or after 3 s
+GO_LEAD_STOPPED = 0.3                 # m/s: the lead stopped again, the window ends at once
+GO_RELIEF = 2.5                       # m the planner lets the departing lead's gap be shorter (6 m -> 3.5 m at standstill)
+GO_KICK_ACCEL = 0.5                   # m/s^2 start request until rolling: the Sportage left its standstill hold only at
+                                      # about 0.44 m/s^2 requested (the planner's own ramp took 1.6 s to get there)
+GO_KICK_V = 0.5                       # m/s: rolling, the kick ends and the planner takes over
+GO_KICK_MIN_GAP = 3.5                 # m: no kick with the lead nearer than this
 
 
 def lane_centre(lane_x, left_y, right_y):
@@ -178,12 +192,65 @@ def confirmed_standing(distance: float, model_leads, plan_end_v: float, desired_
   return 0
 
 
+class GoDetector:
+  """Faster pull-away. Armed while openpilot holds the car at a standstill behind a lead within GO_MAX_GAP; it fires when
+  that lead is clearly pulling away: faster than GO_V for GO_HOLD frames and GO_OPEN further away than its nearest
+  point since we stopped. A lead creeping forward and stopping again (seen on the owner's drives: 0.5 m/s, 0.9 m) does
+  not fire it. The window ends once we roll past GO_END_V, after GO_MAX_S, or as soon as the lead stops or is lost."""
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.state = GO_IDLE
+    self.min_gap = math.inf
+    self.fast = 0
+    self.stood = 0
+    self.t_go = -1e9
+    self.gap = math.nan
+    self.lead_v = math.nan
+
+  def update(self, t: float, v_ego: float, in_control: bool, gap: float, lead_v: float, track_id: int | None = None) -> int:
+    # the same radar track must be followed through the whole check, and it must first have stood for GO_STAND_FRAMES:
+    # a flickering neighbour, or a scooter passing in front already moving, starts the check again (both seen on the
+    # owner's drives)
+    if track_id != getattr(self, "track_id", None) and self.state == GO_ARMED:
+      self.min_gap, self.fast, self.stood = gap, 0, 0
+    self.track_id = track_id
+    self.gap, self.lead_v = gap, lead_v
+    have_lead = math.isfinite(gap) and math.isfinite(lead_v)
+    if not in_control or not have_lead:
+      self.reset()
+      self.gap, self.lead_v = gap, lead_v
+      return self.state
+    if self.state == GO_GO:
+      if v_ego > GO_END_V or t - self.t_go > GO_MAX_S or lead_v < GO_LEAD_STOPPED:
+        self.reset()
+        self.gap, self.lead_v = gap, lead_v
+      return self.state
+    if v_ego < GO_STANDSTILL:
+      if self.state == GO_IDLE:
+        self.state, self.min_gap, self.fast, self.stood = GO_ARMED, gap, 0, 0
+      self.min_gap = min(self.min_gap, gap)
+      if lead_v < GO_LEAD_STOPPED:
+        self.stood += 1
+      self.fast = self.fast + 1 if lead_v > GO_V else 0
+      if self.stood >= GO_STAND_FRAMES and self.fast >= GO_HOLD and gap - self.min_gap >= GO_OPEN:
+        self.state, self.t_go = GO_GO, t
+    else:
+      self.reset()
+      self.gap, self.lead_v = gap, lead_v
+    return self.state
+
+
 class Provider:
   name = "radar"
 
   def __init__(self, CP, CP_SP):
+    self.openpilot_long = bool(getattr(CP, "openpilotLongitudinalControl", True))
     self.policy = RadarPolicy()
+    self.go = GoDetector()
     self.enabled = False
+    self.go_enabled = False
     self.mode = settings.MODE_SHADOW
     self.caution = False
     self.n_tracks = 0
@@ -193,12 +260,32 @@ class Provider:
     self.tracks_by_id: dict[int, tuple[float, float, float]] = {}   # id -> (dRel, vRel, aRel)
     self.cutin_exception = False
 
+  go_relief = GO_RELIEF
+  go_end_v = GO_END_V
+
+  def start_kick(self, v_ego: float) -> float | None:
+    """The pull-away start request (m/s^2) while we haven't started rolling, None when it must not apply: the lead too
+    near, or not pulling away faster than we move."""
+    g = self.go
+    if not self.go_acting or v_ego >= GO_KICK_V or not math.isfinite(g.gap) or not math.isfinite(g.lead_v):
+      return None
+    if g.gap < GO_KICK_MIN_GAP or g.lead_v < v_ego + GO_V:
+      return None
+    return GO_KICK_ACCEL
+
+  @property
+  def go_acting(self) -> bool:
+    """Faster pull-away acts now (its switch on and the lead departing); logged in shadow otherwise."""
+    return self.go_enabled and self.go.state == GO_GO
+
   def update(self, sm, v_ego: float, values: dict):
     self.enabled = bool(values["radar_anticipation"])
+    self.go_enabled = bool(values["radar_go"])
     self.mode = int(values["radar_mode"])
     self.cutin_exception = bool(values["radar_cutin_exception"])
-    if not self.enabled:
+    if not (self.enabled or self.go_enabled):
       self.caution, self.standing_confirmed, self.limit = False, False, limits.NONE
+      self.go.reset()
       return limits.NONE, settings.MODE_SHADOW
 
     md = sm['modelV2']
@@ -225,6 +312,27 @@ class Provider:
     rs = sm['radarState']
     lead_d = rs.leadOne.dRel if rs.leadOne.present else math.inf
     CS = sm['carState']
+
+    # faster pull-away: the standing lead's gap and speed, from the nearest track in our lane, else the radar leadOne
+    in_control = bool(sm['carControl'].enabled) and self.openpilot_long
+    go_gap, go_v, go_id = math.nan, math.nan, None
+    if len(tracks):
+      near = tracks[(tracks[:, 1] > 0.5) & (tracks[:, 1] < GO_MAX_GAP) &
+                    np.where(np.isfinite(tracks[:, 4]), np.abs(tracks[:, 4]) < IN_LANE, np.abs(tracks[:, 2]) < GO_Y)]
+      if len(near):
+        r = near[np.argmin(near[:, 1])]
+        go_gap, go_v, go_id = float(r[1]), float(r[3]), int(r[0])
+    if not math.isfinite(go_gap) and rs.leadOne.present and rs.leadOne.radar and rs.leadOne.dRel < GO_MAX_GAP:
+      go_gap, go_v, go_id = float(rs.leadOne.dRel), float(rs.leadOne.vLead), -1
+    # only the car we are stopped behind: openpilot's published lead must be there and agree on the distance (a
+    # distant track moving with no lead published fired falsely on the owner's drives)
+    if not (rs.leadOne.present and abs(rs.leadOne.dRel - go_gap) < GO_LEAD_MATCH):
+      go_gap, go_v, go_id = math.nan, math.nan, None
+    self.go.update(t, v_ego, in_control, go_gap, go_v, go_id)
+
+    if not self.enabled:
+      self.caution, self.standing_confirmed, self.limit = False, False, limits.NONE
+      return limits.NONE, settings.MODE_SHADOW
     blinker = bool(CS.leftBlinker or CS.rightBlinker)
     model_leads = [(ld.prob, ld.x[0] - RADAR_TO_CAMERA) for ld in md.leadsV3 if len(ld.x)]
     plan_v = md.velocity.x[-1] if len(md.velocity.x) else 99.0
@@ -271,3 +379,7 @@ class Provider:
     r.aMaxCapped = math.isfinite(self.limit.a_max)
     r.aMaxCap = float(self.limit.a_max) if math.isfinite(self.limit.a_max) else 0.0
     r.leadTwoAheadDecel = float(self.policy.l2_decel) if self.enabled else 0.0
+    r.goEnabled = self.go_enabled
+    r.goState = self.go.state
+    r.goLeadGap = float(self.go.gap) if math.isfinite(self.go.gap) else 0.0
+    r.goLeadSpeed = float(self.go.lead_v) if math.isfinite(self.go.lead_v) else 0.0

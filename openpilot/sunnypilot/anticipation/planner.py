@@ -19,6 +19,8 @@ from openpilot.sunnypilot.anticipation import limits, settings
 PROVIDERS = ("radar", "traffic_light")
 PROVIDER_PACKAGE = "openpilot.sunnypilot.anticipation.providers"
 EXTRA_SERVICES = ["radarTracks", "trafficLightSP"]  # plannerd subscribes to these, never waiting for them
+STOP_GAP_FADE_V = 10.0  # m/s: the extra standstill gap is full at 0 and gone by 36 km/h
+KICK_NO_BRAKE = -0.1    # m/s^2: the start kick never overrides a plan that asks to brake
 
 
 def load_providers(CP, CP_SP, names=PROVIDERS) -> list:
@@ -62,9 +64,13 @@ class AnticipationPlanner:
     self.limit = limits.NONE      # what acts on the plan now
     self.proposed = limits.NONE   # what the modes allow, active or not (logged)
     self.active = False
+    self.in_control = False
+    self.values = settings.defaults()
+    self.gap_offset = 0.0         # the last lead_gap_offset() (logged)
 
   def update(self, sm, now: float | None = None) -> limits.Limit:
     values = settings.cached(now=now)
+    self.values = values
     CS = sm['carState']
     v_ego = CS.vEgo
     asks = []
@@ -74,9 +80,52 @@ class AnticipationPlanner:
     self.proposed = limits.combine(asks)
     cc = sm['carControl']
     in_control = bool(cc.enabled) and bool(self.CP.openpilotLongitudinalControl)
+    self.in_control = in_control
     self.active = in_control and not CS.gasPressed and not cc.cruiseControl.override and self.proposed.any
     self.limit = self.proposed if self.active else limits.NONE
     return self.limit
+
+  @property
+  def go_active(self) -> bool:
+    """A provider's faster pull-away acts now (the radar sees the stopped lead pulling away)."""
+    return self.in_control and any(getattr(p, "go_acting", False) for p in self.providers)
+
+  def lead_gap_offset(self, v_ego: float) -> float:
+    """Metres for LongitudinalMpc.lead_gap_offset: during a pull-away the provider's relief (> 0: start before the full
+    standing gap has opened), otherwise minus the extra standstill gap, faded out by STOP_GAP_FADE_V."""
+    offset = 0.0
+    if self.in_control:
+      fade = min(max(1.0 - v_ego / STOP_GAP_FADE_V, 0.0), 1.0)
+      offset = -float(self.values.get("stop_gap_extra", 0)) * fade
+      if self.go_active:
+        # blend from the full relief at a standstill to the normal offset at the window's end speed, so ending the
+        # window never makes the gap planner brake for a gap it suddenly finds too short
+        p = next(p for p in self.providers if getattr(p, "go_acting", False))
+        w = min(max(v_ego / getattr(p, "go_end_v", 3.0), 0.0), 1.0)
+        offset = (1.0 - w) * getattr(p, "go_relief", 0.0) + w * offset
+    self.gap_offset = offset
+    return offset
+
+  def start_kick(self, a_target: float, should_stop: bool, v_ego: float) -> tuple[float, bool]:
+    """(a_target, should_stop) after the pull-away start kick: while a provider's pull-away acts and the car is still
+    below its kick speed, at least its kick acceleration and no stop, provided nothing in the plan asks to brake
+    (a_target above KICK_NO_BRAKE) and the provider allows it (gap and lead speed checks)."""
+    if not self.go_active or a_target < KICK_NO_BRAKE or math.isfinite(self.limit.a_max):
+      return a_target, should_stop  # no pull-away, the plan brakes, or caution caps acceleration
+    for p in self.providers:
+      kick = p.start_kick(v_ego) if getattr(p, "go_acting", False) and hasattr(p, "start_kick") else None
+      if kick is not None:
+        return max(a_target, kick), False
+    return a_target, should_stop
+
+  def filter_candidates(self, candidates: list, e2e_source) -> list:
+    """The planner's (accel, source, should_stop) candidates. During a pull-away the driving model's own candidate is
+    left out: its slow ramp (and its shouldStop, released later than the radar sees the lead go) would otherwise win
+    the minimum. The gap planner (MPC) still plans around the lead."""
+    if not self.go_active:
+      return candidates
+    kept = [c for c in candidates if c[1] != e2e_source]
+    return kept or candidates
 
   def v_target(self, v_cruise: float) -> float:
     return min(v_cruise, self.limit.v_cap) if math.isfinite(self.limit.v_cap) else v_cruise
@@ -109,3 +158,4 @@ class AnticipationPlanner:
     anticipation.source = p.source
     for provider in self.providers:
       provider.fill(anticipation)
+    anticipation.radar.gapOffset = float(self.gap_offset)

@@ -9,6 +9,8 @@ Settings → Cruise → **Radar & Traffic Lights**, stored in `/data/params_extr
 | **Hyundai/Kia CAN FD Radar Tracks** | radard gets the 32 radar tracks instead of the camera's single cruise-control lead. Applied when the car starts. When the tracks stop arriving for 0.25 s the single lead comes back by itself. |
 | **Radar Lead Guards** | In radard's camera-to-radar matching: (A) the camera lead's distance/speed uncertainty is capped at 5 m / 3 m/s (the model often reports thousands on this car, so matching was decided by the sideways position alone and picked standing objects); (B) above 4 m/s a moving camera lead is never matched to a radar track that has never moved. |
 | **Radar Anticipation** + mode | Caution (no acceleration, at least 1.5 s) when the car ahead of the lead brakes, when a vehicle nearer than the lead moves into our lane, or when a standing vehicle is in our lane 25-100 m ahead **and** the camera/model agrees. With *Caps + Braking*, a stop-point speed cap behind a standing vehicle the model's lead or leadOne confirms, never asking more than 1.0 m/s². |
+| **Standstill Gap** | 6 (stock), 7, 8 or 9 m to a stopped lead. The planner's 6 m is compiled into its solver (not rebuildable on this prebuilt build), so the lead is presented nearer by the extra metres (`LongitudinalMpc.lead_gap_offset`). Fades out by 36 km/h: following distance on the road is unchanged. Acts whenever sunnypilot controls the speed. |
+| **Faster Pull-away** | While sunnypilot holds the car behind a stopped lead (within 10 m, the published lead agreeing with the radar track), it fires when that same track has stood for 1 s and then moves faster than 0.6 m/s for 0.2 s and 0.5 m further away. Then: a start request of 0.5 m/s² until rolling (0.5 m/s), the gap planner allowed to start at 3.5 m (blending back to the normal gap by 3 m/s), and the driving model's slower ramp left out of the planner's minimum. Never overrides a plan that brakes, caution, or a lead nearer than 3.5 m; ends at once if the lead stops. Logged (`goState`) even when off. |
 | **Cut-in Safety Exception** | With *Caps + Braking*: a vehicle moving into our lane that is slower than us and within 0.8 s of time gap is planned around at once (as the MPC's second lead) instead of waiting for the camera. |
 
 Modes: **Shadow** logs what it would do and changes nothing; **Caps** lets the acceleration cap act; **Caps + Braking**
@@ -38,6 +40,13 @@ openpilot longitudinal) and the gas is not pressed. Logged in `longitudinalPlanS
   more than 1.0 m/s², so it leaves those to the stock planner and the driver. The logs have **no engaged stops**, so
   this stage has no real data yet.
 - Not checked on drives: guard B, and the safety exception acting (21 frames of candidates in the replay).
+- Stops: only 3 of 51 stops in the logs were engaged and none was an engaged approach to a stopped lead, so the
+  Standstill Gap is unmeasured. Manual stops ended a median 5.1 m behind the lead.
+- Pull-away, on the one engaged stop-and-go: the lead left at ~482.8 s; the plan released at 483.9 s, the request
+  ramped from 0.09 to 0.44 m/s² by 485.3 s and the car only then rolled (the planner's own ramp is as slow as the
+  driving model's). The detector fires there at ~483.5 s. Across all 51 stops (manual included) it fired 10 times,
+  always for a lead that really left, 0.4-1.4 s after it started and a median 0.5 s before the driver moved; no false
+  starts (looser versions fired on a distant track, a scooter passing in front and a flickering track).
 
 Replay tools (in the radar research folder, not in this repository): `check_tracks_port.py`,
 `replay_anticipation.py`, `summarize_replay.py`.
