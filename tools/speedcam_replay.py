@@ -63,31 +63,64 @@ def read_rlog(path: Path) -> bytes:
   raw = path.read_bytes()
   if path.suffix == ".zst":
     import zstandard
-    return zstandard.ZstdDecompressor().stream_reader(raw).read()
+    try:
+      return zstandard.ZstdDecompressor().stream_reader(raw).read()
+    except zstandard.ZstdError:  # cut off: keep what decompresses
+      return zstandard.ZstdDecompressor().decompressobj().decompress(raw)
   if path.suffix == ".bz2":
     return bz2.decompress(raw)
   return raw
 
 
+def split_messages(raw: bytes):
+  """The serialized capnp messages of a log, one by one (standard framing: segment count - 1, segment sizes in words,
+  padding, segments). Stops at the first incomplete message, so a log cut off by power loss keeps what precedes it."""
+  pos, n = 0, len(raw)
+  while pos + 8 <= n:
+    count = int.from_bytes(raw[pos:pos + 4], "little") + 1
+    if count > 512:
+      return
+    header = 4 + 4 * count
+    header += header % 8  # padded to a whole word
+    if pos + header > n:
+      return
+    words = sum(int.from_bytes(raw[pos + 4 + 4 * k:pos + 8 + 4 * k], "little") for k in range(count))
+    size = header + 8 * words
+    if pos + size > n:
+      return
+    yield raw[pos:pos + size]
+    pos += size
+
+
 def segment_events(log, path: Path):
-  """(t_ns, kind, payload) for GPS fixes and carState, in log order. A log cut off mid-record (power loss) keeps the
-  events read before the break."""
-  events = iter(log.Event.read_multiple_bytes(read_rlog(path)))
-  while True:
+  """(t_ns, kind, payload) for GPS fixes and carState, in log order. A cut-off or damaged log keeps every message that
+  can be read (each is parsed on its own)."""
+  try:
+    raw = read_rlog(path)
+  except Exception as e:
+    TRUNCATED.append(f"{path.parent.name}: unreadable ({type(e).__name__})")
+    return
+  complete = True
+  for message in split_messages(raw):
     try:
-      event = next(events)
-    except StopIteration:
-      return
-    except Exception as e:  # capnp.KjException: "Message ends prematurely"
-      TRUNCATED.append(f"{path.parent.name}: {str(e).splitlines()[0][:80]}")
-      return
-    which = event.which()
-    if which in GPS_SERVICES:
-      g = getattr(event, which)
-      if getattr(g, "hasFix", True) or which != "gpsLocationSP":
-        yield event.logMonoTime, "gps", (which, g.latitude, g.longitude, g.bearingDeg, g.speed)
-    elif which == "carState":
-      yield event.logMonoTime, "car", event.carState.vEgoCluster
+      with log.Event.from_bytes(message) as event:
+        which = event.which()
+        if which in GPS_SERVICES:
+          g = getattr(event, which)
+          if getattr(g, "hasFix", True) or which != "gpsLocationSP":
+            item = (event.logMonoTime, "gps", (which, g.latitude, g.longitude, g.bearingDeg, g.speed))
+          else:
+            continue
+        elif which == "carState":
+          item = (event.logMonoTime, "car", event.carState.vEgoCluster)
+        else:
+          continue
+    except Exception:
+      complete = False
+      continue
+    yield item
+  if not complete:
+    TRUNCATED.append(f"{path.parent.name}: some messages unreadable")
 
 
 def find_rlog(seg: Path) -> Path | None:
