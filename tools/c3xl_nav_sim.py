@@ -156,6 +156,8 @@ class FakeMapbox(BaseHTTPRequestHandler):
       ]
       return self.reply(200, {"code": "Ok", "routes": [{"distance": d1 + d2, "duration": (d1 + d2) / 11,
                                                          "legs": [{"steps": steps}]}]})
+    if "maxspeed" in q.get("annotations", "") and q.get("overview") != "full":  # as Mapbox answers
+      return self.reply(422, {"message": "Overview option must be full for maxspeed"})
     if url.path.startswith("/matching/v5"):
       # the eastward road has a 50 km/h limit in Mapbox's data; the southward one has none known
       last = coords[-1]

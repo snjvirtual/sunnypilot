@@ -266,22 +266,27 @@ def mapbox_coverage(tracks, token, max_requests, session):
   if len(stretches) > max_requests:
     step = len(stretches) / max_requests
     stretches = [stretches[int(k * step)] for k in range(max_requests)]
-  known = 0
+  known, errors = 0, {}
   for pts in stretches:
     coords = ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in pts)
     try:
       r = session.get(f"https://api.mapbox.com/matching/v5/mapbox/driving/{coords}",
-                      params={"access_token": token, "annotations": "maxspeed", "overview": "false",
+                      params={"access_token": token, "annotations": "maxspeed", "overview": "full",  # maxspeed needs overview=full
                               "radiuses": ";".join(["25"] * len(pts))}, timeout=15)
       body = r.json()
-    except Exception:
+    except Exception as e:
+      errors[type(e).__name__] = errors.get(type(e).__name__, 0) + 1
+      continue
+    if r.status_code != 200:  # reported, not swallowed (a refused parameter once read as "no data")
+      key = f"{r.status_code} {body.get('message') or body.get('code', '')}"
+      errors[key] = errors.get(key, 0) + 1
       continue
     speeds = [e for m in body.get("matchings", []) for leg in m.get("legs", [])
               for e in (leg.get("annotation") or {}).get("maxspeed", [])]
     if speeds and "speed" in speeds[-1]:
       known += 1
     time.sleep(0.1)
-  return known, len(stretches)
+  return known, len(stretches), errors
 
 
 def main():
@@ -365,8 +370,9 @@ def main():
 
   if a.mapbox_token:
     print("Mapbox (sampled) ...")
-    known, n = mapbox_coverage(tracks, a.mapbox_token, a.mapbox_requests, session)
-    report["sources"]["mapbox"] = {"stretches_sampled": n, "with_maxspeed": known, "driven_share": round(known / n, 3) if n else 0}
+    known, n, errors = mapbox_coverage(tracks, a.mapbox_token, a.mapbox_requests, session)
+    report["sources"]["mapbox"] = {"stretches_sampled": n, "with_maxspeed": known, "driven_share": round(known / n, 3) if n else 0,
+                                   "errors": errors}
   else:
     report["sources"]["mapbox"] = {"skipped": "no --mapbox-token / MAPBOX_TOKEN"}
 
