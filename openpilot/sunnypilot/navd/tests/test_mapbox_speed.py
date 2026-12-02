@@ -47,6 +47,7 @@ def test_queries_only_moving_with_token_and_spaced(monkeypatch):
   engine.query(100.0)
   url, params = calls[0]
   assert "/matching/v5/mapbox/driving/" in url and params["annotations"] == "maxspeed" and params["access_token"] == "pk.a.b"
+  assert params["overview"] == "full"  # Mapbox refuses maxspeed otherwise (422 "Overview option must be full for maxspeed")
   assert len(params["radiuses"].split(";")) == len(params["timestamps"].split(";")) == len(url.rsplit("/", 1)[1].split(";"))
   limit, valid, _ = engine.current(101.0)
   assert valid and abs(limit - 50 * KPH) < 1e-6

@@ -11,6 +11,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:  # openpilot's own python has zmq/capnp; an SSH shell's python3 may not: re-run with it
+  import zmq  # noqa: F401
+except ImportError:
+  for candidate in ("/usr/local/venv/bin/python3", "/usr/local/venv/bin/python"):
+    if os.path.exists(candidate) and os.path.realpath(candidate) != os.path.realpath(sys.executable):
+      os.execv(candidate, [candidate, *sys.argv])
 EXTRA = Path("/data/params_extra")
 
 
@@ -79,6 +85,16 @@ try:
         "| files:", sh(f"find {root}/offline -type f 2>/dev/null | wc -l"))
 except Exception as e:
   print("mapd paths:", type(e).__name__)
+
+section("logger rebuild and Tailscale")
+for name in ("NativeRebuild.json", "TailscaleStatus.json"):
+  try:
+    data = json.loads((EXTRA / name).read_text())
+    data.pop("log_tail", None)
+    print(f"{name}:", data)
+  except (OSError, ValueError):
+    print(f"{name}: none")
+print("Tailscale enabled:", (EXTRA / "TailscaleEnabled").exists(), "| installed:", os.path.exists("/data/tailscale/bin/tailscaled"))
 
 section("Mapbox (with the saved token; the token is not printed)")
 if token:

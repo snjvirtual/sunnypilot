@@ -91,7 +91,7 @@ class MapboxSpeed:
     self.requests += 1
     coords = ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat, _ in self.track)
     params = {
-      "access_token": token, "annotations": "maxspeed", "overview": "false", "tidy": "true",
+      "access_token": token, "annotations": "maxspeed", "overview": "full", "tidy": "true",  # Mapbox: maxspeed needs overview=full
       "radiuses": ";".join([str(RADIUS_M)] * len(self.track)),
       "timestamps": ";".join(str(int(t)) for _, _, t in self.track),
     }

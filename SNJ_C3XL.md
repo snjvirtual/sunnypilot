@@ -36,6 +36,7 @@ The Swiss-trained sign model misreads Taiwan signs (90 as 20/30/50/60, 110 as 10
 - **Token**: checked with Mapbox (`/tokens/v2`) before it is saved; an empty Save tests the saved token and never removes it (Remove token does).
 - **Map speed limit = OSM, else Mapbox.** `mapbox_speed` (onroad) matches the last ~200 m of GPS track with Mapbox Map Matching (`annotations=maxspeed`) every 150 m / 6 s at most, 400 requests an hour, and publishes `mapboxSpeedLimitSP` (custom slot @139). The resolver's map source takes OSM's limit (mapd) when it has one, else Mapbox's (`map_slot.py`).
 - **Fix**: the resolver measured the map data's age with the GPS fix's wall-clock timestamp against the monotonic clock; when the GPS service it watches sends nothing, every OSM limit was dropped. The age now comes from liveMapDataSP's arrival in that case.
+- **Recording for evaluation**: `sourcelogd` (onroad) writes `speed_sources.csv` into each recorded segment folder, one row a second: position, speed, network type, a real internet check (TCP to Mapbox every 10 s), OSM and Mapbox limits, the camera reading, the resolver's limit and source, the speed camera ahead. Its own file because the prebuilt loggerd only logs the services it was built with. Summarise on the PC: `python tools/speed_sources_report.py --drives <realdata> --out <dir>` (shares by distance, OSM/Mapbox agreement, offline and no-limit stretches in gaps.csv).
 - **Device check**: `python3 tools/c3xl_nav_diag.py` (read-only, prints no token, PIN or position).
 
 ## Radar anticipation and traffic lights (branches `c3xl-dev-radar`, `c3xl-dev-tlight`)
@@ -48,6 +49,28 @@ sunnypilot controls the speed, and the gas pedal always overrides.
 - Radar anticipation: `docs/RADAR_ANTICIPATION.md` (branch `c3xl-dev-radar`).
 - Traffic lights: `docs/TRAFFIC_LIGHTS.md` (branch `c3xl-dev-tlight`). With traffic lights on, a load governor slows or
   pauses the speed-sign networks when the driving model slows down, drops frames or the device runs hot.
+
+## Native programs (prebuilt) and new message types
+This is a prebuilt branch: the device runs the committed binaries, it doesn't compile at boot. The logger (`openpilot/system/loggerd/loggerd`) logs only the services that were in `openpilot/cereal/services.py` when it was compiled: Mr-One's build doesn't know `speedVisionSP`, `speedCameraSP` or `mapboxSpeedLimitSP`, so they are not in the rlogs.
+**Whenever a service is added to services.py (any branch, any session):** add it with `should_log` True, then rebuild the logger on the device and commit the binary:
+1. `bash tools/build_native_on_device.sh check` (read-only: are the compilers and headers there?)
+2. `bash tools/build_native_on_device.sh build` (clones the branch to `/data/build/sunnypilot`, regenerates services.h from services.py, builds the logger, and lists any service still missing from it; the running `/data/openpilot` isn't touched). `BRANCH=` builds another branch.
+3. Copy `/data/build/sunnypilot/openpilot/system/loggerd/loggerd` into the branch at the same path, commit, push; the device installs it with the next update.
+
+### Custom Event slots (shared by every snjvirtual/sunnypilot branch on this C3XL)
+| Slot | Service | Struct id | Branch | Logged by Mr-One's loggerd |
+|---|---|---|---|---|
+| @136 | gpsLocationSP | 0xcb9fd56c7057593a | Mr-One / sunnypilot base | yes |
+| @137 | speedVisionSP | 0xc2243c65e0340384 | c3xl-dev-vision | needs the rebuild |
+| @138 | speedCameraSP | 0x9ccdc8676701b412 | c3xl-dev-vision | needs the rebuild |
+| @139 | mapboxSpeedLimitSP | 0xcd96dafb67a082d0 | c3xl-dev-vision | needs the rebuild |
+| @140-@144 | free: reserved for c3xl-dev-vision | | | |
+| @145 | trafficLightSP | 0xa4f1eb3323f5f582 | c3xl-dev-radar / c3xl-dev-tlight | needs the rebuild |
+`longitudinalPlanSP.anticipation @8` and `LongitudinalPlanSource.anticipation @4` (c3xl-dev-radar) are in this branch's schema too, so one schema decodes every branch's logs in cabana. Take a new slot from this table and update it on every branch.
+
+## Remote access (Tailscale) and the on-device logger rebuild
+- **Tailscale** (`tailscale_manager`, off by default): switched on from the destination page with a one-time auth key from the Tailscale admin console (Settings, Keys). The device downloads the official arm64 release from pkgs.tailscale.com, checks its SHA-256, keeps it in `/data/tailscale`, and runs tailscaled in userspace-networking mode (the 4.9 kernel has no WireGuard). The key is kept on the device (`/data/params_extra/TailscaleAuthKey`, mode 0600) and used only when the device must sign in again; a refused key isn't retried until another is saved. Use a reusable key, and disable key expiry for the device in the admin console. With Tailscale on your PC too, `ssh comma@<device tailnet name or 100.x address>` works from anywhere, still with your SSH key. Status on the page and in `TailscaleStatus.json`.
+- **native_rebuild** (offroad): when the installed loggerd doesn't name every service of services.py, it rebuilds loggerd on the device (backup, scons, verify, else restore). It builds with openpilot's own python environment (scons, capnpc and the vendored headers/libraries are the comma-deps-* python packages there, not /usr/include). Missing pieces: status `no_compiler` with the list; retried at the next start. Status in `NativeRebuild.json`; both in `tools/c3xl_nav_diag.py`.
 
 ## Tests (run off-device)
 ```bash

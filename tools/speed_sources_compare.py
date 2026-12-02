@@ -7,9 +7,8 @@ speed limit for (plus each source's nationwide size). Positions stay on this PC;
 Sources:
   osm          OpenStreetMap Taiwan (Geofabrik extract): roads with a maxspeed tag within 25 m of the track
   thb_signs    DGH provincial speed-limit signs (data.gov.tw 105021): a sign passed within the last 3 km
-  thb_enforce  DGH speed-enforcement signs (data.gov.tw 168489): same rule
   npa_cameras  NPA fixed cameras (data.gov.tw 7320): cameras within 30 m of the track (points, not coverage)
-  tables       Freeway (40476), expressway (26376), Taipei (121671), urban (146939) speed tables: no coordinates,
+  tables       Freeway (40476), expressway (26376), Taipei (121671) speed tables: no coordinates,
                reported by size only
   mapbox       Mapbox Map Matching maxspeed on sampled stretches (optional: --mapbox-token or MAPBOX_TOKEN)
   tdx          MOTC TDX / digiroad: needs TDX_CLIENT_ID / TDX_CLIENT_SECRET; only the token is checked here until the
@@ -34,8 +33,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tools"))
 
-DATASETS = {"thb_signs": 105021, "thb_enforce": 168489, "npa_cameras": 7320, "freeway_table": 40476,
-            "expressway_table": 26376, "taipei_table": 121671, "urban_table": 146939}
+DATASETS = {"thb_signs": 105021, "npa_cameras": 7320, "freeway_table": 40476, "expressway_table": 26376,
+            "taipei_table": 121671}
 GEOFABRIK = "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf"
 TDX_TOKEN_URL = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
 ROAD_M = 25.0       # a road / sign this close to the track is on it
@@ -104,8 +103,12 @@ def download_dataset(name, dataset_id, out: Path, session) -> list[dict]:
     url, fmt = dist.get("resourceDownloadUrl"), (dist.get("resourceFormat") or "").upper()
     if not url or fmt not in ("CSV", "JSON"):
       continue
-    path = fetch(url, out / f"{name}_{i}.{fmt.lower()}", session)
+    path = out / f"{name}_{i}.{fmt.lower()}"
+    fetch(url, path, session)
     text = decode(path.read_bytes())
+    if text.lstrip()[:1] == "<" or "<html" in text[:2000].lower():  # a bot check (Incapsula) instead of the data
+      path.unlink(missing_ok=True)
+      raise RuntimeError(f"the site answered with a bot check: open {url} in a browser and save the file as {path}")
     if fmt == "CSV":
       rows += list(csv.DictReader(io.StringIO(text)))
     else:
@@ -263,22 +266,27 @@ def mapbox_coverage(tracks, token, max_requests, session):
   if len(stretches) > max_requests:
     step = len(stretches) / max_requests
     stretches = [stretches[int(k * step)] for k in range(max_requests)]
-  known = 0
+  known, errors = 0, {}
   for pts in stretches:
     coords = ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in pts)
     try:
       r = session.get(f"https://api.mapbox.com/matching/v5/mapbox/driving/{coords}",
-                      params={"access_token": token, "annotations": "maxspeed", "overview": "false",
+                      params={"access_token": token, "annotations": "maxspeed", "overview": "full",  # maxspeed needs overview=full
                               "radiuses": ";".join(["25"] * len(pts))}, timeout=15)
       body = r.json()
-    except Exception:
+    except Exception as e:
+      errors[type(e).__name__] = errors.get(type(e).__name__, 0) + 1
+      continue
+    if r.status_code != 200:  # reported, not swallowed (a refused parameter once read as "no data")
+      key = f"{r.status_code} {body.get('message') or body.get('code', '')}"
+      errors[key] = errors.get(key, 0) + 1
       continue
     speeds = [e for m in body.get("matchings", []) for leg in m.get("legs", [])
               for e in (leg.get("annotation") or {}).get("maxspeed", [])]
     if speeds and "speed" in speeds[-1]:
       known += 1
     time.sleep(0.1)
-  return known, len(stretches)
+  return known, len(stretches), errors
 
 
 def main():
@@ -315,9 +323,9 @@ def main():
       print(f"  {name}: download failed ({type(e).__name__}: {e})")
       rows[name] = None
 
-  for name in ("thb_signs", "thb_enforce"):
+  for name in ("thb_signs",):
     if rows.get(name) is None:
-      report["sources"][name] = {"error": "download failed"}
+      report["sources"][name] = {"error": "download failed (see the printout)"}
       continue
     pts = [c for r in rows[name] if (c := coordinates(r))]
     values = [v for r in rows[name] if (v := speed_value(r))]
@@ -334,7 +342,7 @@ def main():
     near = sum(1 for c in cams if any(metres(c, pt) <= 30 + STEP_M / 2 for pt in points.near(*c)))
     report["sources"]["npa_cameras"] = {"rows": len(rows["npa_cameras"]), "cameras_on_driven_roads": near,
                                         "note": "points with a limit at the camera only"}
-  for name in ("freeway_table", "expressway_table", "taipei_table", "urban_table"):
+  for name in ("freeway_table", "expressway_table", "taipei_table"):
     report["sources"][name] = ({"rows": len(rows[name]), "columns": list(rows[name][0].keys())[:12] if rows[name] else [],
                                 "note": "a table of road sections without coordinates: not mappable to the track"}
                                if rows.get(name) is not None else {"error": "download failed"})
@@ -362,8 +370,9 @@ def main():
 
   if a.mapbox_token:
     print("Mapbox (sampled) ...")
-    known, n = mapbox_coverage(tracks, a.mapbox_token, a.mapbox_requests, session)
-    report["sources"]["mapbox"] = {"stretches_sampled": n, "with_maxspeed": known, "driven_share": round(known / n, 3) if n else 0}
+    known, n, errors = mapbox_coverage(tracks, a.mapbox_token, a.mapbox_requests, session)
+    report["sources"]["mapbox"] = {"stretches_sampled": n, "with_maxspeed": known, "driven_share": round(known / n, 3) if n else 0,
+                                   "errors": errors}
   else:
     report["sources"]["mapbox"] = {"skipped": "no --mapbox-token / MAPBOX_TOKEN"}
 
