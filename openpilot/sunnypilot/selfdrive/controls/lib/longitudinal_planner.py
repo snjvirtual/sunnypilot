@@ -17,6 +17,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
+from openpilot.sunnypilot.anticipation.planner import AnticipationPlanner
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 
@@ -33,6 +34,7 @@ class LongitudinalPlannerSP:
     self.e2e_alerts_helper = E2EAlertsHelper()
     self.accel_boost_sp = AccelBoostSP()
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
+    self.anticipation = AnticipationPlanner(CP, CP_SP)  # snjvirtual/sp: radar anticipation, traffic lights
 
     self.output_v_target = 0.
     self.output_a_target = 0.
@@ -56,16 +58,24 @@ class LongitudinalPlannerSP:
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
                     self.resolver.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp)
 
+    # snjvirtual/sp: a stop-point speed cap from radar anticipation / traffic lights (none unless enabled and engaged)
+    self.anticipation.update(sm)
+
     targets = {
       LongitudinalPlanSource.cruise: (v_cruise, a_ego),
       LongitudinalPlanSource.sccVision: (self.scc.vision.output_v_target, self.scc.vision.output_a_target),
       LongitudinalPlanSource.sccMap: (self.scc.map.output_v_target, self.scc.map.output_a_target),
       LongitudinalPlanSource.speedLimitAssist: (self.sla.output_v_target, self.sla.output_a_target),
+      LongitudinalPlanSource.anticipation: (self.anticipation.v_target(v_cruise), a_ego),
     }
 
     self.source = min(targets, key=lambda k: targets[k][0])
     self.output_v_target, self.output_a_target = targets[self.source]
     return self.output_v_target, self.output_a_target
+
+  def cap_accel_anticipation(self, a_target: float) -> float:
+    """snjvirtual/sp: the acceleration cap of radar anticipation / traffic lights (caution: 0), else a_target."""
+    return self.anticipation.cap_accel(a_target)
 
   def update(self, sm: messaging.SubMaster) -> None:
     if self.accel_boost_sp.update_params():
@@ -127,5 +137,8 @@ class LongitudinalPlannerSP:
     e2eAlerts = longitudinalPlanSP.e2eAlerts
     e2eAlerts.greenLightAlert = self.e2e_alerts_helper.green_light_alert
     e2eAlerts.leadDepartAlert = self.e2e_alerts_helper.lead_depart_alert
+
+    # snjvirtual/sp: radar anticipation / traffic lights, also what they would have done in shadow mode
+    self.anticipation.fill(longitudinalPlanSP.anticipation)
 
     pm.send('longitudinalPlanSP', plan_sp_send)

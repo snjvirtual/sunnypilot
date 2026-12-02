@@ -206,6 +206,9 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
   aTarget @5 :Float32;
   events @6 :List(OnroadEventSP.Event);
   e2eAlerts @7 :E2eAlerts;
+  # snjvirtual/sp: radar anticipation and traffic lights (sunnypilot/anticipation). Here and not in a service of its own
+  # because this prebuilt build's loggerd only logs the services it was built with: longitudinalPlanSP is one of them.
+  anticipation @8 :Anticipation;
 
   deprecated :group {
     dec @0 :DynamicExperimentalControlDEPRECATED;
@@ -306,11 +309,54 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
     sccVision @1;
     sccMap @2;
     speedLimitAssist @3;
+    anticipation @4;
   }
 
   struct E2eAlerts {
     greenLightAlert @0 :Bool;
     leadDepartAlert @1 :Bool;
+  }
+
+  struct Anticipation {
+    active @0 :Bool;          # a limit below acts on the plan now (engaged, not shadow, gas not pressed)
+    vCap @1 :Float32;         # m/s, the lowest speed cap of the sources; 0 = none
+    aMaxCap @2 :Float32;      # m/s^2, the lowest acceleration cap of the sources; 0 = none (see aMaxCapped)
+    aMaxCapped @3 :Bool;
+    source @4 :Text;          # the source of the limit that won, "" for none
+    governorLevel @5 :UInt8;  # sunnypilot/anticipation/governor.py, 0 = every camera network runs
+    radar @6 :RadarAnticipation;
+    trafficLight @7 :TrafficLight;
+
+    struct RadarAnticipation {
+      enabled @0 :Bool;
+      mode @1 :UInt8;               # 0 shadow (log only), 1 acceleration caps, 2 caps + gentle braking
+      tracks @2 :UInt16;            # radar tracks this cycle
+      laneKnown @3 :Bool;           # both lane lines confident: lane offsets usable
+      caution @4 :Bool;             # acceleration capped at 0
+      cautionReason @5 :Text;
+      cutInTrackId @6 :Int32;       # -1 none
+      promoteTrackId @7 :Int32;     # -1 none: the safety exception's close incoming vehicle
+      standingDist @8 :Float32;     # m, a standing vehicle in our lane, 0 none
+      standingConfirmed @9 :Bool;   # by the model's lead, its plan or leadOne
+      vCap @10 :Float32;            # m/s, 0 none
+      aMaxCap @11 :Float32;
+      aMaxCapped @12 :Bool;
+      leadTwoAheadDecel @13 :Float32;  # m/s^2, the car ahead of the lead, 0 when none
+    }
+
+    struct TrafficLight {
+      enabled @0 :Bool;
+      mode @1 :UInt8;               # as RadarAnticipation.mode
+      state @2 :TrafficLightSP.LightState;
+      distance @3 :Float32;         # m to our light, 0 unknown
+      confidence @4 :Float32;
+      stateAge @5 :Float32;         # s the state has been steady
+      vCap @6 :Float32;
+      aMaxCap @7 :Float32;
+      aMaxCapped @8 :Bool;
+      reason @9 :Text;
+      messageAge @10 :Float32;      # s since the last trafficLightSP, large when none
+    }
   }
 }
 
@@ -596,5 +642,38 @@ struct CustomReserved17 @0xa30662f84033036c {
 struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
-struct CustomReserved19 @0xa4f1eb3323f5f582 {
+# snjvirtual/sp: the traffic lights read on the narrow road camera (sunnypilot/traffic_lights/trafficlightd.py), for the
+# planner. Not logged by this prebuilt build's loggerd: the planner copies what it uses into longitudinalPlanSP.
+struct TrafficLightSP @0xa4f1eb3323f5f582 {
+  frameId @0 :UInt32;
+  state @1 :LightState;       # our light
+  distance @2 :Float32;       # m to our light from its growth, 0 unknown
+  confidence @3 :Float32;
+  stateAge @4 :Float32;       # s the state has been steady
+  lights @5 :List(Light);
+  modelName @6 :Text;
+  governorLevel @7 :UInt8;
+  gpuMs @8 :Float32;          # the networks' time on the GPU this frame
+
+  enum LightState {
+    unknown @0;
+    red @1;
+    amber @2;
+    green @3;
+    redArrow @4;
+    greenArrow @5;
+    off @6;
+  }
+
+  struct Light {
+    trackId @0 :UInt32;
+    x0 @1 :Float32;           # box in full-frame pixels
+    y0 @2 :Float32;
+    x1 @3 :Float32;
+    y1 @4 :Float32;
+    score @5 :Float32;
+    state @6 :LightState;
+    distance @7 :Float32;     # m, 0 unknown
+    ours @8 :Bool;
+  }
 }

@@ -38,6 +38,17 @@ The Swiss-trained sign model misreads Taiwan signs (90 as 20/30/50/60, 110 as 10
 - **Fix**: the resolver measured the map data's age with the GPS fix's wall-clock timestamp against the monotonic clock; when the GPS service it watches sends nothing, every OSM limit was dropped. The age now comes from liveMapDataSP's arrival in that case.
 - **Device check**: `python3 tools/c3xl_nav_diag.py` (read-only, prints no token, PIN or position).
 
+## Radar anticipation and traffic lights (branches `c3xl-dev-radar`, `c3xl-dev-tlight`)
+Both branches start from the same commit (`sunnypilot/anticipation`), so they merge into each other and into
+`c3xl-dev-vision` without conflicts. Settings → Cruise → **Radar & Traffic Lights** shows the switches of the features a
+branch has, all off by default, kept in `/data/params_extra/Anticipation.json`. A feature that is on starts in **Shadow**
+mode: it logs what it would do in `longitudinalPlanSP.anticipation` and changes nothing. **Caps** may stop the car from
+speeding up; **Caps + Braking** may also brake gently (at most 1.0 m/s²) for a stop it is sure of. Nothing acts unless
+sunnypilot controls the speed, and the gas pedal always overrides.
+- Radar anticipation: `docs/RADAR_ANTICIPATION.md` (branch `c3xl-dev-radar`).
+- Traffic lights: `docs/TRAFFIC_LIGHTS.md` (branch `c3xl-dev-tlight`). With traffic lights on, a load governor slows or
+  pauses the speed-sign networks when the driving model slows down, drops frames or the device runs hot.
+
 ## Tests (run off-device)
 ```bash
 python -m pytest -q -o addopts='' openpilot/sunnypilot/speed_limits/tests \

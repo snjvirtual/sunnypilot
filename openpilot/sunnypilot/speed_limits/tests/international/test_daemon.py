@@ -6,6 +6,7 @@ import pytest
 import numpy as np
 
 from test_chain import execute
+from openpilot.sunnypilot.anticipation import governor as anticipation_governor
 
 POLICY = {'gps_max_age_s': 2, 'gps_max_accuracy_m': 20, 'border_margin_m': 100, 'confirm_s': 0.1, 'max_sample_gap_s': 1}
 
@@ -59,6 +60,9 @@ def run_daemon(candidate, vision, country, settings, osm_country, gps_fix_until=
     def update(self, *args):
       pass
 
+    def __getitem__(self, name):  # snjvirtual/sp: the load governor reads the driving model's timing
+      return NS(modelExecutionTime=0.02, frameDropPerc=0.0)
+
   class Params:
     def get(self, key):
       return osm_country if key == 'OsmLocationName' else None
@@ -94,6 +98,11 @@ def run_daemon(candidate, vision, country, settings, osm_country, gps_fix_until=
     'CountryResolver': country.CountryResolver,
     'OfflineBorders': NS(load=lambda: b),
     'GpsFix': country.GpsFix,
+    # snjvirtual/sp: traffic lights off, so the governor never slows the signs down; no GPU lock in a test
+    'anticipation_settings': NS(cached=lambda now=None: {'tlight': False, 'tlight_priority': True}),
+    'LoadGovernor': anticipation_governor.LoadGovernor,
+    'speed_signs_period_factor': anticipation_governor.speed_signs_period_factor,
+    'GpuTurn': lambda: NS(acquire=lambda timeout: True, release=lambda: None),
     '__name__': 'units_daemon',
   }
   execute(candidate / 'openpilot/sunnypilot/speed_limits/speedvisiond.py', env)

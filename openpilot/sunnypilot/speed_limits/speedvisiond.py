@@ -51,8 +51,12 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.sunnypilot.speed_limits import applicability, brain, runner, vision
 from openpilot.sunnypilot.speed_limits.country import CountryResolver, OfflineBorders, GpsFix
+from openpilot.sunnypilot.anticipation import settings as anticipation_settings
+from openpilot.sunnypilot.anticipation.governor import LoadGovernor, speed_signs_period_factor
+from openpilot.sunnypilot.anticipation.gpu_turn import GpuTurn
 
 PERIOD = 0.2  # seconds between the frames read
+SPEED_SIGNS_TURN_WAIT = 0.03  # s, at most, for trafficlightd to give the GPU back
 FULL_FRAME_WAIT = 10  # ms for the full stream's frame, already sent when the low one comes
 NICENESS = 10  # the frame's preparation takes 100 ms on a little core: the driving processes come first
 
@@ -112,10 +116,14 @@ def main() -> None:
   # SignNet takes the GPU for about 20 ms, which the driving model shares at the same priority: it runs right after
   # the driving model has given its output, when the GPU is free until the next frame (or after 100 ms without one).
   sm = messaging.SubMaster(["modelV2"])
+  # snjvirtual/sp: the GPU turn is shared with trafficlightd (sunnypilot/anticipation/gpu_turn.py): taken here, kept for
+  # the classifier and the applicability network, given back after them.
+  turn = GpuTurn()
 
   def finder(x):
     sm.update(0)
     sm.update(100)
+    turn.acquire(SPEED_SIGNS_TURN_WAIT)  # runs anyway after the wait, as before the turn existed
     return signnet(x)
 
   # The car's own signals for the road-type network and the brain, every message (carState 100 Hz, deviceMotion 20 Hz,
@@ -178,6 +186,11 @@ def main() -> None:
   gps_clock: tuple[float, float] | None = None  # the GPS clock of the last fix (s) and when it came
   step_odometer = 0.0  # the odometer at the brain's last step
   next_frame = 0.0
+  # snjvirtual/sp: with traffic lights on, the GPU load decides how often the signs are read (anticipation/governor.py)
+  governor = LoadGovernor()
+  device_state = messaging.sub_sock("deviceState", conflate=True)
+  thermal_status = 0
+  readings = 0
   while True:
     buf = client.recv()
     if buf is None:
@@ -206,6 +219,17 @@ def main() -> None:
       continue
     next_frame = now + PERIOD
 
+    for event in messaging.drain_sock(device_state):
+      thermal_status = event.deviceState.thermalStatus.raw
+    sm.update(0)
+    shared = anticipation_settings.cached(now=now)
+    level = governor.update(now, sm['modelV2'].modelExecutionTime, sm['modelV2'].frameDropPerc, thermal_status,
+                            shared["tlight"])
+    factor = speed_signs_period_factor(level, shared["tlight_priority"])
+    readings += 1
+    if factor is None or readings % factor:
+      continue  # the GPU is busy: the signs are read less often or not at all while it is
+
     fix = None
     for event in messaging.drain_sock(gps):
       g = getattr(event, gps_service)
@@ -218,13 +242,16 @@ def main() -> None:
 
     data = np.frombuffer(buf.data, dtype=np.uint8)  # buf.data is a memoryview of the camera's buffer
     y, uv = vision.nv12_planes(data, buf.width, buf.height, buf.stride, buf.uv_offset)
-    signs = vision.read_signs(y, uv, signnet_input, finder, classifier, files.classes, full_planes(full, client.frame_id))
-    raw = vision.raw_reading(signs)  # of all the signs: the reading square shows a sign of another road too
-    seen = signs
-    if ruler is not None:
-      # Right after the classifier, while the GPU is still free of the driving model.
-      ruler.rule(y, uv, signs, v_ego)
-      signs = applicability.taken(signs)
+    try:
+      signs = vision.read_signs(y, uv, signnet_input, finder, classifier, files.classes, full_planes(full, client.frame_id))
+      raw = vision.raw_reading(signs)  # of all the signs: the reading square shows a sign of another road too
+      seen = signs
+      if ruler is not None:
+        # Right after the classifier, while the GPU is still free of the driving model.
+        ruler.rule(y, uv, signs, v_ego)
+        signs = applicability.taken(signs)
+    finally:
+      turn.release()
     msg = messaging.new_message("speedVisionSP", valid=True)
     if reader is not None:
       reader.add_signs(now, signs)

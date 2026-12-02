@@ -8,6 +8,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 import openpilot.cereal.messaging as messaging
+from openpilot.sunnypilot.anticipation.planner import EXTRA_SERVICES as ANTICIPATION_SERVICES
 
 
 def main():
@@ -24,13 +25,14 @@ def main():
 
   gps_location_service = get_gps_location_service(params)
   ignore_services = ["liveMapDataSP", "carStateSP", "selfdriveStateSP", "speedVisionSP", "mapboxSpeedLimitSP", gps_location_service]
+  ignore_services += ANTICIPATION_SERVICES  # snjvirtual/sp: radar tracks, traffic lights
 
   ldw = LaneDepartureWarning()
   longitudinal_planner = LongitudinalPlanner(CP, CP_SP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance', 'longitudinalPlanSP'])
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
                             'liveMapDataSP', 'carStateSP', 'selfdriveStateSP', 'speedVisionSP', 'mapboxSpeedLimitSP',
-                            gps_location_service],
+                            gps_location_service] + ANTICIPATION_SERVICES,
                            poll='modelV2', ignore_alive=ignore_services, ignore_avg_freq=ignore_services, ignore_valid=ignore_services)
 
   while True:
