@@ -26,7 +26,9 @@ def iscar(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def logging(started: bool, params: Params, CP: car.CarParams) -> bool:
   run = (not CP.notCar) or not params.get_bool("DisableLogging")
-  return started and run
+  # snjvirtual/sunnypilot: not while native_rebuild may have left the binary half-built (it restores it first)
+  from openpilot.sunnypilot.native_rebuild import building
+  return started and run and not building()
 
 def ublox_available() -> bool:
   return os.path.exists('/dev/ttyHS0') and not os.path.exists('/persist/comma/use-quectel-gps')
@@ -134,6 +136,8 @@ procs = [
   PythonProcess("mapbox_speed", "openpilot.sunnypilot.navd.mapbox_speed", only_onroad),
   # snjvirtual/sunnypilot: per-second internet / OSM / Mapbox / camera speed-limit record into each segment folder
   PythonProcess("sourcelogd", "openpilot.sunnypilot.navd.sourcelogd", only_onroad),
+  # snjvirtual/sunnypilot: rebuilds loggerd on the device (offroad) when services.py has services it doesn't log
+  PythonProcess("native_rebuild", "openpilot.sunnypilot.native_rebuild", only_offroad),
   #PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),  # disabled
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),

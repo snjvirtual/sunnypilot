@@ -57,11 +57,11 @@ build() {
   if printf '%s\n' "${targets[@]}" | grep -q loggerd; then
     echo "== services the new logger knows (from services.py)"
     python3 - <<'EOF'
-import re, subprocess
+import re
 names = re.findall(r'^\s*"(\w+)":\s*\(', open("openpilot/cereal/services.py").read(), re.M)
-blob = subprocess.run(["strings", "-a", "openpilot/system/loggerd/loggerd"], capture_output=True, text=True).stdout.split()
-known = set(blob)
-missing = [n for n in names if n not in known]
+data = open("openpilot/system/loggerd/loggerd", "rb").read()
+
+missing = [n for n in names if n.encode() not in data]  # names may be merged or raw 8-byte constants
 print(f"  {len(names) - len(missing)} of {len(names)} services in the binary; missing: {missing or 'none'}")
 EOF
   fi
