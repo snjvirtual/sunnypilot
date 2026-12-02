@@ -88,3 +88,18 @@ def test_no_warning_when_slow_gps():
   lat, lon = north_of(CAM, 100)
   det.update(0, lat, lon, 180.0, 0.5, 30.0)
   assert det.camera is None and not det.beep
+
+
+def test_updater_downloads_right_after_boot_and_retries():
+  import time as _time
+  from openpilot.sunnypilot.speedcam import updater
+  boot = 30.0  # monotonic seconds right after a boot
+  assert updater.due(boot, float("-inf"), None, False)                       # no list: at once, not after an hour
+  assert not updater.due(boot + 300, boot, None, False)                       # failed: wait...
+  assert updater.due(boot + 601, boot, None, False)                           # ...10 minutes
+  fresh = {"fetched": _time.time(), "cameras": []}
+  assert not updater.due(boot, float("-inf"), fresh, False)                   # a fresh list: nothing to do
+  old = {"fetched": _time.time() - 40 * 86400, "cameras": []}
+  assert updater.due(boot, float("-inf"), old, False)                         # older than 30 days
+  assert not updater.due(boot + 600, boot, old, False) and updater.due(boot + 3601, boot, old, False)
+  assert updater.due(boot, boot, fresh, True)                                 # "update now"

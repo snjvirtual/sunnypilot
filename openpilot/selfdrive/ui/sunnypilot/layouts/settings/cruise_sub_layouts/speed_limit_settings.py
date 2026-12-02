@@ -130,9 +130,9 @@ class SpeedLimitSettingsLayout(Widget):
     text, read_at = cls._speedcam_info
     if time.monotonic() - read_at > 10.0:  # the camera list is ~0.5 MB: don't parse it every frame
       stored = speedcam_data.load()
-      text = (tr("Camera list: {} cameras, {} days old (updated monthly while parked online).").format(
+      text = (tr("Camera list: {} cameras, {} days old (updated monthly whenever the device is online).").format(
                 stored.get("count", 0), int((time.time() - float(stored.get("fetched", 0))) / 86400))
-              if stored else tr("Camera list not downloaded yet: it downloads while parked with internet."))
+              if stored else tr("Camera list not downloaded yet: it downloads as soon as the device has internet (home Wi-Fi or the phone\'s hotspot)."))
       cls._speedcam_info = (text, time.monotonic())
     info = text
     return tr("Beep and show a blue camera icon when a speed camera on your road and direction is ahead and you are "

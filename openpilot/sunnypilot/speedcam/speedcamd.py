@@ -23,7 +23,7 @@ def main():
   while True:
     sm.update(0)
     now = time.monotonic()
-    if now - loaded_at > RELOAD_S:
+    if now - loaded_at > (RELOAD_S if stored is not None else 30.0):  # no list yet: look for a fresh download often
       loaded_at = now
       fresh = data.load()
       if fresh is not None and (stored is None or fresh.get("sha256") != stored.get("sha256")):
@@ -38,7 +38,7 @@ def main():
     out.dataAgeDays = (time.time() - float(stored.get("fetched", 0))) / 86400 if stored else -1.0
     fix = None
     for service in ('gpsLocationSP', 'gpsLocation', 'gpsLocationExternal'):
-      if sm.seen[service] and sm.alive[service]:
+      if sm.seen[service] and sm.alive[service] and 0 <= now - sm.recv_time[service] < 2.0:
         g = sm[service]
         if getattr(g, 'hasFix', True):
           fix = g
