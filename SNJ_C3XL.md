@@ -36,6 +36,7 @@ The Swiss-trained sign model misreads Taiwan signs (90 as 20/30/50/60, 110 as 10
 - **Token**: checked with Mapbox (`/tokens/v2`) before it is saved; an empty Save tests the saved token and never removes it (Remove token does).
 - **Map speed limit = OSM, else Mapbox.** `mapbox_speed` (onroad) matches the last ~200 m of GPS track with Mapbox Map Matching (`annotations=maxspeed`) every 150 m / 6 s at most, 400 requests an hour, and publishes `mapboxSpeedLimitSP` (custom slot @139). The resolver's map source takes OSM's limit (mapd) when it has one, else Mapbox's (`map_slot.py`).
 - **Fix**: the resolver measured the map data's age with the GPS fix's wall-clock timestamp against the monotonic clock; when the GPS service it watches sends nothing, every OSM limit was dropped. The age now comes from liveMapDataSP's arrival in that case.
+- **Recording for evaluation**: `sourcelogd` (onroad) writes `speed_sources.csv` into each recorded segment folder, one row a second: position, speed, network type, a real internet check (TCP to Mapbox every 10 s), OSM and Mapbox limits, the camera reading, the resolver's limit and source, the speed camera ahead. Its own file because the prebuilt loggerd only logs the services it was built with. Summarise on the PC: `python tools/speed_sources_report.py --drives <realdata> --out <dir>` (shares by distance, OSM/Mapbox agreement, offline and no-limit stretches in gaps.csv).
 - **Device check**: `python3 tools/c3xl_nav_diag.py` (read-only, prints no token, PIN or position).
 
 ## Tests (run off-device)
