@@ -1,3 +1,4 @@
+import os
 """snjvirtual C3XL layer: driver monitoring off, panda flash gate, process list. Runs off-device (no native libs)."""
 import ast
 import importlib
@@ -199,6 +200,15 @@ def test_pandad_runs_mrone_firmware_without_flashing(pandad, monkeypatch, gate):
   pandad.flash_panda("spi")  # returns: the real pandad starts with the current firmware
   assert FakePanda.flashed == 0
   assert gate.read_status()["state"] == "mrone_firmware"
+  assert os.environ.pop("BOARDD_SKIP_FW_CHECK") == "1"  # native pandad would exit "firmware out of date"
+
+
+def test_pandad_fw_check_skip_only_for_mrone(pandad, monkeypatch, gate):
+  monkeypatch.setenv("BOARDD_SKIP_FW_CHECK", "1")
+  monkeypatch.setattr(pandad, "Panda", FakePanda)
+  gate.allow()
+  pandad.flash_panda("spi")
+  assert "BOARDD_SKIP_FW_CHECK" not in os.environ
 
 
 def test_pandad_flashes_when_allowed(pandad, monkeypatch, gate):
@@ -402,6 +412,7 @@ def test_settings_hides_and_toggles_merge():
   assert body.index('environ.get("C3XL")') > body.index("item.set_visible(not self._is_release)")
   device = (BASEDIR / "openpilot/selfdrive/ui/sunnypilot/layouts/settings/device.py").read_text()
   assert "self._quiet_mode_and_dcam.action_item.right_button.set_visible(False)" in device
+  assert "self._reg_and_training.set_visible(False)" in device
   home = (BASEDIR / "openpilot/selfdrive/ui/layouts/home.py").read_text()
   assert "elif not C3XL:\n      self._prime_widget.render" in home and "if not C3XL:" in home
 

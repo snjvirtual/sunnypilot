@@ -21,6 +21,7 @@ def get_expected_signature() -> bytes:
   return Panda.get_signature_from_firmware(fn)
 
 def flash_panda(panda_serial: str):
+  os.environ.pop("BOARDD_SKIP_FW_CHECK", None)  # set again below only for verified Mr-One firmware on a C3XL
   panda = Panda(panda_serial)
 
   if panda_gate.IS_C3XL and not panda.bootstub and (hw_type := panda.get_type()) not in panda_gate.FLASHABLE_TYPES:
@@ -50,6 +51,7 @@ def flash_panda(panda_serial: str):
       raise
     if not flash:
       cloudlog.warning("C3XL: running the panda's current (Mr-One's) firmware until the upstream flash is allowed")
+      os.environ["BOARDD_SKIP_FW_CHECK"] = "1"  # native pandad compares with upstream's firmware file otherwise
       panda.close()
       return
     cloudlog.info("Panda firmware out of date, update required")

@@ -96,6 +96,8 @@ class DeviceLayoutSP(DeviceLayout):
       right_callback=self._on_review_training_guide
     )
     self._reg_and_training.action_item.right_button.set_button_style(ButtonStyle.NORMAL)
+    if os.environ.get("C3XL") == "1":  # snjvirtual C3XL: comma's regulatory info and training guide don't apply
+      self._reg_and_training.set_visible(False)
 
     self._onroad_uploads_and_reset_settings = dual_button_item_sp(
       left_text=lambda: tr("Onroad Uploads"),
