@@ -95,6 +95,10 @@ class SelfdriveD:
     self.camera_packets = ["narrowRoadCameraState", "cabinCameraState", "wideRoadCameraState"]
     if os.getenv("DISABLE_DRIVER"):  # snjvirtual C3XL: no cabin camera (camerad doesn't open it)
       self.camera_packets.remove("cabinCameraState")
+    # snjvirtual C3XL, as Mr-One's branch (the user's choice): these fault checks raise no event; they are still logged.
+    # Muted: processNotRunning, cameraMalfunction, commIssue, commIssueAvgFreq, sensorDataInvalid, carUnrecognized.
+    # Kept: noGps, cameraFrameRate, canError, posenet/locationd/paramsd errors and everything else.
+    self.c3xl_mute = os.getenv("C3XL") == "1"
 
     # TODO: de-couple selfdrived with card/conflate on carState without introducing controls mismatches
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
@@ -159,6 +163,8 @@ class SelfdriveD:
     # Determine startup event
     is_remote = build_metadata.openpilot.comma_remote or build_metadata.openpilot.sunnypilot_remote
     self.startup_event = EventName.startup if is_remote and build_metadata.tested_channel else EventName.startupMaster
+    if self.c3xl_mute:
+      self.startup_event = EventName.startup  # Mr-One: no "this branch is not tested" banner
     if HARDWARE.get_device_type() == 'mici':
       self.startup_event = None
     if not car_recognized:
@@ -168,8 +174,8 @@ class SelfdriveD:
     elif self.CP.secOcRequired and not self.CP.secOcKeyAvailable:
       self.startup_event = EventName.startupNoSecOcKey
 
-    set_offroad_alert("Offroad_CarUnrecognized", not car_recognized)
-    if not car_recognized and openpilot_enabled:
+    set_offroad_alert("Offroad_CarUnrecognized", not car_recognized and not self.c3xl_mute)
+    if not car_recognized and openpilot_enabled and not self.c3xl_mute:
       self.events.add(EventName.carUnrecognized, static=True)
     elif self.CP.passive:
       self.events.add(EventName.dashcamMode, static=True)
@@ -415,11 +421,13 @@ class SelfdriveD:
         cloudlog.event("process_not_running", not_running=not_running, error=True)
       self.not_running_prev = not_running
     if self.sm.recv_frame['managerState'] and (not_running - self.ignored_processes):
-      self.events.add(EventName.processNotRunning)
+      if not self.c3xl_mute:
+        self.events.add(EventName.processNotRunning)
     else:
       if not SIMULATION and not self.rk.lagging:
         if not self.sm.all_alive(self.camera_packets):
-          self.events.add(EventName.cameraMalfunction)
+          if not self.c3xl_mute:
+            self.events.add(EventName.cameraMalfunction)
         elif not self.sm.all_freq_ok(self.camera_packets):
           self.events.add(EventName.cameraFrameRate)
     if not REPLAY and self.rk.lagging:
@@ -442,7 +450,9 @@ class SelfdriveD:
     warmup_sec = 5.
     big_model_settling = self.big_model_loading or time.monotonic() < self.big_model_ready_t + warmup_sec
     if not self.sm.all_checks() and no_system_errors and not big_model_settling:  # the load holds modelV2 and friends back on purpose
-      if not self.sm.all_alive():
+      if self.c3xl_mute:
+        pass
+      elif not self.sm.all_alive():
         self.events.add(EventName.commIssue)
       elif not self.sm.all_freq_ok():
         self.events.add(EventName.commIssueAvgFreq)
@@ -471,7 +481,7 @@ class SelfdriveD:
         self.events.add(EventName.paramsdTemporaryError)
 
     # conservative HW alert. if the data or frequency are off, locationd will throw an error
-    if any((self.sm.frame - self.sm.recv_frame[s])*DT_CTRL > 10. for s in self.sensor_packets):
+    if any((self.sm.frame - self.sm.recv_frame[s])*DT_CTRL > 10. for s in self.sensor_packets) and not self.c3xl_mute:
       self.events.add(EventName.sensorDataInvalid)
 
     if not REPLAY:

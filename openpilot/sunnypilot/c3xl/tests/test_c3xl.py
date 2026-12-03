@@ -42,12 +42,15 @@ def test_driver_state_usable_by_ui():
   assert v.shape == (3,)
 
 
-def test_selfdrived_alerts_stay_quiet():
-  """selfdrived's DM block adds events only for lockout / alert levels: none of them from the stub's state."""
+def test_selfdrived_mutes_only_on_c3xl():
+  """The user's choice (as Mr-One): these checks raise no event on a C3XL, gated by c3xl_mute; noGps stays."""
   src = (BASEDIR / "openpilot/selfdrive/selfdrived/selfdrived.py").read_text()
   assert "self.camera_packets.remove(\"cabinCameraState\")" in src
-  for check in ("EventName.commIssue)", "EventName.processNotRunning)", "EventName.cameraMalfunction)"):
-    assert "pass#self.events.add(" + check not in src  # unlike Mr-One: checks not commented out
+  assert 'self.c3xl_mute = os.getenv("C3XL") == "1"' in src
+  assert src.count("c3xl_mute") >= 7
+  i = src.index("self.events.add(EventName.processNotRunning)")
+  assert "if not self.c3xl_mute:" in src[i - 80:i]
+  assert "self.events.add(EventName.noGps)" in src and "c3xl_mute" not in src[src.index("EventName.noGps") - 200:src.index("EventName.noGps")]
 
 
 # ---------------------------------------------------------------- process list
@@ -331,3 +334,29 @@ def test_process_restart_only_on_c3xl(monkeypatch):
   assert not p.prepare_start()
   monkeypatch.setenv("C3XL", "1")
   assert p.prepare_start() and p.proc is None
+
+
+def test_camera_view_and_beep_settings(tmp_path, monkeypatch):
+  import openpilot.sunnypilot.c3xl.settings as st
+  monkeypatch.setattr(st, "EXTRA", tmp_path)
+  assert st.road_camera_view_mode() == st.ROAD_CAMERA_VIEW_AUTO
+  st.set_road_camera_view_mode(2)
+  assert st.road_camera_view_mode() == 2
+  st.set_road_camera_view_mode(9)  # ignored
+  assert st.road_camera_view_mode() == 2
+  assert st.beep_enabled()
+  st.set_beep_enabled(False)
+  assert not st.beep_enabled()
+  st.set_beep_enabled(True)
+  assert st.beep_enabled()
+  W, N = "wide", "narrow"
+  t = lambda mode, v, op=True, avail=(W, N), cur=N: st.camera_stream_target(mode, cur, v, op, list(avail), W, N, 5.0, 10.0)
+  assert t(1, 30) == W and t(2, 1) == N
+  assert t(0, 1) == W and t(0, 30) == N and t(0, 7, cur=W) == W  # auto: upstream's switch with hysteresis
+  assert t(0, 1, op=False) == N and t(1, 30, avail=(N,)) == N
+
+
+def test_dashcam_server_paths_whitelisted():
+  src = (BASEDIR / "dashcam.py").read_text()
+  assert 'def _safe_route(name):' in src and '".." not in name' in src
+  assert 'if fname not in ("qcamera.ts", "fcamera.hevc", "ecamera.hevc"):' in src

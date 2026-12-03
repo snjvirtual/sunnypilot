@@ -196,6 +196,8 @@ procs += [
   PythonProcess("c3xl_trial", "openpilot.sunnypilot.c3xl.trial", always_run, enabled=C3XL),
   # snjvirtual C3XL (Mr-One): buzzer on GPIO 42 in place of a speaker
   PythonProcess("c3xl_beep", "openpilot.sunnypilot.c3xl.beep", always_run, enabled=C3XL),
+  # snjvirtual C3XL (Mr-One): drive videos and logs for the phone on the same network, http://<device IP>:5088/ (no password)
+  PythonProcess("dashcam", "dashcam", always_run, enabled=C3XL),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py") and not C3XL:

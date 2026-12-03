@@ -4,7 +4,10 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import os
+
 from openpilot.common.params import Params
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, multiple_button_item_sp
@@ -16,6 +19,11 @@ CHEVRON_INFO_DESCRIPTION = {
                      "only applicable to cars with sunnypilot longitudinal control."),
   "disabled": tr_noop("This feature requires sunnypilot longitudinal control to be available.")
 }
+
+
+CAMERA_VIEW_DESCRIPTION = tr_noop("Automatic switches between wide and standard views based on vehicle speed. " +
+                                  "Wide always uses the wide road camera; Standard always uses the narrow road camera.")
+C3XL = os.environ.get("C3XL") == "1"
 
 
 class VisualsLayout(Widget):
@@ -121,7 +129,27 @@ class VisualsLayout(Widget):
       inline=False
     )
 
-    items = list(self._toggles.values()) + [
+    # snjvirtual (Mr-One): road camera view choice; on a C3XL the buzzer switch too
+    self._camera_view = multiple_button_item_sp(
+      title=lambda: tr("Road Camera View"),
+      description=lambda: tr(CAMERA_VIEW_DESCRIPTION),
+      buttons=[lambda: tr("Auto"), lambda: tr("Wide"), lambda: tr("Standard")],
+      selected_index=c3xl_settings.road_camera_view_mode(),
+      callback=c3xl_settings.set_road_camera_view_mode,
+      inline=False,
+    )
+    extra = [self._camera_view]
+    self._beeper = None
+    if C3XL:
+      self._beeper = toggle_item_sp(
+        title=lambda: tr("Alert Beeper"),
+        description=tr("Play engage, disengage, and warning beeps using the hardware beeper."),
+        initial_state=c3xl_settings.beep_enabled(),
+        callback=c3xl_settings.set_beep_enabled,
+      )
+      extra.append(self._beeper)
+
+    items = extra + list(self._toggles.values()) + [
       self._chevron_info,
       self._dev_ui_info,
     ]
@@ -134,6 +162,9 @@ class VisualsLayout(Widget):
       self._toggles[param].action_item.set_state(self._params.get_bool(param))
 
     self._dev_ui_info.action_item.set_selected_button(ui_state.params.get("DevUIInfo", return_default=True))
+    self._camera_view.action_item.set_selected_button(c3xl_settings.road_camera_view_mode())
+    if self._beeper is not None:
+      self._beeper.action_item.set_state(c3xl_settings.beep_enabled())
 
     if ui_state.has_longitudinal_control:
       self._chevron_info.set_description(tr(CHEVRON_INFO_DESCRIPTION["enabled"]))

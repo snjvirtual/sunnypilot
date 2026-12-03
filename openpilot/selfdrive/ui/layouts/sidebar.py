@@ -1,4 +1,7 @@
+import os
 import raylib_nb as rl
+import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from collections.abc import Callable
@@ -69,6 +72,11 @@ class Sidebar(Widget, SidebarSP):
     SidebarSP.__init__(self)
     self._net_type = NETWORK_TYPES[NetworkType.none]
     self._net_strength = 0
+    # snjvirtual C3XL (Mr-One): the device's IP address in place of the network type; no sunnylink metric
+    self._c3xl = os.environ.get("C3XL") == "1"
+    self._ip = ""
+    if self._c3xl:
+      threading.Thread(target=self._ip_loop, daemon=True).start()
 
     self._temp_status = MetricData(tr_noop("TEMP"), tr_noop("GOOD"), Colors.GOOD)
     self._panda_status = MetricData(tr_noop("VEHICLE"), tr_noop("ONLINE"), Colors.GOOD)
@@ -101,6 +109,15 @@ class Sidebar(Widget, SidebarSP):
     self._draw_buttons(rect)
     self._draw_network_indicator(rect)
     self._draw_metrics(rect)
+
+  def _ip_loop(self):
+    while True:  # off the UI thread: hostname can take a moment
+      try:
+        out = subprocess.check_output(["hostname", "-I"], text=True, timeout=2).split()
+        self._ip = next((a for a in out if not a.startswith("100.")), out[0] if out else "")  # LAN before Tailscale
+      except Exception:
+        self._ip = ""
+      time.sleep(5)
 
   def _update_state(self):
     sm = ui_state.sm
@@ -205,10 +222,11 @@ class Sidebar(Widget, SidebarSP):
     # Network type text
     text_y = rect.y + 247
     text_pos = rl.Vector2(rect.x + 58, text_y)
-    rl.draw_text_ex(self._font_regular, tr(self._net_type), text_pos, FONT_SIZE, 0, Colors.WHITE)
+    net_text = self._ip if (self._c3xl and self._ip) else tr(self._net_type)
+    rl.draw_text_ex(self._font_regular, net_text, text_pos, FONT_SIZE, 0, Colors.WHITE)
 
   def _draw_metrics(self, rect: rl.Rectangle):
-    if gui_app.sunnypilot_ui():
+    if gui_app.sunnypilot_ui() and not self._c3xl:
       metrics, start_y, spacing = SidebarSP._draw_metrics_w_sunnylink(self, rect, self._temp_status, self._panda_status, self._connect_status)
       for idx, metric in enumerate(metrics):
         self._draw_metric(rect, metric, start_y + idx * spacing)

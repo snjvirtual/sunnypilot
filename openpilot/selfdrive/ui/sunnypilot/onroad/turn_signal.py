@@ -14,6 +14,8 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
 
+BANDS = True  # snjvirtual (Mr-One): blind spots drawn as edge bands
+
 
 @dataclass(frozen=True)
 class TurnSignalConfig:
@@ -79,7 +81,8 @@ class TurnSignalController:
 
   @staticmethod
   def _update_signal(signal, blindspot, blinker):
-    if ui_state.blindspot and blindspot:
+    # snjvirtual (Mr-One): blind spots are shown as edge bands (BlindSpotIndicators), the icons only for the blinkers
+    if ui_state.blindspot and blindspot and not BANDS:
       signal.activate('blind_spot')
     elif ui_state.turn_signals and blinker:
       signal.activate('signal')

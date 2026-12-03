@@ -1,0 +1,55 @@
+"""
+snjvirtual C3XL: settings Mr-One keeps as params (RoadCameraViewMode, BeepEnabled), stored as small files instead:
+upstream's prebuilt params library only accepts the keys it was compiled with.
+"""
+import os
+from pathlib import Path
+
+EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
+
+ROAD_CAMERA_VIEW_AUTO = 0
+ROAD_CAMERA_VIEW_WIDE = 1
+ROAD_CAMERA_VIEW_STANDARD = 2
+
+
+def road_camera_view_mode() -> int:
+  try:
+    v = int((EXTRA / "RoadCameraViewMode").read_text().strip())
+  except (OSError, ValueError):
+    return ROAD_CAMERA_VIEW_AUTO
+  return v if v in (0, 1, 2) else ROAD_CAMERA_VIEW_AUTO
+
+
+def set_road_camera_view_mode(mode: int) -> None:
+  if mode not in (0, 1, 2):
+    return
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  (EXTRA / "RoadCameraViewMode").write_text(str(mode))
+
+
+def beep_enabled() -> bool:
+  return not (EXTRA / "BeepDisabled").exists()
+
+
+def set_beep_enabled(on: bool) -> None:
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  if on:
+    (EXTRA / "BeepDisabled").unlink(missing_ok=True)
+  else:
+    (EXTRA / "BeepDisabled").touch()
+
+
+def camera_stream_target(mode: int, current, v_ego: float, op_long: bool, available: list, wide, narrow,
+                         wide_max_speed: float, narrow_min_speed: float):
+  """Mr-One's road-camera view choice: Wide / Standard fixed, Auto = upstream's speed-based switch."""
+  if mode == ROAD_CAMERA_VIEW_WIDE and wide in available:
+    return wide
+  if mode == ROAD_CAMERA_VIEW_STANDARD:
+    return narrow
+  if op_long and wide in available:
+    if v_ego < wide_max_speed:
+      return wide
+    if v_ego > narrow_min_speed:
+      return narrow
+    return current
+  return narrow

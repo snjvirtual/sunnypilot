@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 
 if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.onroad.alert_renderer import AlertRendererSP as AlertRenderer
@@ -120,17 +121,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
 
   def _switch_stream_if_needed(self, sm):
-    if sm['carParams'].openpilotLongitudinalControl and WIDE_CAM in self.available_streams:
-      v_ego = sm['carState'].vEgo
-      if v_ego < WIDE_CAM_MAX_SPEED:
-        target = WIDE_CAM
-      elif v_ego > ROAD_CAM_MIN_SPEED:
-        target = NARROW_ROAD_CAM
-      else:
-        # Hysteresis zone - keep current stream
-        target = self.stream_type
-    else:
-      target = NARROW_ROAD_CAM
+    # snjvirtual (Mr-One): Settings > Visuals > Road Camera View picks Auto (upstream's switch), Wide or Standard
+    mode = c3xl_settings.road_camera_view_mode()
+    target = c3xl_settings.camera_stream_target(mode, self.stream_type, sm['carState'].vEgo,
+                                                sm['carParams'].openpilotLongitudinalControl, self.available_streams,
+                                                WIDE_CAM, NARROW_ROAD_CAM, WIDE_CAM_MAX_SPEED, ROAD_CAM_MIN_SPEED)
 
     if self.stream_type != target:
       self.switch_stream(target)

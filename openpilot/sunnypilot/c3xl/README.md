@@ -8,7 +8,8 @@ upstream's. Everything here is active only when `C3XL=1` (set by `launch_env.sh`
 | Mr-One's AGNOS 20.2-c3xl | `common/hardware/comma/agnos.json`, `launch_env.sh` | upstream's AGNOS 20.6 doesn't boot this board |
 | Board shown as a comma 3X (`tizi`) | `launch_chffrplus.sh` (bind mount over the devicetree model) | upstream's native programs only accept tizi/mici; Mr-One maps tici to tizi in `hardware.h` |
 | No cabin camera | `DISABLE_DRIVER=1`, `selfdrived.py` | camerad skips it; selfdrived doesn't wait for its frames |
-| Driver monitoring off (no driver camera, no wheel-touch nags) | `dm_stub.py`, `process_config.py` | as on Mr-One's branch, but selfdrived's process/comm checks stay on |
+| Driver monitoring off (no driver camera, no wheel-touch nags) | `dm_stub.py`, `process_config.py` | as on Mr-One's branch |
+| Fault checks muted as Mr-One (user's choice): processNotRunning, cameraMalfunction, commIssue(AvgFreq), sensorDataInvalid, carUnrecognized; "startup" banner | `selfdrived.py` (`c3xl_mute`) | noGps and all other checks stay |
 | No sunnylink, no comma connect, no mic | `process_config.py`, `registration.py` | not used; no modem for registration |
 | Panda firmware gate | `panda_gate.py`, `pandad.py` | upstream firmware halts on a board it doesn't recognise: flashed only when allowed; rollback to Mr-One's firmware |
 | Panda DFU timing, one amplifier try | `hardware.py`, `amplifier.py` | Mr-One's values for this board |
@@ -24,6 +25,10 @@ upstream's. Everything here is active only when `C3XL=1` (set by `launch_env.sh`
 | Headless AGNOS flasher fallback | `launch_chffrplus.sh` | Mr-One |
 | Exited processes restarted | `system/manager/process.py` | Mr-One |
 | u-blox power-on wait 1 s, text window exit fix | `pigeond.py`, `text_window.py` | Mr-One |
+| Dashcam LAN viewer, port 5088 (no password) | `dashcam.py` (repo root) | Mr-One |
+| Sidebar IP address, road camera view (Auto/Wide/Standard), blind-spot edge bands, beeper switch | `sidebar.py`, `augmented_road_view.py`, `blind_spot_indicators.py`, `visuals.py`, `c3xl/settings.py` | Mr-One's UI extras; settings in /data/params_extra |
+| Update download progress (git and AGNOS), root `git clean` in the updater | `updated.py`, `agnos.py`, `software.py` | Mr-One |
+| Chestnut USB handover, NNLC without model data | `chestnut/monitoring.py`, `nnlc/helpers.py` | Mr-One |
 | Trial install with auto-revert | `trial.py`, `tools/c3xl_trial.sh`, `launch_chffrplus.sh` | a way back that needs nothing from the new install |
 
 Tests: `PYTHONPATH=$PWD python -m pytest openpilot/sunnypilot/c3xl/tests openpilot/common/tests/test_time_trusted.py`
