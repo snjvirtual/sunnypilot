@@ -374,3 +374,19 @@ def test_settings_hides_and_toggles_merge():
   assert "PanelType.OSM: PanelInfo(" in settings  # OSM menu stays (user's choice)
   base = (BASEDIR / "openpilot/selfdrive/ui/layouts/settings/settings.py").read_text()
   assert "if panel_type not in self._panels:" in base
+
+
+def test_install_and_revert_never_delete_tokens():
+  """The Mapbox token (/data/params_extra/MapboxToken), the Tailscale key (/data/params_extra/TailscaleAuthKey) and
+  login (/data/tailscale) live outside /data/openpilot; nothing the trial does may delete or move them."""
+  import re
+  script = (BASEDIR / "tools/c3xl_trial.sh").read_text()
+  allowed = {'"$NEW"', "/data/openpilot.failed", "$C3XL/trial"}
+  targets = re.findall(r"\brm -rf? +([^\s;&|]+)", script)
+  assert targets and set(targets) <= allowed | {'"$C3XL/trial/ok"', '"$C3XL/allow_panda_flash"'}, targets
+  for line in script.splitlines():
+    if re.search(r"\b(rm|mv|unlink)\b", line):
+      assert "params_extra" not in line and "/data/tailscale" not in line and "/data/params" not in line, line
+  for name in ("panda_gate.py", "panda_provision.py", "trial.py", "settings.py", "beep.py", "pydeps.py", "dm_stub.py"):
+    src = (BASEDIR / "openpilot/sunnypilot/c3xl" / name).read_text()
+    assert "MapboxToken" not in src and "TailscaleAuthKey" not in src and "/data/tailscale" not in src, name
