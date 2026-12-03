@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import time
 import json
 import jwt
@@ -43,9 +44,13 @@ def register(show_spinner=False) -> str | None:
   # Create registration token, in the future, this key will make JWTs directly
   jwt_algo, private_key, public_key = get_key_pair()
 
+  c3xl = os.environ.get("C3XL") == "1"
   if not public_key:
     dongle_id = UNREGISTERED_DONGLE_ID
     cloudlog.warning("missing public key")
+  elif dongle_id is None and c3xl:
+    # snjvirtual C3XL: no modem (get_imei would wait forever) and no comma account in use
+    dongle_id = UNREGISTERED_DONGLE_ID
   elif dongle_id is None:
     if show_spinner:
       spinner = Spinner()
@@ -100,7 +105,7 @@ def register(show_spinner=False) -> str | None:
 
   if dongle_id:
     params.put("DongleId", dongle_id, block=True)
-    set_offroad_alert("Offroad_UnregisteredHardware", (dongle_id == UNREGISTERED_DONGLE_ID) and not PC)
+    set_offroad_alert("Offroad_UnregisteredHardware", (dongle_id == UNREGISTERED_DONGLE_ID) and not PC and not c3xl)
   return dongle_id
 
 

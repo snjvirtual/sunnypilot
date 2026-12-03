@@ -427,6 +427,15 @@ class HardwareComma(HardwareBase):
 
     gpio_set(GPIO.STM_RST_N, True)
     gpio_set(GPIO.STM_BOOT0, True)
+    if os.environ.get("C3XL") == "1":
+      # snjvirtual C3XL (Mr-One's timing for its SPI panda): BOOT0 is latched on the reset edge; drop it after releasing
+      # reset so the SPI ROM bootloader answers (left high, DFU doesn't enumerate)
+      time.sleep(0.2)
+      gpio_set(GPIO.STM_RST_N, False)
+      time.sleep(0.1)
+      gpio_set(GPIO.STM_BOOT0, False)
+      time.sleep(1)
+      return
     time.sleep(0.01)
     gpio_set(GPIO.STM_RST_N, False)
     time.sleep(0.01)

@@ -14,3 +14,15 @@ def min_date():
 
 def system_time_valid():
   return min_date() < datetime.datetime.now() < MAX_DATE
+
+
+# snjvirtual/sunnypilot: this board has no battery-backed clock. At boot launch_env.sh sets a seed date (or the last
+# time saved below), which looks "valid" but can be weeks off: told to the u-blox as accurate, it searched the sky for
+# the wrong date and never got a fix. Only these two make the clock trustworthy enough for the receiver.
+NTP_SYNCED_FLAG = Path("/run/systemd/timesync/synchronized")  # systemd-timesyncd, after an NTP sync
+GPS_TIME_FLAG = Path("/dev/shm/gps_time_set")  # timed, after setting the clock from a GPS fix (this boot)
+LAST_TIME_FILE = Path("/data/params_extra/LastKnownTime")  # unix seconds; launch_env.sh restores it at boot
+
+
+def system_time_trusted() -> bool:
+  return system_time_valid() and (NTP_SYNCED_FLAG.exists() or GPS_TIME_FLAG.exists())

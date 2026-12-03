@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import time
 from collections import namedtuple
 
@@ -94,7 +95,7 @@ class Amplifier:
 
   def set_configs(self, configs: list[AmpConfig]) -> bool:
     # retry in case panda is using the amp
-    tries = 15
+    tries = 1 if os.environ.get("C3XL") == "1" else 15  # snjvirtual C3XL: no amplifier on this board
     backoff = 0.
     for i in range(tries):
       try:

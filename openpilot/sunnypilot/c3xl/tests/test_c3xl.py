@@ -1,0 +1,191 @@
+"""snjvirtual C3XL layer: driver monitoring off, panda flash gate, process list. Runs off-device (no native libs)."""
+import ast
+import importlib
+import sys
+import types
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from openpilot.cereal import log
+
+BASEDIR = Path(__file__).resolve().parents[4]
+
+
+# ---------------------------------------------------------------- driver monitoring off
+
+def test_monitoring_state_never_alerts():
+  from openpilot.sunnypilot.c3xl.dm_stub import fill_monitoring_state
+  msg = log.Event.new_message()
+  msg.init("driverMonitoringState")
+  fill_monitoring_state(msg)
+  dm = msg.driverMonitoringState
+  assert dm.alertLevel == log.DriverMonitoringState.AlertLevel.none
+  assert not dm.lockout and not dm.alwaysOnLockout and not dm.noResponseForceDecel
+  assert dm.activePolicy == log.DriverMonitoringState.MonitoringPolicy.wheeltouch
+  assert not dm.isRHD  # Taiwan: left-hand drive (modeld reads it)
+
+
+def test_driver_state_usable_by_ui():
+  # onroad/driver_state.py does elementwise math with 3-vectors: empty lists would break it
+  from openpilot.sunnypilot.c3xl.dm_stub import fill_no_face
+  msg = log.Event.new_message()
+  msg.init("driverStateV2")
+  fill_no_face(msg, 7)
+  ds = msg.driverStateV2
+  assert ds.frameId == 7
+  for side in (ds.leftDriverData, ds.rightDriverData):
+    assert len(side.faceOrientation) == 3 and len(side.facePosition) == 2
+    assert side.faceProb == 0.0
+  v = np.array(ds.leftDriverData.faceOrientation) * np.ones(3)
+  assert v.shape == (3,)
+
+
+def test_selfdrived_alerts_stay_quiet():
+  """selfdrived's DM block adds events only for lockout / alert levels: none of them from the stub's state."""
+  src = (BASEDIR / "openpilot/selfdrive/selfdrived/selfdrived.py").read_text()
+  assert "self.camera_packets.remove(\"cabinCameraState\")" in src
+  for check in ("EventName.commIssue)", "EventName.processNotRunning)", "EventName.cameraMalfunction)"):
+    assert "pass#self.events.add(" + check not in src  # unlike Mr-One: checks not commented out
+
+
+# ---------------------------------------------------------------- process list
+
+def _procs():
+  tree = ast.parse((BASEDIR / "openpilot/system/manager/process_config.py").read_text())
+  out = {}
+  for node in ast.walk(tree):
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("PythonProcess", "NativeProcess", "DaemonProcess"):
+      name = node.args[0].value
+      enabled = next((ast.unparse(k.value) for k in node.keywords if k.arg == "enabled"), "True")
+      out[name] = enabled
+  return out
+
+
+@pytest.mark.parametrize("name", ["dmonitoringmodeld", "dmonitoringd", "micd", "manage_athenad", "manage_sunnylinkd",
+                                  "sunnylink_registration_manager", "statsd_sp", "backup_manager"])
+def test_off_on_c3xl(name):
+  assert "not C3XL" in _procs()[name]
+
+
+def test_stub_only_on_c3xl():
+  assert _procs()["c3xl_dm_stub"] == "C3XL"
+
+
+# ---------------------------------------------------------------- panda gate
+
+@pytest.fixture
+def gate(tmp_path, monkeypatch):
+  monkeypatch.setenv("C3XL_DIR", str(tmp_path / "c3xl"))
+  monkeypatch.setenv("PARAMS_EXTRA_DIR", str(tmp_path / "extra"))
+  import openpilot.sunnypilot.c3xl.panda_gate as g
+  g = importlib.reload(g)
+  monkeypatch.setattr(g, "IS_C3XL", True)
+  return g
+
+
+def test_gate_off_device_not_c3xl(gate, monkeypatch):
+  monkeypatch.setattr(gate, "IS_C3XL", False)
+  assert gate.flash_allowed()
+  gate.check_flash(b"\x00", "", b"", b"")  # not a C3XL: upstream behaviour untouched
+
+
+def test_gate_blocks_until_allowed(gate):
+  assert not gate.flash_allowed()
+  with pytest.raises(gate.FlashNotAllowed):
+    gate.check_flash(b"\x09", "DEV", b"\x01" * 8, b"\x02" * 8)
+  assert gate.read_status()["state"] == "flash_needed"
+  gate.allow()
+  assert gate.flash_allowed()
+  gate.check_flash(b"\x09", "DEV", b"\x01" * 8, b"\x02" * 8)
+  assert gate.read_status()["state"] == "flashing"
+
+
+@pytest.mark.parametrize("hw", [b"\x00", b"\x0a", b"\xb1"])
+def test_gate_unknown_board_never_flashed(gate, hw):
+  gate.allow()  # even when allowed
+  with pytest.raises(gate.FlashNotAllowed):
+    gate.check_flash(hw, "DEV", b"", b"")
+  assert gate.read_status()["state"] == "unknown_board"
+
+
+def test_rollback_firmware_bundled(gate):
+  data = gate.MRONE_FIRMWARE.read_bytes()
+  assert len(data) > 50_000
+
+
+# ---------------------------------------------------------------- pandad with the gate
+
+class FakePanda:
+  SUPPORTED_DEVICES = (b"\x07", b"\x09", b"\x0a")
+  flashed = 0
+
+  def __init__(self, serial, hw=b"\x09", sig=b"old"):
+    self.bootstub, self.hw, self.sig = False, hw, sig
+
+  def get_type(self):
+    return self.hw
+
+  def is_internal(self):
+    return True
+
+  def get_version(self):
+    return "DEV"
+
+  def get_signature(self):
+    return self.sig
+
+  def flash(self):
+    FakePanda.flashed += 1
+    self.sig = b"new"
+
+  def close(self):
+    pass
+
+
+@pytest.fixture
+def pandad(monkeypatch, gate):
+  params = types.ModuleType("openpilot.common.params")
+  params.Params = object
+  swaglog = types.ModuleType("openpilot.common.swaglog")
+  swaglog.cloudlog = types.SimpleNamespace(info=print, warning=print, error=print, exception=print, event=print)
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", params)
+  monkeypatch.setitem(sys.modules, "openpilot.common.swaglog", swaglog)
+  rivian = types.ModuleType("openpilot.sunnypilot.selfdrive.pandad.rivian_long_flasher")  # needs msgq's native ipc
+  rivian.flash_rivian_long = lambda serials: None
+  monkeypatch.setitem(sys.modules, rivian.__name__, rivian)
+  import openpilot.common.hardware as hw
+  if not hasattr(hw, "HARDWARE"):
+    monkeypatch.setattr(hw, "HARDWARE", types.SimpleNamespace(), raising=False)
+  pytest.importorskip("usb1")
+  pytest.importorskip("panda")
+  import openpilot.selfdrive.pandad.pandad as p
+  p = importlib.reload(p)
+  monkeypatch.setattr(p, "panda_gate", gate)
+  monkeypatch.setattr(p, "get_expected_signature", lambda: b"new")
+  FakePanda.flashed = 0
+  return p
+
+
+def test_pandad_does_not_flash_c3xl_without_permission(pandad, monkeypatch, gate):
+  monkeypatch.setattr(pandad, "Panda", FakePanda)
+  with pytest.raises(gate.FlashNotAllowed):
+    pandad.flash_panda("spi")
+  assert FakePanda.flashed == 0
+
+
+def test_pandad_flashes_when_allowed(pandad, monkeypatch, gate):
+  monkeypatch.setattr(pandad, "Panda", FakePanda)
+  gate.allow()
+  pandad.flash_panda("spi")
+  assert FakePanda.flashed == 1
+  assert gate.read_status()["state"] == "ok"
+
+
+def test_pandad_blocks_unknown_board(pandad, monkeypatch, gate):
+  monkeypatch.setattr(pandad, "Panda", lambda s: FakePanda(s, hw=b"\x00"))
+  gate.allow()
+  with pytest.raises(gate.FlashNotAllowed):
+    pandad.flash_panda("spi")  # upstream would skip the flash and run pandad with the old firmware
+  assert FakePanda.flashed == 0

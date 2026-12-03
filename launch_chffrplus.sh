@@ -4,6 +4,23 @@ DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
 source "$DIR/launch_env.sh"
 
+function c3xl_identity {
+  # snjvirtual/sunnypilot C3XL: the board's devicetree says "comma tici", a device upstream no longer runs (its
+  # native programs assert the name is tizi or mici). The C3XL has the comma 3X's SoC, road cameras and SPI panda
+  # class, so it is presented as one: the model file is bind-mounted over with "comma tizi". What the board really
+  # lacks (cabin camera, modem, speaker) is handled by C3XL=1 (launch_env.sh). Until reboot; /data/c3xl/board
+  # remembers the board for later launches.
+  [ -n "$C3XL" ] || return 0
+  mkdir -p /data/c3xl
+  touch /data/c3xl/board
+  if grep -qa "comma tici" /sys/firmware/devicetree/base/model 2>/dev/null; then
+    printf 'comma tizi\0' > /data/c3xl/model
+    if ! sudo mount --bind /data/c3xl/model /sys/firmware/devicetree/base/model; then
+      echo "C3XL: could not present the board as tizi; openpilot's native programs will refuse to start" >&2
+    fi
+  fi
+}
+
 function agnos_init {
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
@@ -68,6 +85,10 @@ function launch {
   # handle pythonpath
   ln -sfn "$(pwd)" /data/pythonpath
   export PYTHONPATH="$PWD"
+  # C3XL: packages newer than AGNOS 20.2's, installed by openpilot/sunnypilot/c3xl/pydeps.py (ahead of the system's)
+  if [ -n "$C3XL" ] && [ -d /data/c3xl/pydeps ]; then
+    export PYTHONPATH="$PWD:/data/c3xl/pydeps"
+  fi
 
   # submodule package symlinks for PYTHONPATH imports on device.
   # on PC these come from editable installs via pyproject.toml / uv.
@@ -79,6 +100,7 @@ function launch {
 
   # hardware specific init
   if [ -f /AGNOS ]; then
+    c3xl_identity
     agnos_init
   fi
 

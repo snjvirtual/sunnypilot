@@ -93,6 +93,8 @@ class SelfdriveD:
     self.gps_packets = [self.gps_location_service]
     self.sensor_packets = ["accelerometer", "gyroscope"]
     self.camera_packets = ["narrowRoadCameraState", "cabinCameraState", "wideRoadCameraState"]
+    if os.getenv("DISABLE_DRIVER"):  # snjvirtual C3XL: no cabin camera (camerad doesn't open it)
+      self.camera_packets.remove("cabinCameraState")
 
     # TODO: de-couple selfdrived with card/conflate on carState without introducing controls mismatches
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)

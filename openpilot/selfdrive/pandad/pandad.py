@@ -13,6 +13,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.pandad.rivian_long_flasher import flash_rivian_long
+from openpilot.sunnypilot.c3xl import panda_gate
 
 
 def get_expected_signature() -> bytes:
@@ -21,6 +22,11 @@ def get_expected_signature() -> bytes:
 
 def flash_panda(panda_serial: str):
   panda = Panda(panda_serial)
+
+  if panda_gate.IS_C3XL and not panda.bootstub and (hw_type := panda.get_type()) not in panda_gate.FLASHABLE_TYPES:
+    # an unsupported type would be skipped below and run with whatever firmware it has: not on a C3XL
+    panda.close()
+    panda_gate.check_flash(hw_type, "", b"", b"")
 
   # skip flashing if the detected panda is not supported
   if panda.get_type() not in Panda.SUPPORTED_DEVICES:
@@ -36,6 +42,8 @@ def flash_panda(panda_serial: str):
   cloudlog.warning(f"Panda {panda_serial} connected, version: {panda_version}, signature {panda_signature.hex()[:16]}, expected {fw_signature.hex()[:16]}")
 
   if panda.bootstub or panda_signature != fw_signature:
+    # snjvirtual C3XL: the panda keeps its firmware until the board is known to run upstream's (panda_gate)
+    panda_gate.check_flash(panda.get_type(), panda_version, panda_signature, fw_signature)
     cloudlog.info("Panda firmware out of date, update required")
     panda.flash()
     cloudlog.info("Done flashing")
@@ -57,6 +65,7 @@ def flash_panda(panda_serial: str):
     cloudlog.info("Version mismatch after flashing, exiting")
     raise AssertionError
 
+  panda_gate.flashed_ok(panda.get_version())
   panda.close()
 
 
@@ -104,14 +113,14 @@ def main() -> None:
   while not do_exit:
     try:
       cloudlog.event("pandad.flash_and_connect", count=count)
-      if (count % 2) == 0:
+      if (count % 2) == 0 or not panda_gate.flash_allowed():  # C3XL: DFU recovery would flash upstream's firmware
         HARDWARE.reset_internal_panda()
       else:
         HARDWARE.recover_internal_panda()
       count += 1
 
       # Flash all Pandas in DFU mode
-      for serial in PandaDFU.list():
+      for serial in (PandaDFU.list() if panda_gate.flash_allowed() else []):
         cloudlog.info(f"Panda in DFU mode found, flashing recovery {serial}")
         PandaDFU(serial).recover()
         time.sleep(1)
@@ -135,6 +144,9 @@ def main() -> None:
     except usb1.USBError:
       # a panda was disconnected while setting everything up. let's try again
       cloudlog.exception("Panda USB exception while setting up")
+    except panda_gate.FlashNotAllowed as e:
+      cloudlog.warning(f"pandad: C3XL panda not flashed: {e}")
+      time.sleep(30)  # nothing to run until the user allows the flash
     except PandaProtocolMismatch:
       cloudlog.exception("pandad.protocol_mismatch")
     except Exception:
