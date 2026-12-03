@@ -1,3 +1,4 @@
+import os
 import time
 import raylib_nb as rl
 from enum import IntEnum
@@ -10,6 +11,8 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, T
 from openpilot.system.ui.lib.multilang import tr, trn
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets import Widget
+
+C3XL = os.environ.get("C3XL") == "1"
 
 HEADER_HEIGHT = 80
 HEAD_BUTTON_FONT_SIZE = 40
@@ -182,11 +185,12 @@ class HomeLayout(Widget):
   def _render_left_column(self):
     if self._notification_image is not None:
       rl.draw_texture_ex(gui_app.texture(self._notification_image), rl.Vector2(self.left_column_rect.x, self.left_column_rect.y), 0.0, 1.0, rl.WHITE)
-    else:
+    elif not C3XL:
       self._prime_widget.render(self.left_column_rect)
 
   def _render_right_column(self):
-    self._setup_widget.render(self.right_column_rect)
+    if not C3XL:  # snjvirtual C3XL: not paired with comma connect, no prime: no upgrade / pairing cards
+      self._setup_widget.render(self.right_column_rect)
 
   def _refresh(self):
     self._version_text = self._get_version_text()

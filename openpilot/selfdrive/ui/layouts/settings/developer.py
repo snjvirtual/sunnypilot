@@ -128,6 +128,9 @@ class DeveloperLayout(Widget):
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
     for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle):
       item.set_visible(not self._is_release)
+    if os.environ.get("C3XL") == "1":  # snjvirtual C3XL (as Mr-One): debug driving modes stay hidden
+      for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle):
+        item.set_visible(False)
 
     # CP gating
     if ui_state.CP is not None:

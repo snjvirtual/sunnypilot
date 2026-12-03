@@ -397,6 +397,13 @@ def test_settings_hides_and_toggles_merge():
   assert "PanelType.OSM: PanelInfo(" in settings  # OSM menu stays (user's choice)
   base = (BASEDIR / "openpilot/selfdrive/ui/layouts/settings/settings.py").read_text()
   assert "if panel_type not in self._panels:" in base
+  # upstream re-shows the debug modes every time the panel opens (_update_toggles): the hide must come after that
+  body = dev.split("def _update_toggles", 1)[1].split("\n  def ", 1)[0]
+  assert body.index('environ.get("C3XL")') > body.index("item.set_visible(not self._is_release)")
+  device = (BASEDIR / "openpilot/selfdrive/ui/sunnypilot/layouts/settings/device.py").read_text()
+  assert "self._quiet_mode_and_dcam.action_item.right_button.set_visible(False)" in device
+  home = (BASEDIR / "openpilot/selfdrive/ui/layouts/home.py").read_text()
+  assert "elif not C3XL:\n      self._prime_widget.render" in home and "if not C3XL:" in home
 
 
 def test_install_and_revert_never_delete_tokens():
