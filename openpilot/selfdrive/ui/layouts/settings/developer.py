@@ -1,4 +1,5 @@
 from openpilot.common.params import Params
+import os
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
@@ -93,6 +94,10 @@ class DeveloperLayout(Widget):
       callback=self._on_enable_ui_debug,
     )
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
+
+    if os.environ.get("C3XL") == "1":  # snjvirtual C3XL (as Mr-One): debug driving modes hidden
+      for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle):
+        item.set_visible(False)
 
     self._scroller = Scroller([
       self._adb_toggle,

@@ -4,12 +4,13 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import os
 from enum import IntEnum
 
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts.speed_limit_settings import SpeedLimitSettingsLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr, tr_noop
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp, simple_button_item_sp
+from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp, simple_button_item_sp, LineSeparatorSP
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 
@@ -31,9 +32,12 @@ ACC_PCMCRUISE_DISABLED_DESCRIPTION = tr_noop("This feature is not supported on t
 ONROAD_ONLY_DESCRIPTION = tr_noop("Start the vehicle to check vehicle compatibility.")
 
 
+C3XL = os.environ.get("C3XL") == "1"
+
 class CruiseLayout(Widget):
   def __init__(self):
     super().__init__()
+    self._toggles_layout = None
     self._current_panel = PanelType.CRUISE
     self._speed_limit_layout = SpeedLimitSettingsLayout(lambda: self._set_current_panel(PanelType.CRUISE))
 
@@ -82,7 +86,15 @@ class CruiseLayout(Widget):
       callback=lambda: self._set_current_panel(PanelType.SLA)
     )
 
-    items = [
+    # snjvirtual C3XL (Mr-One): the Toggles menu lives here, above the cruise items; ICBM hidden (user's choice)
+    merged = []
+    if C3XL:
+      from openpilot.selfdrive.ui.layouts.settings.toggles import TogglesLayout
+      self._toggles_layout = TogglesLayout()
+      merged = list(self._toggles_layout._toggles.values()) + [LineSeparatorSP(40)]
+      self.icbm_toggle.set_visible(False)
+
+    items = merged + [
       self.icbm_toggle,
       self.scc_v_toggle,
       self.scc_m_toggle,
@@ -102,6 +114,8 @@ class CruiseLayout(Widget):
   def show_event(self):
     self._set_current_panel(PanelType.CRUISE)
     self._scroller.show_event()
+    if self._toggles_layout is not None:
+      self._toggles_layout._update_toggles()
     self.icbm_toggle.show_description(True)
     self.custom_acc_toggle.show_description(True)
 
@@ -112,6 +126,8 @@ class CruiseLayout(Widget):
 
   def _update_state(self):
     super()._update_state()
+    if self._toggles_layout is not None:
+      self._toggles_layout._update_state()
 
     if ui_state.CP is not None and ui_state.CP_SP is not None:
       has_icbm = ui_state.has_icbm

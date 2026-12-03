@@ -360,3 +360,17 @@ def test_dashcam_server_paths_whitelisted():
   src = (BASEDIR / "dashcam.py").read_text()
   assert 'def _safe_route(name):' in src and '".." not in name' in src
   assert 'if fname not in ("qcamera.ts", "fcamera.hevc", "ecamera.hevc"):' in src
+
+
+def test_settings_hides_and_toggles_merge():
+  toggles = (BASEDIR / "openpilot/selfdrive/ui/layouts/settings/toggles.py").read_text()
+  assert 'for hidden in ("AlwaysOnDM", "RecordFront", "RecordAudio"):' in toggles
+  dev = (BASEDIR / "openpilot/selfdrive/ui/layouts/settings/developer.py").read_text()
+  assert "for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle):" in dev
+  cruise = (BASEDIR / "openpilot/selfdrive/ui/sunnypilot/layouts/settings/cruise.py").read_text()
+  assert "self.icbm_toggle.set_visible(False)" in cruise and "merged = list(self._toggles_layout._toggles.values())" in cruise
+  settings = (BASEDIR / "openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py").read_text()
+  assert "**({} if C3XL else {" in settings
+  assert "PanelType.OSM: PanelInfo(" in settings  # OSM menu stays (user's choice)
+  base = (BASEDIR / "openpilot/selfdrive/ui/layouts/settings/settings.py").read_text()
+  assert "if panel_type not in self._panels:" in base

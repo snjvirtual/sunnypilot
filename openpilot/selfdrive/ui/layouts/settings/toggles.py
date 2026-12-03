@@ -1,4 +1,5 @@
 from openpilot.cereal import log
+import os
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.list_view import ListItem, multiple_button_item, toggle_item
@@ -99,6 +100,10 @@ class TogglesLayout(Widget):
       selected_index=self._params.get("LongitudinalPersonality", return_default=True),
       icon="speed_limit.png"
     )
+
+    if os.environ.get("C3XL") == "1":  # snjvirtual C3XL (as Mr-One): no driver monitoring, cabin camera or mic
+      for hidden in ("AlwaysOnDM", "RecordFront", "RecordAudio"):
+        self._toggle_defs.pop(hidden, None)
 
     self._toggles: dict[str, ListItem] = {}
     self._initial_cruise_speed = ListItem(

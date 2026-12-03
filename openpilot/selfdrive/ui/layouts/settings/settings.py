@@ -159,6 +159,9 @@ class SettingsLayout(Widget):
         return
 
   def set_current_panel(self, panel_type: PanelType):
+    if panel_type not in self._panels:  # snjvirtual C3XL: the Toggles panel is merged into Cruise
+      cruise = getattr(PanelType, "CRUISE", None)
+      panel_type = cruise if cruise in self._panels else PanelType.DEVICE
     if panel_type != self._current_panel:
       self._panels[self._current_panel].instance.hide_event()
       self._current_panel = panel_type
