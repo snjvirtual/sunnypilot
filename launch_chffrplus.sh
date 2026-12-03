@@ -17,6 +17,10 @@ function agnos_init {
   sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
   sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
 
+  # external USB storage: mount an ext4 USB drive at /mnt/external_realdata (deleter.py moves old segments there)
+  MOUNT_EXT="$DIR/openpilot/system/loggerd/mount_external.sh"
+  [ -x "$MOUNT_EXT" ] && sudo setsid -f "$MOUNT_EXT" --daemon > /dev/null 2>&1 < /dev/null
+
   # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
