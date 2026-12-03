@@ -43,7 +43,15 @@ def flash_panda(panda_serial: str):
 
   if panda.bootstub or panda_signature != fw_signature:
     # snjvirtual C3XL: the panda keeps its firmware until the board is known to run upstream's (panda_gate)
-    panda_gate.check_flash(panda.get_type(), panda_version, panda_signature, fw_signature)
+    try:
+      flash = panda_gate.check_flash(panda.get_type(), panda_version, panda_signature, fw_signature)
+    except panda_gate.FlashNotAllowed:
+      panda.close()
+      raise
+    if not flash:
+      cloudlog.warning("C3XL: running the panda's current (Mr-One's) firmware until the upstream flash is allowed")
+      panda.close()
+      return
     cloudlog.info("Panda firmware out of date, update required")
     panda.flash()
     cloudlog.info("Done flashing")

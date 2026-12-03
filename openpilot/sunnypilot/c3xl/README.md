@@ -11,7 +11,7 @@ upstream's. Everything here is active only when `C3XL=1` (set by `launch_env.sh`
 | Driver monitoring off (no driver camera, no wheel-touch nags) | `dm_stub.py`, `process_config.py` | as on Mr-One's branch |
 | Fault checks muted as Mr-One (user's choice): processNotRunning, cameraMalfunction, commIssue(AvgFreq), sensorDataInvalid, carUnrecognized; "startup" banner | `selfdrived.py` (`c3xl_mute`) | noGps and all other checks stay |
 | No sunnylink, no comma connect, no mic | `process_config.py`, `registration.py` | not used; no modem for registration |
-| Panda firmware gate | `panda_gate.py`, `pandad.py` | upstream firmware halts on a board it doesn't recognise: flashed only when allowed; rollback to Mr-One's firmware |
+| Panda firmware gate | `panda_gate.py`, `pandad.py` | upstream firmware halts on a board it doesn't recognise: flashed only when allowed; until then Mr-One's firmware (matched by signature; same structs and safety params) runs as is; rollback to Mr-One's firmware |
 | Panda DFU timing, one amplifier try | `hardware.py`, `amplifier.py` | Mr-One's values for this board |
 | GPS time trust, clock restore | `time_helpers.py`, `timed.py`, `pigeond.py`, `launch_env.sh` | no RTC: never tell the u-blox a guessed time |
 | GPS on while parked | `process_config.py` (`ublox`) | a fix ready when the drive starts |

@@ -8,7 +8,10 @@ is both refused (protocol mismatch) and unsafe. But upstream's firmware identifi
 package, and halts on a board it doesn't recognise (Mr-One's build doesn't). Until that's checked on this board,
 flashing is not automatic on a C3XL:
 
-- no flash, no pandad (so no driving) until the user allows it: /data/c3xl/allow_panda_flash
+- until the user allows the flash (/data/c3xl/allow_panda_flash), a panda running Mr-One's firmware (the bundled
+  build, matched by signature) is used as it is: its health/CAN structs, SPI commands and safety params are the ones
+  this branch's native pandad uses (checked against his source), so the UI sees the panda. Any other firmware is
+  not run
 - allowed only when the board reports a type upstream's firmware knows (red panda or tres pins)
 - going back: `panda_gate.py rollback` flashes Mr-One's firmware (bundled here) and withdraws the permission
 
@@ -59,18 +62,28 @@ def read_status() -> dict:
     return {}
 
 
-def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes) -> None:
-  """Called by pandad before it flashes. Raises FlashNotAllowed when a C3XL panda must keep its firmware for now."""
+def mrone_signature() -> bytes:
+  from panda import Panda
+  return Panda.get_signature_from_firmware(str(MRONE_FIRMWARE))
+
+
+def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes) -> bool:
+  """Called by pandad before it flashes. True: flash. False: keep and run the current (Mr-One's) firmware.
+  Raises FlashNotAllowed when a C3XL panda must not be flashed and its firmware can't be run either."""
   if not IS_C3XL:
-    return
+    return True
   info = {"hw_type": hw_type.hex(), "version": version, "signature": signature.hex()[:16], "expected": expected.hex()[:16]}
   if hw_type not in FLASHABLE_TYPES:
     write_status("unknown_board", **info, note="upstream firmware would not recognise this board: not flashed")
     raise FlashNotAllowed(f"board type {hw_type!r} not known to upstream firmware")
   if not ALLOW_FILE.exists():
-    write_status("flash_needed", **info, note="openpilot needs upstream's panda firmware: allow it to drive")
+    if signature and signature == mrone_signature():
+      write_status("mrone_firmware", **info, note="running Mr-One's panda firmware; upstream's not flashed yet")
+      return False
+    write_status("flash_needed", **info, note="unknown panda firmware: not run, allow the flash to replace it")
     raise FlashNotAllowed("panda flash not allowed yet")
   write_status("flashing", **info)
+  return True
 
 
 def flashed_ok(version: str) -> None:
@@ -113,8 +126,8 @@ def rollback() -> None:
   # (writes a bootstub that boots), then run this again
   with _panda() as p:
     p.flash(code=code)
-  write_status("rolled_back", note="Mr-One firmware back: run the c3xl-dev-vision branch, not this one")
-  print("Mr-One's panda firmware flashed; this branch won't drive with it (install c3xl-dev-vision)")
+  write_status("rolled_back", note="Mr-One firmware back: this branch runs it until the flash is allowed again")
+  print("Mr-One's panda firmware flashed and the flash permission withdrawn: this branch runs it as is")
 
 
 if __name__ == "__main__":

@@ -101,8 +101,23 @@ def test_gate_blocks_until_allowed(gate):
   assert gate.read_status()["state"] == "flash_needed"
   gate.allow()
   assert gate.flash_allowed()
-  gate.check_flash(b"\x09", "DEV", b"\x01" * 8, b"\x02" * 8)
+  assert gate.check_flash(b"\x09", "DEV", b"\x01" * 8, b"\x02" * 8)
   assert gate.read_status()["state"] == "flashing"
+
+
+def test_gate_runs_mrone_firmware_until_allowed(gate, monkeypatch):
+  monkeypatch.setattr(gate, "mrone_signature", lambda: b"mrone")
+  assert gate.check_flash(b"\x09", "DEV", b"mrone", b"up") is False  # keep it, pandad runs
+  assert gate.read_status()["state"] == "mrone_firmware"
+  with pytest.raises(gate.FlashNotAllowed):
+    gate.check_flash(b"\x09", "bootstub", b"", b"up")  # a bootstub can't run
+  gate.allow()
+  assert gate.check_flash(b"\x09", "DEV", b"mrone", b"up") is True
+
+
+def test_mrone_signature_is_the_device_panda(gate):
+  pytest.importorskip("panda")
+  assert gate.mrone_signature().hex()[:16] == "647c9b7c943ce0c9"  # read from the C3XL's panda in phase 0
 
 
 @pytest.mark.parametrize("hw", [b"\x00", b"\x0a", b"\xb1"])
@@ -176,6 +191,14 @@ def test_pandad_does_not_flash_c3xl_without_permission(pandad, monkeypatch, gate
   with pytest.raises(gate.FlashNotAllowed):
     pandad.flash_panda("spi")
   assert FakePanda.flashed == 0
+
+
+def test_pandad_runs_mrone_firmware_without_flashing(pandad, monkeypatch, gate):
+  monkeypatch.setattr(gate, "mrone_signature", lambda: b"old")
+  monkeypatch.setattr(pandad, "Panda", FakePanda)
+  pandad.flash_panda("spi")  # returns: the real pandad starts with the current firmware
+  assert FakePanda.flashed == 0
+  assert gate.read_status()["state"] == "mrone_firmware"
 
 
 def test_pandad_flashes_when_allowed(pandad, monkeypatch, gate):
