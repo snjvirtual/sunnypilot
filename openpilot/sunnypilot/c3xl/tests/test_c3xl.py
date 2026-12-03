@@ -390,3 +390,9 @@ def test_install_and_revert_never_delete_tokens():
   for name in ("panda_gate.py", "panda_provision.py", "trial.py", "settings.py", "beep.py", "pydeps.py", "dm_stub.py"):
     src = (BASEDIR / "openpilot/sunnypilot/c3xl" / name).read_text()
     assert "MapboxToken" not in src and "TailscaleAuthKey" not in src and "/data/tailscale" not in src, name
+
+
+def test_no_sunnylink_question_on_c3xl():
+  src = (BASEDIR / "openpilot/selfdrive/ui/sunnypilot/layouts/onboarding.py").read_text()
+  i = src.index('if not self.consent_done and os.environ.get("C3XL") == "1":')
+  assert 'ui_state.params.put("CompletedSunnylinkConsentVersion", sunnylink_consent_declined)' in src[i:i + 300]

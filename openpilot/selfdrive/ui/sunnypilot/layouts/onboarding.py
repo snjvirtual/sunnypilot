@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import os
 import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment
@@ -102,6 +103,10 @@ class SunnylinkOnboarding:
   def __init__(self):
     self.consent_page = SunnylinkConsentPage(done_callback=self._on_done)
     self.consent_done: bool = ui_state.params.get("CompletedSunnylinkConsentVersion") in {sunnylink_consent_version, sunnylink_consent_declined}
+    if not self.consent_done and os.environ.get("C3XL") == "1":
+      # snjvirtual C3XL: no sunnylink on this branch, so nothing to ask: recorded as declined
+      ui_state.params.put("CompletedSunnylinkConsentVersion", sunnylink_consent_declined)
+      self.consent_done = True
 
   @property
   def completed(self) -> bool:
