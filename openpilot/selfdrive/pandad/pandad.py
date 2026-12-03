@@ -13,7 +13,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.pandad.rivian_long_flasher import flash_rivian_long
-from openpilot.sunnypilot.c3xl import panda_gate
+from openpilot.sunnypilot.c3xl import panda_gate, panda_provision
 
 
 def get_expected_signature() -> bytes:
@@ -66,6 +66,8 @@ def flash_panda(panda_serial: str):
     raise AssertionError
 
   panda_gate.flashed_ok(panda.get_version())
+  if panda_gate.IS_C3XL:
+    panda_provision.flashed(panda.get_version())
   panda.close()
 
 
@@ -113,17 +115,25 @@ def main() -> None:
   while not do_exit:
     try:
       cloudlog.event("pandad.flash_and_connect", count=count)
-      if (count % 2) == 0 or not panda_gate.flash_allowed():  # C3XL: DFU recovery would flash upstream's firmware
-        HARDWARE.reset_internal_panda()
-      else:
-        HARDWARE.recover_internal_panda()
       count += 1
+      if panda_gate.IS_C3XL:
+        # snjvirtual C3XL: Mr-One's start-up flow for this board's SPI panda (panda_provision)
+        def wait_forever():
+          while not do_exit:
+            time.sleep(1)
+        if not panda_provision.find_panda(HARDWARE, Panda, PandaDFU, FW_PATH, cloudlog, panda_gate.flash_allowed(), wait_forever):
+          continue
+      else:
+        if (count % 2) == 1:
+          HARDWARE.reset_internal_panda()
+        else:
+          HARDWARE.recover_internal_panda()
 
-      # Flash all Pandas in DFU mode
-      for serial in (PandaDFU.list() if panda_gate.flash_allowed() else []):
-        cloudlog.info(f"Panda in DFU mode found, flashing recovery {serial}")
-        PandaDFU(serial).recover()
-        time.sleep(1)
+        # Flash all Pandas in DFU mode
+        for serial in PandaDFU.list():
+          cloudlog.info(f"Panda in DFU mode found, flashing recovery {serial}")
+          PandaDFU(serial).recover()
+          time.sleep(1)
 
       panda_serials = Panda.list()
       if len(panda_serials):

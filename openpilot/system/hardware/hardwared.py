@@ -38,6 +38,8 @@ TEMP_TAU = 5.   # 5s time constant
 DISCONNECT_TIMEOUT = 5.  # wait 5 seconds before going offroad after disconnect so you get an alert
 PANDA_STATES_TIMEOUT = round(1000 / SERVICE_LIST['pandaStates'].frequency * 1.5)  # 1.5x the expected pandaState frequency
 ONROAD_CYCLE_TIME = 1  # seconds to wait offroad after requesting an onroad cycle
+C3XL = os.environ.get("C3XL") == "1"
+STARTUP_TEMP_GRACE_S = 20.0  # snjvirtual C3XL (Mr-One): the boot-time CPU temperature spike is ignored this long
 
 class Chestnut:
   # flash before going onroad, modeld ignores chestnut until the product string matches
@@ -255,6 +257,9 @@ def hardware_thread(end_event, hw_queue) -> None:
 
   build_metadata = get_build_metadata()
   is_unsupported_combo = COMMA_HARDWARE and HARDWARE.get_device_type() == "tici" and build_metadata.channel_type != "tici"
+  if C3XL:
+    is_unsupported_combo = False  # Mr-One: the C3XL says "tici" but isn't one (launch_chffrplus.sh shows it as tizi anyway)
+  startup_ts = time.monotonic()
   startup_conditions["not_tici"] = not is_unsupported_combo
   onroad_conditions["not_tici"] = not is_unsupported_combo
   set_offroad_alert_if_changed("Offroad_TiciSupport", is_unsupported_combo, extra_text=build_metadata.channel)
@@ -333,17 +338,25 @@ def hardware_thread(end_event, hw_queue) -> None:
       max(msg.deviceState.cpuTempC, default=0.),
       max(msg.deviceState.gpuTempC, default=0.),
     ]
-    offroad_comp_temp = offroad_temp_filter.update(max(temp_sources))
+    # C3XL (Mr-One): for the first 20 s after start, temperatures are capped at 70 C, the fan at 30 % and the thermal
+    # status kept ok: the boot-time CPU spike isn't a real overheat
+    startup_temp_grace = C3XL and time.monotonic() - startup_ts < STARTUP_TEMP_GRACE_S
+    offroad_raw_temp = min(max(temp_sources), 70.0) if startup_temp_grace else max(temp_sources)
+    offroad_comp_temp = offroad_temp_filter.update(offroad_raw_temp)
 
     # this drives the thermal status while onroad
     temp_sources.append(max(msg.deviceState.pmicTempC, default=0.))
-    all_comp_temp = all_temp_filter.update(max(temp_sources))
+    all_raw_temp = min(max(temp_sources), 70.0) if startup_temp_grace else max(temp_sources)
+    all_comp_temp = all_temp_filter.update(all_raw_temp)
     msg.deviceState.maxTempC = all_comp_temp
 
-    msg.deviceState.fanSpeedPercentDesired = fan_controller.update(all_comp_temp, onroad_conditions["ignition"])
+    fan_speed = fan_controller.update(all_comp_temp, onroad_conditions["ignition"])
+    msg.deviceState.fanSpeedPercentDesired = min(fan_speed, 30) if startup_temp_grace else fan_speed
 
     is_offroad_for_5_min = (started_ts is None) and ((not started_seen) or (off_ts is None) or (time.monotonic() - off_ts > 60 * 5))
-    if is_offroad_for_5_min and offroad_comp_temp > OFFROAD_DANGER_TEMP:
+    if startup_temp_grace:
+      thermal_status = ThermalStatus.ok
+    elif is_offroad_for_5_min and offroad_comp_temp > OFFROAD_DANGER_TEMP:
       # if device is offroad and already hot without the extra onroad load,
       # we want to cool down first before increasing load
       thermal_status = ThermalStatus.critical
@@ -381,7 +394,8 @@ def hardware_thread(end_event, hw_queue) -> None:
     # if the temperature enters the danger zone, go offroad to cool down
     onroad_conditions["device_temp_good"] = thermal_status < ThermalStatus.critical
     extra_text = f"{offroad_comp_temp:.1f}C"
-    show_alert = (not onroad_conditions["device_temp_good"] or not startup_conditions["device_temp_engageable"]) and onroad_conditions["ignition"]
+    show_alert = (not onroad_conditions["device_temp_good"] or not startup_conditions["device_temp_engageable"]) and onroad_conditions["ignition"] \
+                 and not startup_temp_grace
     set_offroad_alert_if_changed("Offroad_TemperatureTooHigh", show_alert, extra_text=extra_text)
 
     if show_alert:

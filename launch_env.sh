@@ -20,6 +20,8 @@ if grep -qa "comma tici" /sys/firmware/devicetree/base/model 2>/dev/null || [ -f
   export C3XL=1
   # no cabin camera: probing it floods the kernel with CAM-HFI/CAM-SYNC errors and starves modeld (camerad hw.h)
   export DISABLE_DRIVER=1
+  # Mr-One: the C3XL panel runs at ~31.6 Hz (upstream's default for a comma 3X is 20 FPS, for others 60)
+  export FPS=30
 fi
 
 export STAGING_ROOT="/data/safe_staging"

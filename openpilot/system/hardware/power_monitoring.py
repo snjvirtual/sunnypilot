@@ -1,3 +1,4 @@
+import os
 import time
 import threading
 
@@ -113,6 +114,11 @@ class PowerMonitoring:
 
   # See if we need to shutdown
   def should_shutdown(self, ignition: bool, in_car: bool, offroad_timestamp: float | None, started_seen: bool):
+    if os.environ.get("C3XL") == "1":
+      # snjvirtual C3XL (Mr-One: should_shutdown -> False). The C3XL's panda reads the car battery as 0 V, so every
+      # voltage-based rule (low voltage, battery capacity) would shut it down a minute after every drive; and the car
+      # cuts its power at engine-off anyway (every recorded drive ends with ignition still on)
+      return False
     if offroad_timestamp is None:
       return False
 

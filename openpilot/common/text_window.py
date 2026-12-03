@@ -31,9 +31,8 @@ class TextWindow:
 
   def wait_for_exit(self):
     if self.text_proc is not None:
-      while True:
-        if self.get_status() == 1:
-          return
+      # Mr-One: return on any exit of the text window, not only exit code 1 (another code waited forever)
+      while self.get_status() is None:
         time.sleep(0.1)
 
   def __del__(self):

@@ -220,3 +220,114 @@ def test_trial_requires_tailscale_when_it_was_connected(tmp_path, monkeypatch):
   (tmp_path / "ts.json").write_text(_json.dumps({"state": "needs_login", "time": 995.0}))
   assert not trial.tailscale_ok(1000.0)
   assert trial.step({"ui", "pandad"}, 500.0, 300.0, ts_ok=False) == (None, False)
+
+
+# ---------------------------------------------------------------- Mr-One ports
+
+class _Log:
+  def __getattr__(self, name):
+    return lambda *a, **k: None
+
+
+class _HW:
+  def __init__(self):
+    self.calls = []
+
+  def reset_internal_panda(self):
+    self.calls.append("reset")
+
+  def recover_internal_panda(self):
+    self.calls.append("recover")
+
+
+@pytest.fixture
+def prov(tmp_path, monkeypatch):
+  monkeypatch.setenv("PANDA_COLD_BOOT_FN", str(tmp_path / "cold"))
+  monkeypatch.setenv("PANDA_BOOTSTUB_FN", str(tmp_path / "stub"))
+  import openpilot.sunnypilot.c3xl.panda_provision as pp
+  pp = importlib.reload(pp)
+  monkeypatch.setattr(pp, "wait_for_panda", lambda Panda, timeout: Panda.found(timeout))
+  return pp
+
+
+class _P:
+  def __init__(self, answers):
+    self.answers = list(answers)
+
+  def found(self, timeout):
+    return self.answers.pop(0) if self.answers else []
+
+
+def test_provision_panda_present(prov):
+  hw = _HW()
+  assert prov.find_panda(hw, _P([["spi"]]), None, "", _Log(), False, lambda: None) == ["spi"]
+  assert hw.calls == ["reset"]
+
+
+def test_provision_never_flashes_bootstub_without_permission(prov):
+  hw = _HW()
+  assert prov.find_panda(hw, _P([[], []]), None, "", _Log(), False, lambda: None) == []
+  assert "recover" not in hw.calls  # no ROM bootloader, no bootstub write
+  assert not prov.cold_boot_required()
+
+
+def test_provision_waits_longer_after_bootstub(prov):
+  prov.set_bootstub_provisioned(True)
+  hw = _HW()
+  assert prov.find_panda(hw, _P([[], ["spi"]]), None, "", _Log(), True, lambda: None) == ["spi"]
+  assert hw.calls == ["reset"]
+
+
+def test_beep_patterns(monkeypatch, tmp_path):
+  import openpilot.sunnypilot.c3xl.beep as beep
+  monkeypatch.setattr(beep, "DISABLED_FILE", tmp_path / "BeepDisabled")
+  writes = []
+  b = beep.Beeper(write=lambda path, v: writes.append((path, v)), sleep=lambda s: None)
+  A = beep.AudibleAlert
+  assert b.pattern_for(A.engage)[0] == 1 and b.pattern_for(A.disengage)[0] == 2 and b.pattern_for(A.prompt)[0] == 3
+  assert b.pattern_for(A.none) is None
+  b.pattern(*b.pattern_for(A.disengage))
+  assert [v for _, v in writes] == ["1", "0", "1", "0"]
+  (tmp_path / "BeepDisabled").touch()
+  writes.clear()
+  b.pattern(1, 0, 0)
+  assert [v for _, v in writes] == ["0"]  # switched off: never turned on
+
+
+def test_power_never_shuts_down_on_c3xl(monkeypatch):
+  src = (BASEDIR / "openpilot/system/hardware/power_monitoring.py").read_text()
+  body = src.split("def should_shutdown", 1)[1]
+  assert body.index('os.environ.get("C3XL") == "1"') < body.index("low_voltage_shutdown")
+
+
+def test_process_restart_only_on_c3xl(monkeypatch):
+  pytest.importorskip("setproctitle")
+  params = types.ModuleType("openpilot.common.params")
+  params.Params = object
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", params)
+  try:
+    import openpilot.system.manager.process as proc
+  except Exception as e:  # native deps missing off-device
+    pytest.skip(f"process.py not importable here: {e}")
+
+  class Dead:
+    exitcode = 1
+
+    def is_alive(self):
+      return False
+
+    def join(self):
+      pass
+
+  class P(proc.ManagerProcess):
+    name = "x"
+
+    def start(self):
+      pass
+
+  p = P()
+  p.proc = Dead()
+  monkeypatch.delenv("C3XL", raising=False)
+  assert not p.prepare_start()
+  monkeypatch.setenv("C3XL", "1")
+  assert p.prepare_start() and p.proc is None

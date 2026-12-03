@@ -54,7 +54,27 @@ def join_process(process: Process, timeout: float) -> None:
     time.sleep(0.001)
 
 
+def _c3xl() -> bool:
+  return os.environ.get("C3XL") == "1"
+
+
+def _prepare_start(self) -> bool:
+  """True when start() may launch the process. snjvirtual C3XL (Mr-One): a process that exited is restarted (upstream
+  only starts one that was never started or was stopped)."""
+  if self.proc is None:
+    return True
+  if not _c3xl() or self.proc.is_alive():
+    return False
+  exit_code = self.proc.exitcode
+  self.proc.join()
+  self.proc = None
+  cloudlog.warning(f"{self.name} exited with {exit_code}, restarting")
+  return True
+
+
 class ManagerProcess(ABC):
+  prepare_start = _prepare_start
+
   daemon = False
   should_run: Callable[[bool, Params, car.CarParams], bool]
   proc: Process | None = None
@@ -140,7 +160,7 @@ class NativeProcess(ManagerProcess):
     if self.shutting_down:
       self.stop()
 
-    if self.proc is not None:
+    if not self.prepare_start():
       return
 
     cwd = os.path.join(BASEDIR, self.cwd)
@@ -165,7 +185,7 @@ class PythonProcess(ManagerProcess):
     if self.shutting_down:
       self.stop()
 
-    if self.proc is not None:
+    if not self.prepare_start():
       return
 
     cloudlog.info(f"starting python {self.module}")

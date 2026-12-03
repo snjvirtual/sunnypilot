@@ -194,6 +194,8 @@ procs += [
   PythonProcess("tailscale", "openpilot.sunnypilot.tailscale_manager", always_run),
   # snjvirtual C3XL: marks a trial install as working (launch_chffrplus.sh reverts one that doesn't come up)
   PythonProcess("c3xl_trial", "openpilot.sunnypilot.c3xl.trial", always_run, enabled=C3XL),
+  # snjvirtual C3XL (Mr-One): buzzer on GPIO 42 in place of a speaker
+  PythonProcess("c3xl_beep", "openpilot.sunnypilot.c3xl.beep", always_run, enabled=C3XL),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py") and not C3XL:

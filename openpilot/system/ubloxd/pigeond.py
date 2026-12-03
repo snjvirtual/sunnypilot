@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import sys
+import os
 import time
 import signal
 import struct
@@ -272,7 +273,7 @@ def init(pigeon: TTYPigeon) -> None:
   set_power(False)
   time.sleep(0.1)
   set_power(True)
-  time.sleep(0.5)
+  time.sleep(1.0 if os.environ.get("C3XL") == "1" else 0.5)  # Mr-One: the C3XL's receiver needs longer after power-on
 
   init_baudrate(pigeon)
   init_pigeon(pigeon)

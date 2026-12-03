@@ -15,5 +15,15 @@ upstream's. Everything here is active only when `C3XL=1` (set by `launch_env.sh`
 | GPS time trust, clock restore | `time_helpers.py`, `timed.py`, `pigeond.py`, `launch_env.sh` | no RTC: never tell the u-blox a guessed time |
 | GPS on while parked | `process_config.py` (`ublox`) | a fix ready when the drive starts |
 | Newer Python packages | `pydeps.py`, `launch_chffrplus.sh` | AGNOS 20.2's venv is older than 20.6's |
+| Mr-One's panda start-up (blank-board bootstub provisioning, 15/60 s waits) | `panda_provision.py`, `pandad.py` | his flow for this SPI panda; a bootstub write is gated like any flash |
+| Panda library handle cleanup | `panda/python/__init__.py`, `dfu.py` | Mr-One's fixes: SPI handles closed after listing / on failed connect |
+| Buzzer on GPIO 42 | `beep.py` (off: `/data/params_extra/BeepDisabled`) | Mr-One: no speaker |
+| Never auto-shutdown | `power_monitoring.py` | Mr-One; the panda reads the car battery as 0 V, and the car cuts power at engine-off |
+| Boot thermal grace (20 s), TICI gate off | `hardwared.py` | Mr-One |
+| 30 FPS UI | `launch_env.sh` | Mr-One: panel runs ~31.6 Hz |
+| Headless AGNOS flasher fallback | `launch_chffrplus.sh` | Mr-One |
+| Exited processes restarted | `system/manager/process.py` | Mr-One |
+| u-blox power-on wait 1 s, text window exit fix | `pigeond.py`, `text_window.py` | Mr-One |
+| Trial install with auto-revert | `trial.py`, `tools/c3xl_trial.sh`, `launch_chffrplus.sh` | a way back that needs nothing from the new install |
 
 Tests: `PYTHONPATH=$PWD python -m pytest openpilot/sunnypilot/c3xl/tests openpilot/common/tests/test_time_trusted.py`
