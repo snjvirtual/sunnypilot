@@ -189,6 +189,11 @@ procs += [
   PythonProcess("mapd_manager", "openpilot.sunnypilot.mapd.mapd_manager", always_run),
 
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
+
+  # snjvirtual: remote SSH over Tailscale (off unless /data/params_extra/TailscaleEnabled); keeps the device reachable
+  PythonProcess("tailscale", "openpilot.sunnypilot.tailscale_manager", always_run),
+  # snjvirtual C3XL: marks a trial install as working (launch_chffrplus.sh reverts one that doesn't come up)
+  PythonProcess("c3xl_trial", "openpilot.sunnypilot.c3xl.trial", always_run, enabled=C3XL),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py") and not C3XL:

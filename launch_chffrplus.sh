@@ -21,6 +21,28 @@ function c3xl_identity {
   fi
 }
 
+function c3xl_trial {
+  # snjvirtual C3XL: a trial install (tools/c3xl_trial.sh) goes back to the previous install by itself when it doesn't
+  # come up: on the 4th boot without success, or 10 minutes into a boot without success (openpilot/sunnypilot/c3xl/
+  # trial.py writes the success mark). The revert script lives outside /data/openpilot, so it works whatever is broken here.
+  local T=/data/c3xl/trial
+  [ -f "$T/active" ] && [ -x /data/c3xl/revert_to_backup.sh ] || return 0
+  local boots
+  boots=$(cat "$T/boots" 2>/dev/null || echo 0)
+  case "$boots" in ''|*[!0-9]*) boots=0 ;; esac
+  boots=$((boots + 1))
+  echo "$boots" > "$T/boots"
+  if [ "$boots" -gt 3 ]; then
+    echo "C3XL trial: no success in 3 boots, going back to the previous install" | tee -a /data/c3xl/trial.log
+    /data/c3xl/revert_to_backup.sh
+  fi
+  ( sleep 600
+    if [ -f "$T/active" ]; then
+      echo "C3XL trial: no success 10 min into boot $boots, going back to the previous install" >> /data/c3xl/trial.log
+      /data/c3xl/revert_to_backup.sh
+    fi ) > /dev/null 2>&1 &
+}
+
 function agnos_init {
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
@@ -100,6 +122,7 @@ function launch {
 
   # hardware specific init
   if [ -f /AGNOS ]; then
+    c3xl_trial
     c3xl_identity
     agnos_init
   fi

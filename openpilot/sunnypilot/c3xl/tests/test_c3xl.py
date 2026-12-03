@@ -189,3 +189,18 @@ def test_pandad_blocks_unknown_board(pandad, monkeypatch, gate):
   with pytest.raises(gate.FlashNotAllowed):
     pandad.flash_panda("spi")  # upstream would skip the flash and run pandad with the old firmware
   assert FakePanda.flashed == 0
+
+
+# ---------------------------------------------------------------- trial install
+
+def test_trial_success_needs_ui_and_pandad_for_two_minutes():
+  from openpilot.sunnypilot.c3xl.trial import step
+  since, done = step({"ui", "pandad"}, 0.0, None)
+  assert since == 0.0 and not done
+  assert step({"ui", "pandad"}, 119.0, since) == (0.0, False)
+  assert step({"ui"}, 120.0, since) == (None, False)  # pandad gone: start over
+  assert step({"ui", "pandad"}, 300.0, 180.0)[1]
+
+
+def test_tailscale_kept_on_new_branch():
+  assert "tailscale" in _procs() and "c3xl_trial" in _procs()
