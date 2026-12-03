@@ -27,3 +27,21 @@ Layer names are the Python widget classes, so each layer points at its code:
 Sizes are device pixels (1:1). Text sizes in Figma are em sizes; the code's `font_size` = Figma size ÷ 1.21 for Inter
 (raylib sizes text by ascent+descent, then `FONT_SCALE` 1.242). Colours are the code's `rl.Color(r, g, b, a)`.
 Re-render after changing code and compare with the Figma frame.
+
+## Playable prototype (render_proto.py)
+
+    python3 tools/ui_svg_kit/render_proto.py [out_dir]   # default: tools/ui_svg_kit/out_proto
+
+Runs the same UI code, but instead of whole screens it writes the parts a clickable Figma prototype is built from,
+plus `manifest.json` describing how they connect:
+
+- one SVG per settings row and per local state of that row (`desc` = description expanded, `toggle` = on/off,
+  `sel` = selected option), with the hotspots for the toggle, the option buttons and the row itself;
+- where each button leads, found by tapping it in the running app: a dialog (overlay), another settings page, or
+  a sub-page (Back returns);
+- the settings nav column, panel backgrounds, home, onroad and onroad-with-sidebar screens, and every dialog.
+
+In Figma each row is a component set whose variants switch with Smart Animate (toggles 125 ms linear like the
+device's toggle animation, descriptions and option highlights 200 ms ease-out); the settings nav and the panel
+content are vertical scroll frames, and the panel content is an auto-layout list, so expanding a description pushes
+the rows below it down, as on the device.

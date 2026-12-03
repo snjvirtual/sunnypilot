@@ -34,7 +34,7 @@ PARAMS = {
 }
 
 
-def setup():
+def setup(hook=True):
   from openpilot.common.params import Params
   from openpilot.common.version import terms_version, training_version, terms_version_sp
   p = Params()
@@ -47,6 +47,8 @@ def setup():
     except Exception as e:  # a key this branch doesn't have
       print(f"param {k}: {e}")
 
+  if not hook:
+    return
   from openpilot.system.ui.widgets import Widget
   orig = Widget.render
 
