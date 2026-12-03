@@ -57,6 +57,7 @@ probe() {
   say "  current branch: $(git -C $CUR rev-parse --abbrev-ref HEAD 2>/dev/null) $(git -C $CUR rev-parse --short HEAD 2>/dev/null)"
   say "  python: $PY $($PY --version 2>&1)   pip: $($PY -m pip --version 2>&1 | cut -c1-40)   uv: $(command -v uv || echo none)"
   say "  /data free: $(df -h /data | awk 'NR==2{print $4}')   onroad: $(onroad && echo YES || echo no)"
+  say "  tailscale: enabled=$([ -f /data/params_extra/TailscaleEnabled ] && echo yes || echo no) key=$([ -f /data/params_extra/TailscaleAuthKey ] && stat -c %a /data/params_extra/TailscaleAuthKey || echo none) state_file=$([ -f /data/tailscale/tailscaled.state ] && echo yes || echo no) status=$(grep -o '"state": "[a-z_]*"' /data/params_extra/TailscaleStatus.json 2>/dev/null)"
   onroad && fail "device is onroad"
 
   say "== branch $BRANCH"
@@ -152,7 +153,14 @@ sync
 sudo reboot
 EOF
   chmod +x "$C3XL/revert_to_backup.sh"
-  mkdir -p "$C3XL/trial"; echo 0 > "$C3XL/trial/boots"; rm -f "$C3XL/trial/ok"; touch "$C3XL/trial/active"
+  mkdir -p "$C3XL/trial"; echo 0 > "$C3XL/trial/boots"; rm -f "$C3XL/trial/ok" "$C3XL/trial/require_tailscale"
+  # remote sessions reach the device over Tailscale: when it's connected now, the new install must reconnect it too
+  # (login state /data/tailscale and key /data/params_extra/TailscaleAuthKey are outside /data/openpilot: kept as is)
+  if grep -q '"state": "connected"' /data/params_extra/TailscaleStatus.json 2>/dev/null; then
+    touch "$C3XL/trial/require_tailscale"
+    say "  Tailscale connected now: the trial succeeds only if it reconnects"
+  fi
+  touch "$C3XL/trial/active"
   rm -f "$C3XL/allow_panda_flash"  # the panda keeps its firmware
   say "== switching: $CUR -> $BACKUP, $NEW -> $CUR, then reboot"
   tmux kill-server 2>/dev/null; sleep 3

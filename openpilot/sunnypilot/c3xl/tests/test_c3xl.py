@@ -204,3 +204,19 @@ def test_trial_success_needs_ui_and_pandad_for_two_minutes():
 
 def test_tailscale_kept_on_new_branch():
   assert "tailscale" in _procs() and "c3xl_trial" in _procs()
+
+
+def test_trial_requires_tailscale_when_it_was_connected(tmp_path, monkeypatch):
+  import json as _json
+  import openpilot.sunnypilot.c3xl.trial as trial
+  monkeypatch.setattr(trial, "TRIAL", tmp_path)
+  monkeypatch.setattr(trial, "TAILSCALE_STATUS", tmp_path / "ts.json")
+  assert trial.tailscale_ok(1000.0)  # not required: not checked
+  (tmp_path / "require_tailscale").touch()
+  assert not trial.tailscale_ok(1000.0)  # no status yet
+  (tmp_path / "ts.json").write_text(_json.dumps({"state": "connected", "time": 990.0}))
+  assert trial.tailscale_ok(1000.0)
+  assert not trial.tailscale_ok(1200.0)  # stale: tailscale_manager stopped writing
+  (tmp_path / "ts.json").write_text(_json.dumps({"state": "needs_login", "time": 995.0}))
+  assert not trial.tailscale_ok(1000.0)
+  assert trial.step({"ui", "pandad"}, 500.0, 300.0, ts_ok=False) == (None, False)
