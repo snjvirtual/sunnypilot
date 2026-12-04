@@ -67,6 +67,10 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("NavigationEnabled")
 
+def navigation_offroad_too(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """C3XL: navigation runs whenever Navigation (Alpha) is on, so a destination can be set and routed while parked."""
+  return params.get_bool("NavigationEnabled")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -127,8 +131,16 @@ procs = [
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, is_stock_model)),
-  PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
-  PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
+  # C3XL: upstream's navd/mapsd need comma's servers (route proxy, map tiles, destination from comma connect). Our
+  # Mapbox-only navigation takes their place (below); both publish navInstruction/navRoute, so only one may run.
+  PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation, enabled=not C3XL),
+  PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation, enabled=not C3XL),
+  # snjvirtual C3XL: Navigation (Alpha) with your Mapbox token (/data/params_extra/MapboxToken); routes before driving
+  PythonProcess("navd_c3xl", "openpilot.sunnypilot.navd.navd", navigation_offroad_too, enabled=C3XL),
+  # the map image beside the instructions (Mapbox Static Images on the "phone_navi" stream the panel shows)
+  PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", navigation_offroad_too, enabled=C3XL),
+  # destination page on the local network / Tailscale: http://<device>:8099, PIN protected
+  PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too, enabled=C3XL),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC) and not C3XL),
   # C3XL: driver monitoring off (as Mr-One's branch): no driver camera model, no wheel-touch policy; the stub publishes
   # "no alert" in dmonitoringd's place so selfdrived's process/comm checks stay on

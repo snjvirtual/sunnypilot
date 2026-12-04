@@ -1,3 +1,4 @@
+import os
 import numpy as np
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -8,11 +9,14 @@ from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
+from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+
+C3XL = os.environ.get("C3XL") == "1"
 
 if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.onroad.alert_renderer import AlertRendererSP as AlertRenderer
@@ -57,6 +61,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self.navigation_panel = NavigationPanel()  # snjvirtual C3XL: Navigation (Alpha) turn panel and map
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -92,6 +97,15 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
+    if C3XL and ui_state.navigation_enabled and ui_state.nav_destination_set:
+      panel_width = min(380.0, self._content_rect.width * 0.32)
+      panel_height = min(620.0, self._content_rect.height * 0.70)
+      self.navigation_panel.render(rl.Rectangle(
+        self._content_rect.x + self._content_rect.width - panel_width - 24,
+        self._content_rect.y + (self._content_rect.height - panel_height) / 2,
+        panel_width,
+        panel_height,
+      ))
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 

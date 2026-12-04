@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""
+Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
+
+This file is part of sunnypilot and is licensed under the MIT License.
+See the LICENSE.md file in the root directory for more details.
+
+comma's navd (openpilot/selfdrive/navigation/navd.py, kept as in upstream) plus the waypoints of the NavDestination
+param (see waypoints.py). Without waypoints it behaves exactly like upstream: the methods hand over to RouteEngine.
+
+With waypoints:
+- the Mapbox request goes ego -> waypoints -> destination, stops as waypoints and via points as silent via points
+- the steps of every leg are followed in order, without the "arrive" step that ends each intermediate leg
+- a waypoint closer than PASSED_DISTANCE is passed: it and those before it are dropped, also from the param,
+  so neither a reroute nor a restarted navd leads back to it
+
+snjvirtual/sunnypilot: routes come only from Mapbox with the user's token (mapbox.py): this device has no comma or
+sunnylink account, so their /v1/nav proxy is never used. The position is the freshest fix of gpsLocationSP (fused,
+onroad), gpsLocationExternal (u-blox) or gpsLocation (Qualcomm), so it routes while parked too. What it is doing is
+written to NavStatus.json (status.py) for the screen and the destination page, instead of a silent "Waiting for route".
+"""
+import os
+import time
+
+import numpy as np
+import requests
+
+import openpilot.cereal.messaging as messaging
+from openpilot.common.realtime import Ratekeeper
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.navigation.navd import RECOMPUTE_HOLD, RouteEngine
+from openpilot.selfdrive.navigation.route import local_meters
+from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
+from openpilot.sunnypilot.navd.status import write_status
+from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, param_with_waypoints, waypoints_from_param
+
+PASSED_DISTANCE = 50  # meters; at 130 km/h and 1 Hz the ego is sampled every 36 m
+GPS_SERVICES = ('gpsLocationSP', 'gpsLocationExternal', 'gpsLocation')
+GPS_MAX_AGE = 2.0  # s
+MIN_BEARING_SPEED = 2.0  # m/s: parked, the GPS bearing is noise and a bearing constraint can make Mapbox find no road
+# openpilot LanguageSetting (main_<code>) -> Mapbox Directions language; others are sent as they are, and a request
+# Mapbox refuses for its language is repeated without one (English instructions)
+MAPBOX_LANGUAGES = {"zh-CHT": "zh-Hant", "zh-CHS": "zh-Hans", "pt-BR": "pt-BR", "en": "en"}
+
+
+def mapbox_language(setting) -> str | None:
+  if not setting:
+    return None
+  code = str(setting).replace('main_', '')
+  return MAPBOX_LANGUAGES.get(code, code.split('-')[0] or None)
+
+
+def latest_gps(sm, now: float | None = None):
+  """(service, message) of the freshest fix among GPS_SERVICES, or (None, None)."""
+  now = time.monotonic() if now is None else now
+  best = None
+  for service in GPS_SERVICES:
+    if service not in sm.data or not sm.valid[service]:
+      continue
+    if not sm[service].hasFix or not 0 <= now - sm.recv_time[service] < GPS_MAX_AGE:
+      continue
+    if best is None or sm.logMonoTime[service] > sm.logMonoTime[best]:
+      best = service
+  return (best, sm[best]) if best else (None, None)
+
+
+GPS_NAMES = {'gpsLocationSP': 'fused GPS', 'gpsLocationExternal': 'u-blox', 'gpsLocation': 'Qualcomm GPS'}
+
+
+def gps_wait_detail(sm, now: float | None = None) -> str:
+  """Why there is no fix: no receiver sending at all (its daemon not running, or no GPS hardware), or which receiver
+  is talking and how many satellites it sees."""
+  now = time.monotonic() if now is None else now
+  talking = [s for s in GPS_SERVICES if s in sm.data and 0 <= now - sm.recv_time[s] < 5]
+  if not talking:
+    return "no GPS receiver is sending data"
+  parts = []
+  for s in talking:
+    count = getattr(sm[s], 'satelliteCount', 0)
+    parts.append(f"{GPS_NAMES.get(s, s)} sees {count} satellite{'s' if count != 1 else ''}" if count else
+                 f"{GPS_NAMES.get(s, s)} has no fix yet")
+  return ", ".join(parts) + " (needs open sky; a cold start can take minutes)"
+
+
+def mapbox_error(resp) -> str:
+  """'<status> <Mapbox message>' without the request URL (it holds the token)."""
+  try:
+    body = resp.json()
+    message = body.get("message") or body.get("code") or ""
+  except ValueError:
+    message = ""
+  return f"{resp.status_code} {message}".strip()
+
+
+def leg_steps(legs) -> list:
+  """The steps of all legs in driving order, dropping the "arrive" step that ends each leg but the last."""
+  steps = []
+  for index, leg in enumerate(legs):
+    leg_steps = list(leg['steps'])
+    is_last_leg = index == len(legs) - 1
+    if not is_last_leg and leg_steps and leg_steps[-1].get('maneuver', {}).get('type') == 'arrive':
+      leg_steps = leg_steps[:-1]
+    steps.extend(leg_steps)
+  return steps
+
+
+class RouteEngineSP(RouteEngine):
+  def __init__(self, sm, pm, params=None):
+    os.environ.setdefault("MAPBOX_TOKEN", "")  # upstream then makes no comma Api client and uses Mapbox's host
+    super().__init__(sm, pm, params)
+    self.api = None
+    self.mapbox_host = MAPBOX_HOST
+    self.nav_waypoints = ()  # the waypoints of the current route, (longitude, latitude, via)
+    self.last_speed = 0.0
+    self.status = None
+
+  def set_status(self, state: str, detail: str = ""):
+    if (state, detail) != self.status or self.sm.frame % 5 == 0:  # rewritten every 5 s: proves navd is alive
+      write_status(state, detail)
+    self.status = (state, detail)
+
+  def select_mapbox_token(self):
+    """Before each route request: the saved token (file-first, see mapbox.py), which can change while navd runs."""
+    self.mapbox_token = get_mapbox_token(self.params) or ""
+    self.mapbox_host = MAPBOX_HOST
+
+  def update(self):
+    self.sm.update(0)
+    service, gps = latest_gps(self.sm)
+    if gps is not None:
+      self.last_position, self.last_bearing = (gps.longitude, gps.latitude), gps.bearingDeg
+      self.last_speed = gps.speed
+    route = self.route
+    try:
+      self.recompute_route(gps_ok=service is not None)
+      self.send_instruction()
+    except Exception:
+      cloudlog.exception("navd.failed_to_compute")
+    if self.route is not route or self.sm.frame % 10 == 0:
+      self.send_route()
+    if self.params.get(DESTINATION_PARAM) is None:
+      self.set_status("idle")
+    elif self.last_position is None:
+      self.set_status("no_gps", gps_wait_detail(self.sm))
+    elif self.route is not None and self.status and self.status[0] in ("routing", "requesting"):
+      self.set_status("routing", self.status[1])
+    elif self.status is not None:
+      self.set_status(*self.status)
+
+  def recompute_route(self, gps_ok: bool):
+    if self.last_position is None:
+      return
+
+    destination = self.params.get(DESTINATION_PARAM)
+    waypoints = self.drop_passed_waypoints(destination, waypoints_from_param(destination))
+    if not waypoints and not self.nav_waypoints:
+      super().recompute_route(gps_ok)
+      return
+    if destination is None:
+      super().recompute_route(gps_ok)  # clears the route
+      return
+    new_destination = (destination['longitude'], destination['latitude'])
+
+    # Same rules as upstream: no recompute while the GPS drifts in tunnels, and at most one every RECOMPUTE_HOLD
+    if not gps_ok and self.step_idx is not None:
+      return
+
+    self.recompute_hold -= 1
+    changed = new_destination != self.nav_destination or waypoints != self.nav_waypoints
+    if (self.should_recompute() or changed) and self.recompute_hold <= 0:
+      self.recompute_hold = RECOMPUTE_HOLD
+      self.calculate_route(new_destination, waypoints)
+      self.reroute_counter = 0
+
+  def drop_passed_waypoints(self, destination, waypoints):
+    """The waypoints still ahead: up to the last one within PASSED_DISTANCE they are dropped, here and in the param."""
+    if not waypoints or self.last_position is None:
+      return waypoints
+
+    passed = 0
+    for index, (longitude, latitude, _) in enumerate(waypoints):
+      if np.linalg.norm(local_meters((longitude, latitude), self.last_position)) < PASSED_DISTANCE:
+        passed = index + 1
+    if passed == 0:
+      return waypoints
+
+    remaining = waypoints[passed:]
+    cloudlog.warning(f"Passed {passed} waypoint(s), {len(remaining)} left")
+    # the route already goes past them: dropping them must not trigger a new route request
+    if self.nav_waypoints == waypoints:
+      self.nav_waypoints = remaining
+    self.params.put(DESTINATION_PARAM, param_with_waypoints(destination, remaining))
+    return remaining
+
+  def calculate_route(self, destination, waypoints=()):
+    """Mapbox Directions with the saved token: ego -> waypoints -> destination (no waypoints: ego -> destination)."""
+    self.select_mapbox_token()
+    assert self.last_position is not None
+    self.nav_destination = destination
+    self.nav_waypoints = tuple(waypoints)
+    if not self.mapbox_token:
+      self.set_status("no_token")
+      self.clear_route()
+      self.nav_destination = destination  # retried when a token is saved (after RECOMPUTE_HOLD)
+      return
+    cloudlog.warning(f"Calculating route {self.last_position} -> {len(waypoints)} waypoint(s) -> {destination}")
+    self.set_status("requesting")
+
+    coordinates = [self.last_position] + [(longitude, latitude) for longitude, latitude, _ in waypoints] + [destination]
+    # Indices of the coordinates that start or end a leg: the ego, every stop and the destination
+    leg_indices = [0] + [index + 1 for index, (_, _, via) in enumerate(waypoints) if not via] + [len(coordinates) - 1]
+    params = {
+      'access_token': self.mapbox_token,
+      'geometries': 'geojson',
+      'overview': 'full',
+      'steps': 'true',
+      'banner_instructions': 'true',
+      'alternatives': 'false',
+      'annotations': 'maxspeed',
+      'waypoints': ';'.join(str(index) for index in leg_indices),
+    }
+    language = mapbox_language(self.params.get('LanguageSetting'))
+    if language:
+      params['language'] = language
+    if self.last_bearing is not None and self.last_speed >= MIN_BEARING_SPEED:
+      # one entry per coordinate: the ego's bearing, then no constraint
+      params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90" + ';' * (len(coordinates) - 1)
+
+    coords_str = ';'.join(f'{lon},{lat}' for lon, lat in coordinates)
+    url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
+    try:
+      resp = requests.get(url, params=params, timeout=10)
+      if resp.status_code == 422 and 'language' in params:  # a language Mapbox doesn't offer: English instead
+        params.pop('language')
+        resp = requests.get(url, params=params, timeout=10)
+      if resp.status_code != 200:
+        error = mapbox_error(resp)
+        cloudlog.event("Mapbox route request failed", error=error)
+        self.set_status("error", error)
+        self.clear_route()
+        self.nav_destination = destination
+        return
+
+      r = resp.json()
+      if r.get('routes'):
+        self.route = leg_steps(r['routes'][0]['legs'])
+        self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
+        self.step_idx = 0
+        km = r['routes'][0].get('distance', 0) / 1000
+        self.set_status("routing", f"{km:.1f} km, {r['routes'][0].get('duration', 0) / 60:.0f} min")
+      else:
+        cloudlog.warning("Got empty route response")
+        self.set_status("no_route", str(r.get('code', '')))
+        self.clear_route()
+        self.nav_destination = destination
+
+    except requests.exceptions.RequestException as e:
+      cloudlog.exception("failed to get route")
+      self.set_status("error", f"no connection to Mapbox ({type(e).__name__})")
+      self.clear_route()
+      self.nav_destination = destination
+
+  def clear_route(self):
+    super().clear_route()
+    self.nav_waypoints = ()
+
+
+def main():
+  pm = messaging.PubMaster(['navInstruction', 'navRoute'])
+  sm = messaging.SubMaster(list(GPS_SERVICES))
+
+  rk = Ratekeeper(1.0)
+  route_engine = RouteEngineSP(sm, pm)
+  while True:
+    route_engine.update()
+    rk.keep_time()
+
+
+if __name__ == "__main__":
+  main()

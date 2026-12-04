@@ -14,6 +14,36 @@ if gui_app.sunnypilot_ui():
   from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp as toggle_item
 
 # Description constants
+C3XL = os.environ.get("C3XL") == "1"
+_nav_info_cache = {"t": -1e9, "text": ""}
+
+
+def _navigation_description() -> str:
+  """snjvirtual C3XL: where and how to set a destination (the destination page): its address and PIN."""
+  import socket
+  import time
+  from openpilot.sunnypilot.navd.local_server import PIN_FILE
+  now = time.monotonic()
+  if now - _nav_info_cache["t"] > 5.0:
+    _nav_info_cache["t"] = now
+    try:
+      pin = PIN_FILE.read_text(encoding="utf-8").strip()[:8]
+    except OSError:
+      pin = ""
+    ip = ""
+    try:
+      with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect(("8.8.8.8", 80))  # no packet is sent; picks the outgoing interface's address
+        ip = sock.getsockname()[0]
+    except OSError:
+      pass
+    text = tr("Turn-by-turn directions, routed with your Mapbox token. Set a destination from a phone on the same network:")
+    text += f" http://{ip or '<device IP>'}:8099"
+    text += f"  PIN: {pin}" if pin else " (" + tr("the PIN appears after Navigation is turned on") + ")"
+    _nav_info_cache["text"] = text
+  return _nav_info_cache["text"]
+
+
 DESCRIPTIONS = {
   'enable_adb': tr_noop(
     "ADB (Android Debug Bridge) allows connecting to your device over USB or over the network. " +
@@ -95,6 +125,16 @@ class DeveloperLayout(Widget):
     )
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
+    # snjvirtual C3XL: Navigation (Alpha), Mapbox routing and the destination page (upstream's needs comma connect)
+    self._navigation_toggle = toggle_item(
+      lambda: tr("Navigation (Alpha)"),
+      description=_navigation_description,
+      initial_state=self._params.get_bool("NavigationEnabled"),
+      callback=lambda state: self._params.put_bool("NavigationEnabled", state),
+      enabled=ui_state.is_offroad,
+    )
+    self._navigation_toggle.set_visible(C3XL)
+
     if os.environ.get("C3XL") == "1":  # snjvirtual C3XL (as Mr-One): debug driving modes hidden
       for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle):
         item.set_visible(False)
@@ -107,6 +147,7 @@ class DeveloperLayout(Widget):
       self._long_maneuver_toggle,
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
+      self._navigation_toggle,
       self._ui_debug_toggle,
     ], line_separator=True, spacing=0)
 
@@ -159,6 +200,7 @@ class DeveloperLayout(Widget):
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
+      ("NavigationEnabled", self._navigation_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
 

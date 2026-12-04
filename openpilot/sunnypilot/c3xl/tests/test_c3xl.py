@@ -440,3 +440,19 @@ def test_no_sunnylink_question_on_c3xl():
   src = (BASEDIR / "openpilot/selfdrive/ui/sunnypilot/layouts/onboarding.py").read_text()
   i = src.index('if not self.consent_done and os.environ.get("C3XL") == "1":')
   assert 'ui_state.params.put("CompletedSunnylinkConsentVersion", sunnylink_consent_declined)' in src[i:i + 300]
+
+
+def test_navigation_is_ours_on_c3xl():
+  """Upstream's navd/mapsd need comma's servers; on C3XL our Mapbox-only navigation runs instead, never both."""
+  cfg = (BASEDIR / "openpilot/system/manager/process_config.py").read_text()
+  assert 'PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation, enabled=not C3XL)' in cfg
+  assert 'PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation, enabled=not C3XL)' in cfg
+  for name, module in (("navd_c3xl", "navd"), ("mapbox_map", "mapbox_map"), ("nav_local", "local_server")):
+    assert f'PythonProcess("{name}", "openpilot.sunnypilot.navd.{module}", navigation_offroad_too, enabled=C3XL)' in cfg
+  dev = (BASEDIR / "openpilot/selfdrive/ui/layouts/settings/developer.py").read_text()
+  assert "self._navigation_toggle.set_visible(C3XL)" in dev
+  # the Mapbox token is only ever removed by the destination page's Remove button
+  import re
+  callers = [p for p in (BASEDIR / "openpilot").rglob("*.py") if "/tests/" not in str(p)
+             and re.search(r"\bremove_mapbox_token\(", p.read_text(errors="ignore"))]
+  assert sorted(p.name for p in callers) == ["local_server.py", "mapbox.py"], callers

@@ -12,6 +12,8 @@ from openpilot.system.ui.lib.multilang import tr, trn
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets import Widget
 
+from openpilot.selfdrive.ui.ui_state import ui_state
+
 C3XL = os.environ.get("C3XL") == "1"
 
 HEADER_HEIGHT = 80
@@ -191,6 +193,12 @@ class HomeLayout(Widget):
   def _render_right_column(self):
     if not C3XL:  # snjvirtual C3XL: not paired with comma connect, no prime: no upgrade / pairing cards
       self._setup_widget.render(self.right_column_rect)
+    elif ui_state.navigation_enabled:
+      # snjvirtual C3XL: with Navigation (Alpha) on, the route, map and destination-page status before driving
+      if getattr(self, "_nav_panel", None) is None:
+        from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
+        self._nav_panel = NavigationPanel()
+      self._nav_panel.render(self.right_column_rect)
 
   def _refresh(self):
     self._version_text = self._get_version_text()
