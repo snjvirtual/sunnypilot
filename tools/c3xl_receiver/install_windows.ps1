@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File install_windows.ps1 -Remove    # undo (keeps the received drives)
 # Needs Python 3.9+ (py launcher) and Tailscale signed in. Installs pystray + pillow for the tray icon (into the user's
 # Python, no admin rights). The program listens ONLY on this PC's Tailscale address, port 8765.
-param([switch]$Remove, [string]$Root = "$env:USERPROFILE\c3xl_drives\realdata")
+param([switch]$Remove, [string]$Root = "$env:USERPROFILE\c3xl_drives\from_device")
 $ErrorActionPreference = "Stop"
 $task = "C3XL Drive Receiver"
 $dir = Join-Path $env:LOCALAPPDATA "c3xl_receiver"

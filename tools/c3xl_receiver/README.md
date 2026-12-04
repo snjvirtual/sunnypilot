@@ -14,5 +14,8 @@ checked again before it gets its real name. A file with its real name is always 
 - Device side: `/data/params_extra/DriveUploadHost` = `<this PC's Tailscale IP>:8765`. Drives are sent when parked;
   Settings > Device > Onroad Uploads also sends them while driving (slowly).
 
+Default folder: `%USERPROFILE%\c3xl_drives\from_device` (new on purpose: it never mixes with an older manual backup in
+`c3xl_drives\realdata`; a file that already exists under the same name and size counts as received without being re-checked).
+
 Install: `powershell -ExecutionPolicy Bypass -File install_windows.ps1`  (remove: add `-Remove`).
 Run by hand: `python receiver.py --no-tray` (console only).

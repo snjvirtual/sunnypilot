@@ -2,7 +2,7 @@
 # ruff: noqa: TID251  (wall-clock times: file ages, activity)
 """snjvirtual/sunnypilot: receives drives and logs from the C3XL over Tailscale (runs on the PC, tray icon with pause).
 
-  python receiver.py                 # tray icon, listens on this PC's Tailscale address, saves to ~/c3xl_drives/realdata
+  python receiver.py                 # tray icon, listens on this PC's Tailscale address, saves to ~/c3xl_drives/from_device
   python receiver.py --no-tray       # console only (servers, tests)
 
 Listens ONLY on the Tailscale address (or the one given with --bind); never on all interfaces unless --allow-any.
@@ -256,7 +256,7 @@ def run_tray(server, store: Store, state: State, root: Path, bind: str, port: in
 
 def main() -> int:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-  ap.add_argument("--root", default=str(Path.home() / "c3xl_drives" / "realdata"))
+  ap.add_argument("--root", default=str(Path.home() / "c3xl_drives" / "from_device"))
   ap.add_argument("--bind", default="", help="address to listen on (default: this PC's Tailscale address)")
   ap.add_argument("--port", type=int, default=DEFAULT_PORT)
   ap.add_argument("--config-dir", default="")

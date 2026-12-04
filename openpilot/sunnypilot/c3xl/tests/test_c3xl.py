@@ -478,3 +478,10 @@ def test_beeper_plays_the_speed_camera_tune_once_per_count():
   finally:
     threading.Thread = real_thread
   assert calls == [("tune", beep.SPEED_CAMERA_TUNE)]
+
+
+def test_assistnow_is_only_tried_with_a_token_on_c3xl():
+  pigeond = (BASEDIR / "openpilot/system/ubloxd/pigeond.py").read_text()
+  assert 'bool(Params().get("AssistNowToken"))' in pigeond
+  thread = pigeond.split("def download_assistnow", 1)[1].split("threading.Thread", 1)[0]
+  assert thread.index("assistnow_configured()") < thread.index("get_assistnow_messages()")  # checked before any download

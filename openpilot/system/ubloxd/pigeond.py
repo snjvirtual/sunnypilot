@@ -44,6 +44,12 @@ def add_ubx_checksum(msg: bytes) -> bytes:
     B = (B + A) % 256
   return msg + bytes([A, B])
 
+def assistnow_configured() -> bool:
+  """snjvirtual/sunnypilot: on the C3XL AssistNow is used only with a u-blox token (AssistNowToken). Without one nothing is
+  downloaded: comma's AGPS proxy needs a comma account this device doesn't have, and asking it every 10 s is just noise."""
+  return os.environ.get("C3XL") != "1" or bool(Params().get("AssistNowToken"))
+
+
 def get_assistnow_messages() -> list[bytes]:
   params = Params()
   if token := params.get('AssistNowToken'):
@@ -312,6 +318,9 @@ def run_receiving(duration: int = 0):
     sm = messaging.SubMaster(['deviceState'])
     while assist_messages is None:
       sm.update(1000)
+      if not assistnow_configured():
+        time.sleep(30.)  # no token (C3XL): don't try, look again later in case one is saved
+        continue
       if system_time_valid() and sm['deviceState'].networkType != log.DeviceState.NetworkType.none:
         try:
           assist_messages = get_assistnow_messages()
