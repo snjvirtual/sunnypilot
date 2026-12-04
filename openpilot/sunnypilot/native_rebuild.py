@@ -5,7 +5,7 @@ snjvirtual/sunnypilot: rebuild the logger on the device when services.py has ser
 doesn't know. This branch is prebuilt: the committed binary only logs the services it was compiled with, and the
 branch has no build files. Runs offroad after an update, so no SSH is needed.
 
-- does nothing when the binary already knows every service in services.py, or the device can't build (says so)
+- does nothing unless the release asks (REBUILD = yes) or you run it by hand (`--force`); says so when it can't build
 - builds in a separate folder (BUILD_DIR), never in the running install: the five source folders loggerd needs are
   exported from the installed commit (git archive) and built with tools/c3xl_build/SConstruct
 - installs the new binary only when it names every service: the old one is backed up first, and the swap is a single
@@ -34,6 +34,7 @@ STATUS_FILE = EXTRA / "NativeRebuild.json"
 BACKUP = EXTRA / "loggerd.backup"
 BUILD_DIR = Path(os.environ.get("NATIVE_BUILD_DIR", "/data/build/loggerd"))
 SCONSTRUCT = "tools/c3xl_build/SConstruct"
+REBUILD_FLAG = BASEDIR / "tools/c3xl_build/REBUILD"  # "yes" (first word) = this release wants the device to rebuild
 SOURCES = ["openpilot/common", "openpilot/cereal", "openpilot/system/loggerd", "openpilot/sunnypilot/common",
            "msgq_repo", SCONSTRUCT]
 TARGETS = ["openpilot/cereal/services.h", "openpilot/system/loggerd/loggerd"]
@@ -41,6 +42,23 @@ BUILD_TIMEOUT_S = 45 * 60
 JOBS = os.environ.get("NATIVE_REBUILD_JOBS", "2")  # gentle: the device stays usable offroad
 RETRY_FAILED_S = 24 * 3600
 VENDORED = ("capnproto", "ffmpeg", "json11", "zstd")
+
+
+def rebuild_requested() -> bool:
+  """The release asked for a rebuild: first word of tools/c3xl_build/REBUILD is "yes" (absent/anything else: no)."""
+  try:
+    words = REBUILD_FLAG.read_text().split()
+  except OSError:
+    return False
+  return bool(words) and words[0].lower() == "yes"
+
+
+def head_sha() -> str:
+  try:
+    return subprocess.run(["git", "-C", str(BASEDIR), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+  except (OSError, subprocess.CalledProcessError):
+    return ""
 
 
 def service_names(path: Path | None = None) -> list[str]:
@@ -126,14 +144,18 @@ def tools_missing() -> list[str]:
   return missing
 
 
-def needs_rebuild() -> tuple[bool, list[str]]:
+def needs_rebuild(requested: bool | None = None) -> tuple[bool, list[str]]:
+  """(build now?, services the installed logger lacks). Builds only when the release asks, once per update."""
   missing = missing_services()
-  if not missing:
-    return False, []
+  if not (rebuild_requested() if requested is None else requested):
+    return False, missing
   status = read_status()
-  # a build that failed for these same services: try again a day later, not at every start
+  head = head_sha()
+  if status.get("state") == "rebuilt" and status.get("built_head") == head:
+    return False, missing  # already rebuilt for this update
+  # a build that failed for this update: try again a day later, not at every start
   if status.get("state") == "failed" and status.get("services_sha") == sha256(SERVICES_PY) \
-     and time.time() - float(status.get("time", 0)) < RETRY_FAILED_S:
+     and status.get("built_head") == head and time.time() - float(status.get("time", 0)) < RETRY_FAILED_S:
     return False, missing
   return True, missing
 
@@ -160,7 +182,7 @@ def rebuild(run=subprocess.Popen, export=export_sources) -> bool:
   try:
     export()
   except (OSError, subprocess.CalledProcessError) as e:
-    write_status("failed", reason=f"could not export sources: {e}", still_missing=missing_before)
+    write_status("failed", reason=f"could not export sources: {e}", still_missing=missing_before, built_head=head_sha())
     return False
   proc = run(["nice", "-n", "15", sys.executable, "-m", "SCons", f"-j{JOBS}", *TARGETS], cwd=BUILD_DIR,
              env=build_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -180,9 +202,11 @@ def rebuild(run=subprocess.Popen, export=export_sources) -> bool:
   still_missing = missing_services(built)
   if proc.returncode == 0 and built.exists() and not still_missing:
     install(built)
-    write_status("rebuilt", binary_sha=sha256(LOGGERD), services=len(service_names()), backup=str(BACKUP))
+    write_status("rebuilt", binary_sha=sha256(LOGGERD), services=len(service_names()), backup=str(BACKUP),
+                 built_head=head_sha())
     return True
-  write_status("failed", returncode=proc.returncode, still_missing=still_missing, log_tail=(output or "")[-1500:])
+  write_status("failed", returncode=proc.returncode, still_missing=still_missing, built_head=head_sha(),
+               log_tail=(output or "")[-1500:])
   return False
 
 
@@ -191,21 +215,27 @@ def main():
     print("restored" if restore_backup() else f"no backup at {BACKUP}")
     return
   if "--check" in sys.argv:
-    print(json.dumps({"missing_services": missing_services(), "missing_tools": tools_missing(), "status": read_status()}))
+    print(json.dumps({"rebuild_requested": rebuild_requested(), "missing_services": missing_services(),
+                      "missing_tools": tools_missing(), "status": read_status()}))
     return
   from openpilot.common.swaglog import cloudlog
   force = "--force" in sys.argv
   needed, missing = needs_rebuild()
-  if not (needed or (force and missing)):
-    if not missing:
+  if force:
+    needed = True
+  if not needed:
+    if not rebuild_requested():
+      write_status("prebuilt", missing_services=missing,
+                   note="the logger shipped in this release is used; set tools/c3xl_build/REBUILD to yes to rebuild")
+    elif not missing:
       write_status("up_to_date", services=len(service_names()))
   else:
     absent = tools_missing()
     if absent:
-      write_status("no_compiler", missing_services=missing, missing_tools=absent)
-      cloudlog.warning(f"native_rebuild: loggerd lacks {missing}, but {absent} not on this device")
+      write_status("no_compiler", missing_services=missing, missing_tools=absent, built_head=head_sha())
+      cloudlog.warning(f"native_rebuild: rebuild requested, but {absent} not on this device")
     else:
-      cloudlog.warning(f"native_rebuild: rebuilding loggerd for {missing}")
+      cloudlog.warning(f"native_rebuild: rebuilding loggerd (missing {missing or 'nothing: requested'})")
       ok = rebuild()
       cloudlog.warning(f"native_rebuild: {'loggerd rebuilt' if ok else 'build failed, old loggerd kept'}")
   if force or "--once" in sys.argv:

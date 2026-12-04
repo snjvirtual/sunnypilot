@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # snjvirtual/sunnypilot: rebuild the logger (loggerd) on the device, over SSH. The same thing native_rebuild does by
-# itself offroad after an update; this runs it now and prints the result. The build happens in a separate folder
+# itself offroad when a release sets tools/c3xl_build/REBUILD to yes; this runs it now (flag or not) and prints the
+# result. The build happens in a separate folder
 # (/data/build/loggerd); the installed binary is only replaced when the new one logs every service, after a backup.
 #
 #   bash tools/build_native_on_device.sh check     # services the installed logger lacks; can this device build?

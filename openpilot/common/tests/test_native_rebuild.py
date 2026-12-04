@@ -25,7 +25,10 @@ def env(monkeypatch, tmp_path):
   loggerd.write_bytes(OLD)
   extra = tmp_path / "extra"
   build = tmp_path / "build"
-  for name, value in {"SERVICES_PY": services, "LOGGERD": loggerd, "EXTRA": extra, "STATUS_FILE": extra / "s.json",
+  flag = tmp_path / "REBUILD"
+  flag.write_text("yes\n")
+  monkeypatch.setattr(nr, "head_sha", lambda: "head1")
+  for name, value in {"REBUILD_FLAG": flag, "SERVICES_PY": services, "LOGGERD": loggerd, "EXTRA": extra, "STATUS_FILE": extra / "s.json",
                       "BACKUP": extra / "loggerd.backup", "BUILD_DIR": build}.items():
     monkeypatch.setattr(nr, name, value)
   return loggerd, build
@@ -111,6 +114,47 @@ def test_restore_puts_the_previous_logger_back(env):
   assert loggerd.read_bytes() == OLD and status()["state"] == "restored"
 
 
+def test_no_flag_means_no_build_only_a_report(env):
+  nr.REBUILD_FLAG.write_text("no\n# yes later\n")
+  assert nr.needs_rebuild() == (False, ["speedCameraSP"])
+  nr.REBUILD_FLAG.unlink()
+  assert not nr.rebuild_requested() and nr.needs_rebuild() == (False, ["speedCameraSP"])
+  nr.REBUILD_FLAG.write_text("YES")
+  assert nr.rebuild_requested()
+
+
+def test_main_without_flag_never_builds(env, monkeypatch):
+  nr.REBUILD_FLAG.write_text("no\n")
+  monkeypatch.setattr(nr.sys, "argv", ["x", "--once"])
+  monkeypatch.setattr(nr, "rebuild", lambda *a, **k: pytest.fail("built without the flag"))
+  monkeypatch.setattr(nr, "tools_missing", lambda: pytest.fail("looked for a compiler without the flag"))
+  import openpilot.common.swaglog  # noqa: F401  (main imports it)
+  nr.main()
+  assert status()["state"] == "prebuilt" and status()["missing_services"] == ["speedCameraSP"]
+
+
+def test_flag_builds_once_per_update(env):
+  loggerd, build = env
+  assert nr.needs_rebuild() == (True, ["speedCameraSP"])
+  assert nr.rebuild(run=FakeScons(build, NEW, 0), export=export(build))
+  assert status()["built_head"] == "head1"
+  assert nr.needs_rebuild()[0] is False  # same update: not again at the next start
+  nr.head_sha = lambda: "head2"  # an update brings the shipped binary back: build again
+  assert nr.needs_rebuild()[0] is True
+
+
+def test_flag_rebuilds_even_when_nothing_is_missing(env):
+  loggerd, _ = env
+  loggerd.write_bytes(NEW)
+  assert nr.needs_rebuild() == (True, [])  # the release asked for it explicitly
+
+
+def test_shipped_flag_is_off():
+  from pathlib import Path
+  real = Path(nr.__file__).resolve().parents[2] / "tools/c3xl_build/REBUILD"
+  assert real.read_text().split()[0] == "no"
+
+
 def test_changed_services_retry_at_once(env):
   _, build = env
   nr.rebuild(run=FakeScons(build, b"bad", 1), export=export(build))
@@ -123,3 +167,8 @@ def test_build_sources_cover_what_loggerd_includes():
   assert set(nr.SOURCES) >= {"openpilot/common", "openpilot/cereal", "openpilot/system/loggerd",
                              "openpilot/sunnypilot/common", "msgq_repo", nr.SCONSTRUCT}
   assert (nr.BASEDIR / nr.SCONSTRUCT).exists()
+
+
+def test_shipped_logger_knows_every_service():
+  """A release that changes services.py must ship a rebuilt loggerd (tools/build_native_on_device.sh, then commit it)."""
+  assert nr.missing_services(nr.BASEDIR / "openpilot/system/loggerd/loggerd", nr.BASEDIR / "openpilot/cereal/services.py") == []
