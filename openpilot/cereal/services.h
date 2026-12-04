@@ -78,6 +78,8 @@ static std::map<std::string, service> services = {
   { "liveMapDataSP", {"liveMapDataSP", true, 1.000000, 1, 256000}},
   { "modelDataV2SP", {"modelDataV2SP", true, 20.000000, 10, 10485760}},
   { "gpsLocationSP", {"gpsLocationSP", true, 20.000000, 20, 256000}},
+  { "speedCameraSP", {"speedCameraSP", true, 4.000000, 4, 256000}},
+  { "mapboxSpeedLimitSP", {"mapboxSpeedLimitSP", true, 1.000000, 1, 256000}},
   { "uiDebug", {"uiDebug", true, 0.000000, 1, 256000}},
   { "testJoystick", {"testJoystick", true, 0.000000, -1, 256000}},
   { "alertDebug", {"alertDebug", true, 20.000000, 5, 256000}},

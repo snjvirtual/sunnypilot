@@ -145,6 +145,8 @@ procs = [
   PythonProcess("mapbox_speed", "openpilot.sunnypilot.navd.mapbox_speed", only_onroad, enabled=C3XL),
   # snjvirtual C3XL: per-second internet / OSM / Mapbox / camera speed-limit record into each segment folder
   PythonProcess("sourcelogd", "openpilot.sunnypilot.navd.sourcelogd", only_onroad, enabled=C3XL),
+  # snjvirtual/sunnypilot: rebuilds loggerd on the device (offroad) when services.py has services it doesn't log
+  PythonProcess("native_rebuild", "openpilot.sunnypilot.native_rebuild", only_offroad, enabled=C3XL),
   # snjvirtual C3XL: Taiwan speed-camera warnings (data.gov.tw 7320): list kept up to date whenever online, detection onroad
   PythonProcess("speedcam_updater", "openpilot.sunnypilot.speedcam.updater", always_run, enabled=C3XL),
   PythonProcess("speedcamd", "openpilot.sunnypilot.speedcam.speedcamd", only_onroad, enabled=C3XL),
