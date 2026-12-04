@@ -413,7 +413,11 @@ def test_settings_hides_and_toggles_merge():
   device = (BASEDIR / "openpilot/selfdrive/ui/sunnypilot/layouts/settings/device.py").read_text()
   assert "self._quiet_mode_and_dcam.action_item.right_button.set_visible(False)" in device
   assert "self._reg_and_training.set_visible(False)" in device
-  assert "self._onroad_uploads_and_reset_settings.action_item.left_button.set_visible(False)" in device
+  # the PC upload uses Onroad Uploads as its "also while driving" switch: shown on C3XL, plus a status row
+  assert "self._onroad_uploads_and_reset_settings.action_item.left_button.set_visible(False)" not in device
+  assert "Drive upload to PC" in device and "status_text" in device
+  sidebar = (BASEDIR / "openpilot/selfdrive/ui/layouts/sidebar.py").read_text()
+  assert 'tr_noop("PC")' in sidebar and "if self._c3xl:\n      self._update_upload_status()" in sidebar
   fh = settings.split("# snjvirtual C3XL: no comma uploads, so no Firehose", 1)[1].split("}),", 1)[0]
   assert "PanelType.FIREHOSE" in fh  # the Firehose panel exists only off C3XL
   home = (BASEDIR / "openpilot/selfdrive/ui/layouts/home.py").read_text()

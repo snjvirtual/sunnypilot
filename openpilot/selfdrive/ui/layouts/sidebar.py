@@ -75,6 +75,7 @@ class Sidebar(Widget, SidebarSP):
     # snjvirtual C3XL (Mr-One): the device's IP address in place of the network type; no sunnylink metric
     self._c3xl = os.environ.get("C3XL") == "1"
     self._ip = ""
+    self._upload_read_at = -1e9
     if self._c3xl:
       threading.Thread(target=self._ip_loop, daemon=True).start()
 
@@ -146,7 +147,19 @@ class Sidebar(Widget, SidebarSP):
     else:
       self._temp_status.update(tr_noop("TEMP"), tr_noop("HIGH"), Colors.DANGER)
 
+  def _update_upload_status(self):
+    """snjvirtual C3XL: comma connect doesn't exist here; this metric shows the drive upload to the PC instead."""
+    if time.monotonic() - self._upload_read_at > 3.0:
+      from openpilot.sunnypilot.driveupload import status_text
+      self._upload_read_at = time.monotonic()
+      word, color = status_text.sidebar(status_text.read_status())
+      colors = {"good": Colors.GOOD, "progress": Colors.PROGRESS, "warning": Colors.WARNING, "danger": Colors.DANGER}
+      self._connect_status.update(tr_noop("PC"), word, colors.get(color, Colors.DISABLED))
+
   def _update_connection_status(self, device_state):
+    if self._c3xl:
+      self._update_upload_status()
+      return
     last_ping = device_state.lastAthenaPingTime
     if last_ping == 0:
       self._connect_status.update(tr_noop("CONNECT"), tr_noop("OFFLINE"), Colors.WARNING)

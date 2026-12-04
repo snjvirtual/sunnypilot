@@ -105,8 +105,8 @@ class DeviceLayoutSP(DeviceLayout):
       right_text=lambda: tr("Reset Settings"),
       right_callback=self._reset_settings
     )
-    if os.environ.get("C3XL") == "1":  # snjvirtual C3XL: nothing is uploaded to comma, so no Onroad Uploads
-      self._onroad_uploads_and_reset_settings.action_item.left_button.set_visible(False)
+    # snjvirtual C3XL: nothing goes to comma. Onroad Uploads is the switch of the PC upload (driveuploadd): off = only while
+    # parked, on = also while driving
 
     self._power_buttons = dual_button_item_sp(
       left_text=lambda: tr("Reboot"),
@@ -129,6 +129,7 @@ class DeviceLayoutSP(DeviceLayout):
       self._device_wake_mode,
       LineSeparator(),
       self._max_time_offroad,
+      *self._pc_upload_items(),
       LineSeparator(height=10),
       self._quiet_mode_and_dcam,
       self._reg_and_training,
@@ -139,6 +140,15 @@ class DeviceLayoutSP(DeviceLayout):
     ]
 
     return items
+
+  @staticmethod
+  def _pc_upload_items() -> list:
+    """snjvirtual C3XL: what the drive/log upload to the PC is doing (tools/c3xl_receiver on the PC)."""
+    if os.environ.get("C3XL") != "1":
+      return []
+    from openpilot.sunnypilot.driveupload import status_text
+    return [LineSeparator(),
+            text_item(lambda: tr("Drive upload to PC"), lambda: status_text.describe(status_text.read_status()))]
 
   def _offroad_transition(self):
     self._power_buttons.action_item.right_button.set_visible(ui_state.is_offroad())
