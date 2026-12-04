@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from receiver_core import MAX_CHUNK, ProtocolError, Store
+from receiver_core import MAX_CHUNK, ProtocolError, Store, move_drives
 
 VERSION = 1
 DEFAULT_PORT = 8765
@@ -190,7 +190,34 @@ def serve(root: Path, bind: str, port: int, state: State, key: str = "", log=pri
 
 
 # ---- tray icon -----------------------------------------------------------------------------------------------------
-def run_tray(server, store: Store, state: State, root: Path, bind: str, port: int) -> bool:
+DEFAULT_ROOT = Path.home() / "c3xl_drives" / "from_device"
+
+
+def load_root(cdir: Path) -> Path:
+  try:
+    return Path(json.loads((cdir / "config.json").read_text(encoding="utf-8"))["root"])
+  except (OSError, ValueError, KeyError, TypeError):
+    return DEFAULT_ROOT
+
+
+def save_root(cdir: Path, root: Path) -> None:
+  tmp = cdir / "config.json.tmp"
+  tmp.write_text(json.dumps({"root": str(root)}, indent=1), encoding="utf-8")
+  os.replace(tmp, cdir / "config.json")
+
+
+def ask_folder_and_move(current: Path):
+  """Shows the folder picker and the move question in their own process (tkinter needs its own main thread).
+  Returns {"folder": str, "move": bool} or None when cancelled."""
+  helper = Path(__file__).resolve().parent / "folder_dialog.py"
+  out = subprocess.run([sys.executable, str(helper), str(current)], capture_output=True, text=True, timeout=600)
+  try:
+    return json.loads(out.stdout.strip().splitlines()[-1])
+  except (ValueError, IndexError):
+    return None
+
+
+def run_tray(server, store: Store, state: State, root: Path, bind: str, port: int, cdir: Path) -> bool:
   try:
     import pystray
     from PIL import Image, ImageDraw
@@ -224,9 +251,29 @@ def run_tray(server, store: Store, state: State, root: Path, bind: str, port: in
 
   def open_folder(icon, item):
     if hasattr(os, "startfile"):
-      os.startfile(str(root))  # type: ignore[attr-defined]
+      os.startfile(str(store.root))  # type: ignore[attr-defined]
     else:
-      subprocess.Popen(["xdg-open", str(root)])
+      subprocess.Popen(["xdg-open", str(store.root)])
+
+  def change_folder(icon, item):
+    was_paused = state.paused
+    state.set_paused(True)                      # refuse new chunks while the folder changes
+    time.sleep(3)                               # let a chunk that is being written finish
+    try:
+      choice = ask_folder_and_move(store.root)
+      if choice and choice.get("folder"):
+        new = Path(choice["folder"])
+        old = store.root
+        if new.resolve() != old.resolve():
+          if choice.get("move"):
+            moved, skipped = move_drives(old, new)
+            print(f"moved {moved} drive entries from {old} to {new}; skipped (already there): {skipped}")
+          store.set_root(new)
+          save_root(cdir, new)
+          print(f"drives folder is now {new}")
+    finally:
+      state.set_paused(was_paused)
+      refresh(icon)
 
   def quit_(icon, item):
     icon.stop()
@@ -236,6 +283,7 @@ def run_tray(server, store: Store, state: State, root: Path, bind: str, port: in
     pystray.MenuItem(lambda item: label(), None, enabled=False),
     pystray.MenuItem(lambda item: "Resume receiving" if state.paused else "Pause receiving", toggle, default=True),
     pystray.MenuItem("Open drives folder", open_folder),
+    pystray.MenuItem("Change drives folder...", change_folder),
     pystray.MenuItem(lambda item: f"Listening on {bind}:{port}", None, enabled=False),
     pystray.MenuItem("Quit", quit_),
   )
@@ -256,7 +304,7 @@ def run_tray(server, store: Store, state: State, root: Path, bind: str, port: in
 
 def main() -> int:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-  ap.add_argument("--root", default=str(Path.home() / "c3xl_drives" / "from_device"))
+  ap.add_argument("--root", default="", help="drives folder (default: the one in config.json, else the from_device folder in your profile)")
   ap.add_argument("--bind", default="", help="address to listen on (default: this PC's Tailscale address)")
   ap.add_argument("--port", type=int, default=DEFAULT_PORT)
   ap.add_argument("--config-dir", default="")
@@ -281,11 +329,11 @@ def main() -> int:
     print("Refusing to listen on all interfaces; use the Tailscale address (or --allow-any).", file=sys.stderr)
     return 2
 
-  root = Path(args.root)
+  root = Path(args.root) if args.root else load_root(cdir)
   server, store = serve(root, bind, args.port, state, key, min_free=int(args.min_free_gb * 1024**3),
                         abandon_grace_s=args.abandon_grace_s)
   print(f"C3XL receiver on {bind}:{args.port} -> {root} (paused: {state.paused}, key: {'yes' if key else 'no'})")
-  if not args.no_tray and run_tray(server, store, state, root, bind, args.port):
+  if not args.no_tray and run_tray(server, store, state, root, bind, args.port, cdir):
     return 0
   if not args.no_tray:
     print("pystray/pillow not installed: running without the tray icon (pip install pystray pillow)")

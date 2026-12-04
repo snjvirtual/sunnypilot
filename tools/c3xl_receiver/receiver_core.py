@@ -57,6 +57,10 @@ class Store:
     self.received_bytes = 0
     self.last_activity = 0.0
 
+  def set_root(self, new_root: Path) -> None:
+    self.root = Path(new_root)
+    self.root.mkdir(parents=True, exist_ok=True)
+
   def _lock(self, rel: str) -> threading.Lock:
     with self._guard:
       return self._locks.setdefault(rel, threading.Lock())
@@ -181,3 +185,18 @@ class Store:
       elif not f.name.endswith(MANIFEST):
         complete += 1
     return {"complete_files": complete, "partial_files": partial, "received_bytes": self.received_bytes}
+
+
+def move_drives(old: Path, new: Path) -> tuple[int, list[str]]:
+  """Move everything in the old drives folder into the new one. Entries that already exist in the new folder are left
+  where they are and reported. Call only while receiving is paused: partial files keep their manifests, so they resume."""
+  moved, skipped = 0, []
+  new.mkdir(parents=True, exist_ok=True)
+  for child in sorted(Path(old).iterdir()):
+    dest = Path(new) / child.name
+    if dest.exists():
+      skipped.append(child.name)
+      continue
+    shutil.move(str(child), str(dest))
+    moved += 1
+  return moved, skipped
