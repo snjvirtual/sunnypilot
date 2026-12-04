@@ -153,8 +153,10 @@ class Sidebar(Widget, SidebarSP):
       from openpilot.sunnypilot.driveupload import status_text
       self._upload_read_at = time.monotonic()
       word, color = status_text.sidebar(status_text.read_status())
-      colors = {"good": Colors.GOOD, "progress": Colors.PROGRESS, "warning": Colors.WARNING, "danger": Colors.DANGER}
-      self._connect_status.update(tr_noop("PC"), word, colors.get(color, Colors.DISABLED))
+      # (this file's Colors has no PROGRESS/DISABLED: the sunnypilot sidebar's do; the values are the same)
+      colors = {"good": Colors.GOOD, "progress": rl.Color(0, 134, 233, 255), "warning": Colors.WARNING,
+                "danger": Colors.DANGER, "disabled": rl.Color(128, 128, 128, 255)}
+      self._connect_status.update(tr_noop("PC"), word, colors.get(color, colors["disabled"]))
 
   def _update_connection_status(self, device_state):
     if self._c3xl:
