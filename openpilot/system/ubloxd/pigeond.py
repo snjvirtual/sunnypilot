@@ -11,7 +11,7 @@ from datetime import datetime, UTC
 
 from openpilot.cereal import log, messaging
 from openpilot.common.api import Api
-from openpilot.common.time_helpers import system_time_trusted, system_time_valid
+from openpilot.common.time_helpers import send_when_trusted, system_time_trusted, system_time_valid
 from openpilot.common.params import Params
 from openpilot.common.serial import Serial
 from openpilot.common.swaglog import cloudlog
@@ -127,10 +127,11 @@ class TTYPigeon:
         raise TimeoutError('No response from ublox')
       time.sleep(0.001)
 
-def send_time(pigeon: TTYPigeon) -> None:
+def send_time(pigeon: TTYPigeon) -> bool:
+  """True when the time was sent (only a trusted clock is)."""
   if not system_time_trusted():  # snjvirtual/sunnypilot: a seeded clock is "valid" but can be weeks off
-    cloudlog.warning("System time not synced (NTP or GPS): not sent to ublox")
-    return
+    cloudlog.warning("System time not synced (NTP, web or GPS): not sent to ublox")
+    return False
 
   cloudlog.warning("Sending current time to ublox")
 
@@ -152,6 +153,14 @@ def send_time(pigeon: TTYPigeon) -> None:
     0
   ))
   pigeon.send_with_ack(msg, ack=UBLOX_ASSIST_ACK)
+  return True
+
+
+def maybe_send_time(pigeon: TTYPigeon, already_sent: bool) -> bool:
+  """snjvirtual/sunnypilot: pigeond starts at boot, before NTP (or the web/GPS time of timed) has set the clock, so the
+  time can't be sent at init: send it as soon as the clock is trusted. True once the receiver has it."""
+  return send_when_trusted(lambda: send_time(pigeon), already_sent, system_time_trusted, cloudlog)
+
 
 def save_almanac(pigeon: TTYPigeon) -> None:
   # store almanac in flash
@@ -265,7 +274,8 @@ def deinitialize_and_exit(pigeon: TTYPigeon | None):
   set_power(False)
   sys.exit(0)
 
-def init(pigeon: TTYPigeon) -> None:
+def init(pigeon: TTYPigeon) -> bool:
+  """Power-cycle and configure the receiver; True when the (trusted) time was sent to it."""
   # register exit handler
   signal.signal(signal.SIGINT, lambda sig, frame: deinitialize_and_exit(pigeon))
 
@@ -278,17 +288,19 @@ def init(pigeon: TTYPigeon) -> None:
   init_baudrate(pigeon)
   init_pigeon(pigeon)
 
+  time_sent = False
   try:
-    send_time(pigeon)  # only with a trusted clock (see send_time)
+    time_sent = send_time(pigeon)  # only with a trusted clock (see send_time)
     send_position(pigeon)
   except Exception:
     cloudlog.exception("failed to send time and position to ublox")
+  return time_sent
 
 def run_receiving(duration: int = 0):
   pm = messaging.PubMaster(['ubloxRaw'])
 
   pigeon = TTYPigeon()
-  init(pigeon)
+  time_sent = init(pigeon)
 
   start_time = time.monotonic()
   last_almanac_save = time.monotonic()
@@ -314,16 +326,18 @@ def run_receiving(duration: int = 0):
       try:
         for msg in assist_messages:
           pigeon.send_with_ack(msg, ack=UBLOX_ASSIST_ACK)
-        send_time(pigeon)
+        time_sent = send_time(pigeon) or time_sent
         cloudlog.warning("AssistNow messages sent")
       except Exception:
         cloudlog.warning("failed to send AssistNow messages")
+
+    time_sent = maybe_send_time(pigeon, time_sent)
 
     dat = pigeon.receive()
     if len(dat) > 0:
       if dat[0] == 0x00:
         cloudlog.warning("received invalid data from ublox, re-initing!")
-        init(pigeon)
+        time_sent = init(pigeon)
         assist_attempted = False
         continue
 

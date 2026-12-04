@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import datetime
 import subprocess
+import threading
 import time
 from typing import NoReturn
 
@@ -9,6 +10,7 @@ from openpilot.common.time_helpers import min_date, MAX_DATE, system_time_valid,
   LAST_TIME_FILE
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
+from openpilot.common import http_time
 from openpilot.common.gps import get_gps_location_service
 
 
@@ -30,7 +32,7 @@ def save_last_time() -> None:
   try:
     LAST_TIME_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = LAST_TIME_FILE.with_suffix(".tmp")
-    tmp.write_text(str(int(time.time())))
+    tmp.write_text(str(int(time.time())))  # noqa: TID251 (wall clock, kept across reboots)
     tmp.replace(LAST_TIME_FILE)
   except OSError:
     cloudlog.exception("timed.failed_saving_time")
@@ -42,12 +44,13 @@ def main() -> NoReturn:
     - getting the current time from GPS
     - publishing the time in the logs
 
-    AGNOS will also use NTP to update the time.
+    AGNOS will also use NTP to update the time; when it can't (hotspot), http_time_loop asks web servers.
   """
 
   params = Params()
   gps_location_service = get_gps_location_service(params)
 
+  threading.Thread(target=http_time.http_time_loop, args=(set_time,), daemon=True).start()
   pm = messaging.PubMaster(['clocks'])
   sm = messaging.SubMaster([gps_location_service])
   last_save = float('-inf')
