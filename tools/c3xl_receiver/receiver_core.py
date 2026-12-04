@@ -47,9 +47,10 @@ def sha256_file(path: Path) -> str:
 
 
 class Store:
-  def __init__(self, root: Path, min_free: int = 2 * 1024**3):
+  def __init__(self, root: Path, min_free: int = 2 * 1024**3, abandon_grace_s: float = ABANDON_GRACE_S):
     self.root = Path(root)
     self.min_free = min_free
+    self.abandon_grace_s = abandon_grace_s
     self.root.mkdir(parents=True, exist_ok=True)
     self._locks: dict[str, threading.Lock] = {}
     self._guard = threading.Lock()
@@ -148,7 +149,7 @@ class Store:
 
   def inventory(self, segments: list[str], now: float | None = None) -> list[str]:
     """The device lists the segments it still has. Partial files of segments it no longer has (its deleter removed them)
-    are deleted here, once older than ABANDON_GRACE_S; complete, verified files are kept. An empty list is ignored."""
+    are deleted here, once older than the grace period (10 min); complete, verified files are kept. An empty list is ignored."""
     if not segments:
       return []
     keep = set(segments)
@@ -158,7 +159,7 @@ class Store:
       if not d.is_dir() or d.name in keep or not NAME_RE.match(d.name):
         continue
       for f in sorted(d.iterdir()):
-        if f.name.endswith((PART, MANIFEST, MANIFEST + ".tmp")) and now - f.stat().st_mtime > ABANDON_GRACE_S:
+        if f.name.endswith((PART, MANIFEST, MANIFEST + ".tmp")) and now - f.stat().st_mtime > self.abandon_grace_s:
           try:
             f.unlink()
             removed.append(f"{d.name}/{f.name}")

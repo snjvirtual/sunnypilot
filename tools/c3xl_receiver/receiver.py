@@ -167,8 +167,9 @@ def tailscale_ip() -> str:
   return ""
 
 
-def serve(root: Path, bind: str, port: int, state: State, key: str = "", log=print, min_free: int = 2 * 1024**3):
-  store = Store(root, min_free=min_free)
+def serve(root: Path, bind: str, port: int, state: State, key: str = "", log=print, min_free: int = 2 * 1024**3,
+          abandon_grace_s: float = 600.0):
+  store = Store(root, min_free=min_free, abandon_grace_s=abandon_grace_s)
   server = ThreadingHTTPServer((bind, port), make_handler(store, state, key, log))
   server.daemon_threads = True
   return server, store
@@ -248,6 +249,7 @@ def main() -> int:
   ap.add_argument("--no-tray", action="store_true")
   ap.add_argument("--allow-any", action="store_true", help="allow listening on all interfaces (not recommended)")
   ap.add_argument("--min-free-gb", type=float, default=2.0)
+  ap.add_argument("--abandon-grace-s", type=float, default=600.0, help="age of partial files of vanished drives before they are removed")
   args = ap.parse_args()
 
   cdir = Path(args.config_dir) if args.config_dir else config_dir()
@@ -266,7 +268,8 @@ def main() -> int:
     return 2
 
   root = Path(args.root)
-  server, store = serve(root, bind, args.port, state, key, min_free=int(args.min_free_gb * 1024**3))
+  server, store = serve(root, bind, args.port, state, key, min_free=int(args.min_free_gb * 1024**3),
+                        abandon_grace_s=args.abandon_grace_s)
   print(f"C3XL receiver on {bind}:{args.port} -> {root} (paused: {state.paused}, key: {'yes' if key else 'no'})")
   if not args.no_tray and run_tray(server, store, state, root, bind, args.port):
     return 0
