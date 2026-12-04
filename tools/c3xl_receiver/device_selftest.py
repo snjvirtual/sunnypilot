@@ -4,7 +4,8 @@
 
   cd /data/openpilot && PYTHONPATH=/data/openpilot <openpilot python> tools/c3xl_receiver/device_selftest.py HOST:PORT [--grace 20]
 
-Never touches real drives: it builds its own folder (/data/c3xl_upload_test), uploads folders named 99999999--selftest-*
+Never touches real drives: it builds its own folder (/data/c3xl_upload_test) and uploads folders named
+99999999--selftest-<random>-* (they stay on the PC: delete them there)
 and removes everything it made on the device. Start the PC receiver with --abandon-grace-s 20 for the cleanup check.
 Reaches the PC through tailscaled's HTTP proxy (like the real daemon). Prints one JSON line per check; the sha256 of
 every file is printed so the PC's copy can be compared. Exit code 0 = all checks passed.
@@ -58,6 +59,10 @@ def make(path: Path, size: int) -> str:
   return h.hexdigest()
 
 
+RUN = os.urandom(3).hex()  # every run uses its own folder names: files left on the PC by an earlier run can't interfere
+A0, A1, GONE = (f"99999999--selftest-{RUN}-{n}" for n in ("a--0", "a--1", "gone--0"))
+
+
 def main() -> int:
   ap = argparse.ArgumentParser()
   ap.add_argument("host")
@@ -80,9 +85,9 @@ def main() -> int:
 
     # 1. a drive of two segments, the connection drops in the middle of the big file, then it resumes
     sums = {
-      "99999999--selftest-a--0/qlog.zst": make(ROOT / "99999999--selftest-a--0" / "qlog.zst", 300_000),
-      "99999999--selftest-a--0/rlog.zst": make(ROOT / "99999999--selftest-a--0" / "rlog.zst", int(2.5 * CHUNK)),
-      "99999999--selftest-a--1/qlog.zst": make(ROOT / "99999999--selftest-a--1" / "qlog.zst", 0),
+      A0 + "/qlog.zst": make(ROOT / A0 / "qlog.zst", 300_000),
+      A0 + "/rlog.zst": make(ROOT / A0 / "rlog.zst", int(2.5 * CHUNK)),
+      A1 + "/qlog.zst": make(ROOT / A1 / "qlog.zst", 0),
     }
     u = up.DriveUploader(Dropping(client, 2), ROOT, status_path=ROOT.parent / "c3xl_upload_test.json", mark=lambda p: None,
                          uploaded=lambda p: False)
@@ -94,23 +99,23 @@ def main() -> int:
     ok &= out("resumed_and_finished", second == "uploaded" and u2.stats["files_uploaded"] == 3, state=second,
               files=u2.stats["files_uploaded"])
     for rel, digest in sums.items():
-      st = client.status(rel, (ROOT / rel).stat().st_size, CHUNK)
+      st = client.status(rel, (ROOT / rel).stat().st_size, CHUNK, digest)
       ok &= out("pc_has_file", st.get("state") == "done", file=rel, sha256=digest, size=(ROOT / rel).stat().st_size)
 
     # 2. a half-sent drive whose files the device then deletes: the PC must drop the partial (after its grace period)
-    part_rel = "99999999--selftest-gone--0/fcamera.hevc"
-    make(ROOT / "99999999--selftest-gone--0" / "fcamera.hevc", int(3.5 * CHUNK))
-    u3 = up.DriveUploader(Dropping(client, 1), ROOT, mark=lambda p: None, uploaded=lambda p: p.parent.name != "99999999--selftest-gone--0")
+    part_rel = GONE + "/fcamera.hevc"
+    make(ROOT / GONE / "fcamera.hevc", int(3.5 * CHUNK))
+    u3 = up.DriveUploader(Dropping(client, 1), ROOT, mark=lambda p: None, uploaded=lambda p: p.parent.name != GONE)
     s3 = u3.step()
     st = client.status(part_rel, int(3.5 * CHUNK), CHUNK)
     ok &= out("partial_on_pc", s3 == "waiting_pc" and st.get("state") == "partial", have=st.get("have"))
-    shutil.rmtree(ROOT / "99999999--selftest-gone--0")
+    shutil.rmtree(ROOT / GONE)
     time.sleep(a.grace + 2)
     removed = client.inventory(up.listdir_by_creation(ROOT))
     st = client.status(part_rel, int(3.5 * CHUNK), CHUNK)
     ok &= out("partial_removed_after_device_deleted_drive", st.get("state") == "new" and any("fcamera" in r for r in removed),
               removed=removed)
-    kept = client.status("99999999--selftest-a--0/rlog.zst", int(2.5 * CHUNK), CHUNK)
+    kept = client.status(A0 + "/rlog.zst", int(2.5 * CHUNK), CHUNK)
     ok &= out("complete_files_kept", kept.get("state") == "done")
   finally:
     shutil.rmtree(ROOT, ignore_errors=True)

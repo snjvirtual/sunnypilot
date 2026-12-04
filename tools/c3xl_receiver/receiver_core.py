@@ -53,6 +53,7 @@ class Store:
     self.abandon_grace_s = abandon_grace_s
     self.root.mkdir(parents=True, exist_ok=True)
     self._locks: dict[str, threading.Lock] = {}
+    self._sha_cache: dict[tuple, str] = {}
     self._guard = threading.Lock()
     self.received_bytes = 0
     self.last_activity = 0.0
@@ -91,10 +92,20 @@ class Store:
     os.replace(tmp, path)
 
   # ---- protocol operations ---------------------------------------------------------------------------------------
-  def status(self, rel: str, size: int, chunk: int) -> dict:
+  def _final_sha(self, final: Path) -> str:
+    st = final.stat()
+    key = (str(final), st.st_size, st.st_mtime_ns)
+    if key not in self._sha_cache:
+      self._sha_cache[key] = sha256_file(final)
+    return self._sha_cache[key]
+
+  def status(self, rel: str, size: int, chunk: int, sha_hex: str = "") -> dict:
+    """done = the real file is here and (when the device says its sha256) has exactly that content. A file with the same
+    name and size but other content, e.g. left by an earlier run, is NOT done: it is sent again and replaced, after the
+    new copy has been verified."""
     final, part, manifest = self.paths(rel)
     with self._lock(rel):
-      if final.is_file() and final.stat().st_size == size:
+      if final.is_file() and final.stat().st_size == size and (not sha_hex or self._final_sha(final) == sha_hex.lower()):
         return {"state": "done"}
       m = self._read_manifest(manifest, size, chunk)
       have = sorted(int(i) for i in m["done"]) if part.is_file() else []

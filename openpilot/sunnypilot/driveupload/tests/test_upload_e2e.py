@@ -414,3 +414,25 @@ def test_a_crash_between_writing_a_chunk_and_recording_it_is_harmless(env):
   assert env.uploader(counting).step() == "uploaded"
   assert counting.chunks == [1, 2]
   assert (env.pc / "00000001--abc--0" / "qlog.zst").read_bytes() == data
+
+
+def test_a_stale_file_with_the_same_name_and_size_is_replaced_not_trusted(env):
+  """The PC holds an older file under the same name and size (an earlier run, an old copy): not 'done', sent again."""
+  data = make_file(env.dev / "00000001--abc--0" / "qlog.zst", 2500, seed=3)
+  stale = env.pc / "00000001--abc--0" / "qlog.zst"
+  stale.parent.mkdir(parents=True)
+  stale.write_bytes(bytes(reversed(data)))  # same size, other content
+  counting = CountingClient(env.client())
+  assert env.uploader(counting).step() == "uploaded"
+  assert counting.chunks == [0, 1, 2]  # everything was sent
+  assert stale.read_bytes() == data  # replaced, after verification
+
+
+def test_an_identical_file_already_on_the_pc_is_not_sent_again(env):
+  data = make_file(env.dev / "00000001--abc--0" / "qlog.zst", 2500, seed=3)
+  (env.pc / "00000001--abc--0").mkdir(parents=True)
+  (env.pc / "00000001--abc--0" / "qlog.zst").write_bytes(data)  # e.g. from an earlier, interrupted marking
+  counting = CountingClient(env.client())
+  assert env.uploader(counting).step() == "uploaded"
+  assert counting.chunks == []
+  assert up.is_uploaded(env.dev / "00000001--abc--0" / "qlog.zst")

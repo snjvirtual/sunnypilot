@@ -136,7 +136,7 @@ def make_handler(store: Store, state: State, key: str, log):
         self._check()
         body = self._json_body()
         if path == "/v1/status":
-          self._send(200, store.status(body["file"], int(body["size"]), int(body["chunk"])))
+          self._send(200, store.status(body["file"], int(body["size"]), int(body["chunk"]), str(body.get("sha256", ""))))
         elif path == "/v1/finish":
           ok = store.finish(body["file"], int(body["size"]), int(body["chunk"]), str(body["sha256"]))
           log(f"{'received' if ok else 'REJECTED (checksum)'} {body['file']}")

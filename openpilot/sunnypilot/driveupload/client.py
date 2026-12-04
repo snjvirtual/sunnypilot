@@ -61,8 +61,8 @@ class Client:
   def ping(self) -> dict:
     return self._call("GET", "/v1/ping")
 
-  def status(self, rel: str, size: int, chunk: int = CHUNK) -> dict:
-    return self._call("POST", "/v1/status", json={"file": rel, "size": size, "chunk": chunk})
+  def status(self, rel: str, size: int, chunk: int = CHUNK, sha_hex: str = "") -> dict:
+    return self._call("POST", "/v1/status", json={"file": rel, "size": size, "chunk": chunk, "sha256": sha_hex})
 
   def put_chunk(self, rel: str, size: int, index: int, data: bytes, sha_hex: str, chunk: int = CHUNK) -> None:
     self._call("PUT", "/v1/chunk", params={"file": rel, "size": size, "chunk": chunk, "index": index}, data=data,

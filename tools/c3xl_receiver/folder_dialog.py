@@ -14,9 +14,12 @@ def main() -> None:
   if not new:
     print(json.dumps(None))
     return
-  text = ("Move the drives already saved in:\n" + current + "\n\nto:\n" + new + "\n\n"
-          "Yes = move them now\nNo = keep them where they are; only new drives go to the new folder\n"
-          "Cancel = change nothing")
+  text = "\n".join([
+    "Move the drives already saved in:", current, "", "to:", new, "",
+    "Yes = move them now",
+    "No = keep them where they are; only new drives go to the new folder",
+    "Cancel = change nothing",
+  ])
   answer = messagebox.askyesnocancel("C3XL receiver", text, parent=root)
   if answer is None:
     print(json.dumps(None))

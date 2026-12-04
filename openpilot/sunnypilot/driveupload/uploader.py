@@ -105,7 +105,7 @@ class DriveUploader:
     digest = sha256_of(path)
     if path.stat().st_size != size:
       return False  # still growing after all
-    info = self.client.status(rel, size, self.chunk)
+    info = self.client.status(rel, size, self.chunk, digest)
     have = set(info.get("have", [])) if info.get("state") != "done" else None
     if have is not None:
       count = max(1, -(-size // self.chunk))
