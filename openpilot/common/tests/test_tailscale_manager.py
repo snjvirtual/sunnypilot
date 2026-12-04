@@ -153,3 +153,23 @@ def test_refused_key_is_not_retried_nor_echoed_until_a_new_one(env):
 def test_authkey_format():
   assert ts.valid_authkey("tskey-auth-kAbCdEf1CNTRL-0123456789abcdef")
   assert not ts.valid_authkey("pk.eyJ1.abc") and not ts.valid_authkey("tskey-") and not ts.valid_authkey(None)
+
+
+def test_daemon_gets_the_outbound_proxy_only_when_this_tailscaled_has_it(env):
+  """The drive upload reaches the PC through tailscaled's HTTP proxy; an unknown flag must never stop the daemon."""
+  started = []
+
+  def run(supported):
+    return lambda cmd, **kw: NS(returncode=0, stdout="", stderr="--outbound-http-proxy-listen=... help" if supported else "usage")
+
+  for supported in (True, False):
+    m = ts.Manager(get=None, popen=lambda cmd, **k: started.append(cmd) or FakeDaemon(), run=run(supported))
+    m.start_daemon()
+  assert f"--outbound-http-proxy-listen={ts.OUTBOUND_PROXY}" in started[0]
+  assert not any("outbound-http-proxy" in a for a in started[1])
+  assert "--tun=userspace-networking" in started[0] and "--tun=userspace-networking" in started[1]
+
+  def broken(cmd, **kw):
+    raise OSError("no such file")
+  m = ts.Manager(get=None, popen=lambda cmd, **k: started.append(cmd) or FakeDaemon(), run=broken)
+  assert m.proxy_supported() is False

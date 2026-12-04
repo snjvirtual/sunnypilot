@@ -36,6 +36,7 @@ SOCKET = HOME / "tailscaled.sock"
 PKGS = "https://pkgs.tailscale.com/stable"
 ARCH = "arm64"
 AUTHKEY_RE = re.compile(r"tskey-[A-Za-z0-9_-]{10,200}")
+OUTBOUND_PROXY = "127.0.0.1:1055"  # tailscaled's HTTP proxy into the tailnet: how the device reaches the PC (drive upload)
 CHECK_S = 30.0
 RETRY_DOWNLOAD_S = 600.0
 
@@ -172,11 +173,21 @@ class Manager:
     self.daemon = None
     self.download_failed_at = -1e9
 
+  def proxy_supported(self) -> bool:
+    """Does this tailscaled have --outbound-http-proxy-listen? Asked, never assumed: an unknown flag would stop the
+    daemon from starting at all, and Tailscale must keep working."""
+    try:
+      r = self.run([str(BIN / "tailscaled"), "--help"], capture_output=True, text=True, timeout=10)
+      return "outbound-http-proxy-listen" in f"{r.stdout}{r.stderr}"
+    except Exception:
+      return False
+
   def start_daemon(self) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
-    self.daemon = self.popen([str(BIN / "tailscaled"), "--tun=userspace-networking", f"--state={STATE}",
-                              f"--socket={SOCKET}", "--port=41641"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cmd = [str(BIN / "tailscaled"), "--tun=userspace-networking", f"--state={STATE}", f"--socket={SOCKET}", "--port=41641"]
+    if self.proxy_supported():
+      cmd.append(f"--outbound-http-proxy-listen={OUTBOUND_PROXY}")
+    self.daemon = self.popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
   def stop_daemon(self) -> None:
     if self.daemon is not None:

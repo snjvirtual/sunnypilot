@@ -1,0 +1,18 @@
+# C3XL drive receiver (PC side)
+
+Receives drives and logs from the C3XL over Tailscale: in 4 MiB chunks, each checked (sha256) on arrival, the whole file
+checked again before it gets its real name. A file with its real name is always complete and verified; partial files end in
+`.part` and resume where they stopped.
+
+- Tray icon: green = idle, blue = receiving, orange = paused. Left-click or menu: Pause / Resume receiving (kept across
+  reboots), Open drives folder.
+- While paused the device keeps everything and waits; nothing is lost.
+- If the device's own deleter removes a drive that was only partly sent, the PC deletes that drive's partial files (after
+  10 minutes) and keeps every complete, verified file.
+- Listens only on this PC's Tailscale address (port 8765). Optional pairing key: put a line in
+  `%APPDATA%\c3xl_receiver\key.txt` and the same text in `/data/params_extra/DriveUploadKey` on the device.
+- Device side: `/data/params_extra/DriveUploadHost` = `<this PC's Tailscale IP>:8765`. Drives are sent when parked;
+  Settings > Device > Onroad Uploads also sends them while driving (slowly).
+
+Install: `powershell -ExecutionPolicy Bypass -File install_windows.ps1`  (remove: add `-Remove`).
+Run by hand: `python receiver.py --no-tray` (console only).
