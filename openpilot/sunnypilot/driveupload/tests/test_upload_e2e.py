@@ -201,6 +201,23 @@ def test_pause_survives_a_restart_of_the_receiver(tmp_path):
   assert receiver.State(tmp_path / "state.json").paused is False
 
 
+def test_pause_file_edited_by_hand_takes_effect_while_running(tmp_path):
+  import json
+  path = tmp_path / "state.json"
+  s = receiver.State(path)
+  assert s.paused is False
+  path.write_text(json.dumps({"paused": True}))  # an edit from outside, receiver keeps running
+  assert s.paused is True
+  path.write_text(json.dumps({"paused": False}))
+  os.utime(path, ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))  # same-timestamp edits on coarse clocks
+  assert s.paused is False
+  path.write_text("garbage")  # a damaged file must never wedge the receiver in "paused"
+  os.utime(path, ns=(time.time_ns() + 3 * 10**9, time.time_ns() + 3 * 10**9))
+  assert s.paused is False
+  s.set_paused(True)
+  assert s.paused is True and receiver.State(path).paused is True
+
+
 def test_pause_in_the_middle_of_a_file_keeps_the_verified_chunks(env):
   data = make_file(env.dev / "00000001--abc--0" / "fcamera.hevc", 5500)
   u = env.uploader()

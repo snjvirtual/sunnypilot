@@ -36,25 +36,39 @@ def config_dir() -> Path:
 
 
 class State:
-  """The pause switch, kept on disk."""
+  """The pause switch, kept on disk. The file is looked at again whenever it changes, so the tray, a script or an edit
+  by hand all take effect without restarting the receiver."""
   def __init__(self, path: Path):
     self.path = path
     self._paused = False
+    self._stamp = None
+    self._load()
+
+  def _load(self) -> None:
     try:
-      self._paused = bool(json.loads(path.read_text()).get("paused"))
+      stamp = self.path.stat().st_mtime_ns
+    except OSError:
+      stamp = None
+    if stamp == self._stamp:
+      return
+    self._stamp = stamp
+    try:
+      self._paused = bool(json.loads(self.path.read_text()).get("paused"))
     except (OSError, ValueError):
-      pass
+      self._paused = False
 
   @property
   def paused(self) -> bool:
+    self._load()
     return self._paused
 
   def set_paused(self, value: bool) -> None:
-    self._paused = bool(value)
     self.path.parent.mkdir(parents=True, exist_ok=True)
     tmp = self.path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"paused": self._paused}))
+    tmp.write_text(json.dumps({"paused": bool(value)}))
     os.replace(tmp, self.path)
+    self._stamp = None  # re-read what was just written
+    self._load()
 
 
 def make_handler(store: Store, state: State, key: str, log):
