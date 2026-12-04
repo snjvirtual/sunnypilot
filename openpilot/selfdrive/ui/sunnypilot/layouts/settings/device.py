@@ -105,6 +105,8 @@ class DeviceLayoutSP(DeviceLayout):
       right_text=lambda: tr("Reset Settings"),
       right_callback=self._reset_settings
     )
+    if os.environ.get("C3XL") == "1":  # snjvirtual C3XL: nothing is uploaded to comma, so no Onroad Uploads
+      self._onroad_uploads_and_reset_settings.action_item.left_button.set_visible(False)
 
     self._power_buttons = dual_button_item_sp(
       left_text=lambda: tr("Reboot"),
