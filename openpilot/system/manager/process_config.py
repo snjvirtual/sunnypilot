@@ -141,6 +141,13 @@ procs = [
   PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", navigation_offroad_too, enabled=C3XL),
   # destination page on the local network / Tailscale: http://<device>:8099, PIN protected
   PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too, enabled=C3XL),
+  # snjvirtual C3XL: Mapbox's speed limit of the road (Map Matching), the fallback of OSM's in the map source
+  PythonProcess("mapbox_speed", "openpilot.sunnypilot.navd.mapbox_speed", only_onroad, enabled=C3XL),
+  # snjvirtual C3XL: per-second internet / OSM / Mapbox / camera speed-limit record into each segment folder
+  PythonProcess("sourcelogd", "openpilot.sunnypilot.navd.sourcelogd", only_onroad, enabled=C3XL),
+  # snjvirtual C3XL: Taiwan speed-camera warnings (data.gov.tw 7320): list kept up to date whenever online, detection onroad
+  PythonProcess("speedcam_updater", "openpilot.sunnypilot.speedcam.updater", always_run, enabled=C3XL),
+  PythonProcess("speedcamd", "openpilot.sunnypilot.speedcam.speedcamd", only_onroad, enabled=C3XL),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC) and not C3XL),
   # C3XL: driver monitoring off (as Mr-One's branch): no driver camera model, no wheel-touch policy; the stub publishes
   # "no alert" in dmonitoringd's place so selfdrived's process/comm checks stay on

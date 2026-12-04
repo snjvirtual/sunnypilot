@@ -19,6 +19,8 @@ GPIO = "42"
 GPIO_DIR = Path(f"/sys/class/gpio/gpio{GPIO}")
 DISABLED_FILE = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra")) / "BeepDisabled"
 WARNINGS = (AudibleAlert.refuse, AudibleAlert.prompt, AudibleAlert.warningSoft)
+# snjvirtual C3XL: the speed-camera tune of c3xl-dev-vision: three short beeps and a long one, (on, off) seconds
+SPEED_CAMERA_TUNE = ((0.12, 0.12), (0.12, 0.12), (0.12, 0.35), (0.8, 0.0))
 
 
 def sudo_write(path: str, value: str) -> None:
@@ -48,6 +50,13 @@ class Beeper:
       self.set(False)
       self.sleep(off_s)
 
+  def tune(self, steps) -> None:
+    for on_s, off_s in steps:
+      self.set(True)
+      self.sleep(on_s)
+      self.set(False)
+      self.sleep(off_s)
+
   def pattern_for(self, alert):
     """(count, on, off) as Mr-One's timings, or None."""
     if alert == AudibleAlert.engage:
@@ -57,6 +66,14 @@ class Beeper:
     if alert in WARNINGS:
       return (3, 0.01, 0.01)
     return None
+
+  speedcam_counter = None
+
+  def update_speed_camera(self, counter: int) -> None:
+    """snjvirtual C3XL: speedcamd raises speedCameraSP.beepCounter when the speed-camera tune should play."""
+    if self.speedcam_counter is not None and counter > self.speedcam_counter:
+      threading.Thread(target=self.tune, args=(SPEED_CAMERA_TUNE,), daemon=True).start()
+    self.speedcam_counter = counter
 
   def update(self, alert) -> None:
     if alert == self.current:
@@ -72,12 +89,14 @@ def main():
   from openpilot.common.realtime import Ratekeeper
   b = Beeper()
   b.enable_gpio()
-  sm = messaging.SubMaster(["selfdriveState"])
+  sm = messaging.SubMaster(["selfdriveState", "speedCameraSP"])
   rk = Ratekeeper(20, print_delay_threshold=None)
   while True:
     sm.update(0)
     if sm.updated["selfdriveState"]:
       b.update(sm["selfdriveState"].alertSound.raw)
+    if sm.updated["speedCameraSP"]:
+      b.update_speed_camera(sm["speedCameraSP"].beepCounter)
     rk.keep_time()
 
 

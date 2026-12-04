@@ -81,6 +81,7 @@ class UIState(UIStateSP):
         "vehicleParameters",
         "testJoystick",
         "rawAudioData",
+        "speedCameraSP",  # snjvirtual C3XL: speed-camera badge
       ] + self.sm_services_ext
     )
 

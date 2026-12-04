@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
+# ruff: noqa: ISC002, TID251  (stored timestamps and file dates are wall-clock times)
 """
 snjvirtual/sunnypilot: off-device simulation of navigation and map speed limits, with this repo's real code.
 
-Real: the destination page server (local_server, over HTTP), navd's RouteEngineSP (on upstream's RouteEngine),
-NavStatus.
-(The map speed-limit checks of the c3xl-dev-vision version are left out until those features are ported.)
-Simulated: Mapbox (a local HTTP server answering /tokens/v2, /directions/v5 and
+Real: the destination page server (local_server, over HTTP), navd's RouteEngineSP, mapbox_speed, the speed-limit
+resolver and map_slot, NavStatus. Simulated: Mapbox (a local HTTP server answering /tokens/v2, /directions/v5 and
 /matching/v5 like Mapbox does), the GPS fixes of a drive, OSM (liveMapDataSP) and the device-only modules (params,
 messaging, swaglog). Run from the repo root:  python3 tools/c3xl_nav_sim.py
 """
@@ -177,8 +176,10 @@ from openpilot.sunnypilot.navd import mapbox as mapbox_module
 mapbox_module.MAPBOX_HOST = MAPBOX
 from openpilot.sunnypilot.navd import local_server as ls
 from openpilot.sunnypilot.navd import navd as navd_module
+from openpilot.sunnypilot.navd import mapbox_speed as ms
 from openpilot.sunnypilot.navd.status import read_status
 navd_module.MAPBOX_HOST = MAPBOX
+ms.MAPBOX_HOST = MAPBOX
 ls.TOKEN_CHECK_URL = MAPBOX + "/tokens/v2"
 
 
@@ -314,11 +315,72 @@ langs = [q.get("language") for kind, q in mapbox_calls if kind == "directions"][
 check("a language Mapbox refuses: retried in English", langs == ["xx", None] and nav_status()[0] == "routing", f"{langs}")
 FakeParams.store["LanguageSetting"] = "main_zh-CHT"
 
+print("\n6. Mapbox speed limit of the road (mapbox_speed)")
+speed_engine = ms.MapboxSpeed()
+now = 1000.0
+for k in range(12):
+  lon = START[0] + 0.0004 * k
+  speed_engine.add_fix(lon, START[1], 1.79e9 + 3 * k)
+  if speed_engine.due(now + 3 * k, 13.0):
+    speed_engine.query(now + 3 * k)
+limit_east, valid_east, _ = speed_engine.current(now + 36)
+check("eastward road: Mapbox's 50 km/h", valid_east and abs(limit_east / KPH - 50) < 0.1,
+      f"{limit_east / KPH:.0f} km/h after {speed_engine.requests} requests ({speed_engine.status})")
+for k in range(12):
+  speed_engine.add_fix(TURN[0], TURN[1] - 0.0004 * (k + 1), 1.79e9 + 40 + 3 * k)
+  if speed_engine.due(now + 40 + 3 * k, 13.0):
+    speed_engine.query(now + 40 + 3 * k)
+limit_south, valid_south, _ = speed_engine.current(now + 80)
+check("southward road: Mapbox has none, so no limit", not valid_south and limit_south == 0, speed_engine.status)
+check("requests stay sparse", speed_engine.requests <= 6, f"{speed_engine.requests} requests for ~1 km")
+
+print("\n7. Speed-limit resolver: OSM first, Mapbox as the fallback")
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
+
+
+class ResolverSM:
+  def __init__(self, osm_kph, mapbox_kph=None, mapbox_age=1.0, gps_stamp=0.0):
+    now = time.monotonic()
+    self.data = {
+      "carStateSP": SimpleNamespace(speedLimit=0.0),
+      "liveMapDataSP": SimpleNamespace(speedLimit=osm_kph * KPH, speedLimitValid=osm_kph > 0, speedLimitAhead=0.0,
+                                       speedLimitAheadValid=False, speedLimitAheadDistance=0.0),
+      "gpsLocation": SimpleNamespace(unixTimestampMillis=gps_stamp * 1e3),
+    }
+    self.recv_time = {"liveMapDataSP": now - 0.5}
+    self.seen, self.alive, self.valid = {}, {}, {}
+    if mapbox_kph is not None:
+      self.data["mapboxSpeedLimitSP"] = SimpleNamespace(speedLimit=mapbox_kph * KPH, valid=True)
+      self.recv_time["mapboxSpeedLimitSP"] = now - mapbox_age
+
+  def __getitem__(self, k):
+    return self.data[k]
+
+
+def resolve(sm_):
+  r = SpeedLimitResolver()
+  r.update(15.0, sm_)
+  return round(r.speed_limit / KPH), r.map_source
+
+
+def old_upstream_age(gps_stamp):
+  return time.monotonic() - gps_stamp  # the formula before ef83b4e
+
+
+check("OSM 60, the watched GPS service silent (old code dropped it: age "
+      f"{old_upstream_age(0.0):.0f} s > 10 s)", resolve(ResolverSM(60, gps_stamp=0.0)) == (60, "osm"),
+      f"now: {resolve(ResolverSM(60, gps_stamp=0.0))}")
+check("OSM 60 with a wall-clock GPS timestamp", resolve(ResolverSM(60, gps_stamp=time.time())) == (60, "osm"))
+check("OSM 60 and Mapbox 50: OSM wins", resolve(ResolverSM(60, 50)) == (60, "osm"))
+check("OSM none, Mapbox 50: Mapbox", resolve(ResolverSM(0, 50)) == (50, "mapbox"))
+check("OSM none, Mapbox stale (30 s): no limit", resolve(ResolverSM(0, 50, mapbox_age=30)) == (0, ""))
+check("neither: no limit", resolve(ResolverSM(0)) == (0, ""))
+
 print("\n8. Screen text (navigation panel)")
 FakeParams.store.pop("NavDestination", None)
 engine.update()
 print("    no destination  ->", nav_status()[1])
-(EXTRA / "NavStatus.json").write_text(json.dumps({"state": "routing", "detail": "x", "time": time.time() - 60}))  # noqa: TID251
+(EXTRA / "NavStatus.json").write_text(json.dumps({"state": "routing", "detail": "x", "time": time.time() - 60}))
 check("navd stopped: the screen says so", nav_status()[0] == "not_running", nav_status()[1])
 
 failed = [r for r in results if not r[1]]

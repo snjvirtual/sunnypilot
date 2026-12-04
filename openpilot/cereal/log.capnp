@@ -2656,8 +2656,8 @@ struct Event {
     modelDataV2SP @116 :Custom.ModelDataV2SP;
     gpsLocationSP @136 :Custom.GpsLocationSP;
     customReserved11 @137 :Custom.CustomReserved11;
-    customReserved12 @138 :Custom.CustomReserved12;
-    customReserved13 @139 :Custom.CustomReserved13;
+    speedCameraSP @138 :Custom.SpeedCameraSP;  # snjvirtual C3XL
+    mapboxSpeedLimitSP @139 :Custom.MapboxSpeedLimitSP;  # snjvirtual C3XL
     customReserved14 @140 :Custom.CustomReserved14;
     customReserved15 @141 :Custom.CustomReserved15;
     customReserved16 @142 :Custom.CustomReserved16;

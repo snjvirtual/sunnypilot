@@ -456,3 +456,21 @@ def test_navigation_is_ours_on_c3xl():
   callers = [p for p in (BASEDIR / "openpilot").rglob("*.py") if "/tests/" not in str(p)
              and re.search(r"\bremove_mapbox_token\(", p.read_text(errors="ignore"))]
   assert sorted(p.name for p in callers) == ["local_server.py", "mapbox.py"], callers
+
+
+def test_beeper_plays_the_speed_camera_tune_once_per_count():
+  from openpilot.sunnypilot.c3xl import beep
+  calls = []
+  b = beep.Beeper(write=lambda path, v: calls.append(v), sleep=lambda s: None)
+  b.tune = lambda steps: calls.append(("tune", steps))
+  import threading
+  started = []
+  real_thread = threading.Thread
+  threading.Thread = lambda target, args=(), daemon=None: type("T", (), {"start": lambda self: started.append(target(*args))})()
+  try:
+    b.update_speed_camera(3)  # first message: only remembered
+    b.update_speed_camera(3)  # same count: nothing
+    b.update_speed_camera(4)  # raised: the tune
+  finally:
+    threading.Thread = real_thread
+  assert calls == [("tune", beep.SPEED_CAMERA_TUNE)]
