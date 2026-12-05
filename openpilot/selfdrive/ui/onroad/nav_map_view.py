@@ -2,8 +2,13 @@
 snjvirtual/sp: the full-screen navigation map (Settings > Display > Full-Screen Navigation Map).
 
 Replaces the camera picture while a route is active: Mapbox tiles from the cache `maptiled` fills, turned so the heading is up,
-with the route, the car, the destination, the next maneuver and the time and distance left. With the switch off, or with no route,
-the normal camera view stays (AugmentedRoadView asks `show()` every frame). The HUD (speeds, alerts) is drawn over it as usual.
+with the route, the car and the destination. With the switch off, or with no route, the normal camera view stays (AugmentedRoadView
+asks `show()` every frame). The HUD (speeds, alerts) is drawn over it as usual.
+
+Looks like Google Maps / Android Auto: a light "day" map by day and a dark "night" map after dark (nav_theme: the sun at the car), a
+green maneuver card (arrow, distance, street or exit, and "Then ..." when the next maneuver follows soon) on the left under the
+set-speed box, an arrival card (arrival time, minutes and distance left) bottom left, a compass top right, a blue route line and a
+blue car arrow. The tiles are flat (raster): no tilt, no 3D buildings, no traffic lights or road shields.
 
 Drawing is done here; the maths is in sunnypilot/navd/map_view.py and the files in sunnypilot/navd/tile_cache.py.
 """
@@ -12,12 +17,14 @@ import queue
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 
 import numpy as np
 import raylib_nb as rl
 
 from openpilot.common.time_helpers import system_time_trusted
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
+from openpilot.selfdrive.ui.onroad.hud_renderer import UI_CONFIG
 from openpilot.selfdrive.ui.onroad.nav_text import CjkText, ascii_only, has_cjk
 from openpilot.selfdrive.ui.onroad.navigation import format_distance
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -25,7 +32,7 @@ from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.sunnypilot.navd import map_view
 from openpilot.sunnypilot.navd.map_view import Route, Tile
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR
-from openpilot.sunnypilot.navd.mapbox_map import map_style
+from openpilot.sunnypilot.navd.nav_theme import DAY, NIGHT, pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.status import read_status
 from openpilot.sunnypilot.navd.tile_cache import TileStore
 from openpilot.system.ui.lib.application import FontWeight, TextAlignmentVertical
@@ -33,15 +40,33 @@ from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import gui_label
 
-BACKGROUND = rl.Color(15, 21, 27, 255)
-ROUTE_OUTLINE = rl.Color(8, 40, 110, 255)
-ROUTE_FILL = rl.Color(38, 132, 255, 255)
-BANNER = rl.Color(12, 104, 78, 238)
-CHIP = rl.Color(18, 24, 30, 225)
-WHITE_SOFT = rl.Color(255, 255, 255, 215)
-MUTED = rl.Color(190, 205, 215, 255)
-CAR_BLUE = rl.Color(46, 140, 255, 255)
+
+@dataclass(frozen=True)
+class Look:
+  """Colours of one look. The maneuver card is green in both, as in Google Maps and Android Auto."""
+  background: rl.Color
+  route_fill: rl.Color
+  route_outline: rl.Color
+  car_fill: rl.Color
+  car_halo: rl.Color
+  scrim_alpha: int  # the dark band under the speed readouts at the top: white text needs it on a light map
+  card: rl.Color  # the arrival card and the compass
+  card_text: rl.Color
+  card_muted: rl.Color
+
+
+NIGHT_LOOK = Look(rl.Color(15, 21, 27, 255), rl.Color(77, 148, 255, 255), rl.Color(8, 40, 110, 255), rl.Color(46, 140, 255, 255),
+                  rl.Color(46, 140, 255, 60), 90, rl.Color(32, 33, 36, 238), rl.WHITE, rl.Color(176, 182, 190, 255))
+DAY_LOOK = Look(rl.Color(233, 235, 238, 255), rl.Color(66, 133, 244, 255), rl.Color(18, 62, 160, 255), rl.Color(26, 115, 232, 255),
+                rl.Color(26, 115, 232, 50), 175, rl.Color(255, 255, 255, 240), rl.Color(32, 33, 36, 255), rl.Color(95, 99, 104, 255))
+LOOKS = {DAY: DAY_LOOK, NIGHT: NIGHT_LOOK}
+
+BANNER = rl.Color(11, 106, 82, 245)
+BANNER_THEN = rl.Color(7, 78, 60, 245)
+MUTED = rl.Color(196, 226, 214, 255)
 PIN_RED = rl.Color(255, 59, 48, 255)
+COMPASS_NORTH = rl.Color(234, 67, 53, 255)
+COMPASS_SOUTH = rl.Color(154, 160, 166, 255)
 
 MAX_TEXTURES = 48
 UPLOADS_PER_FRAME = 1
@@ -54,6 +79,12 @@ BEARING_TAU_S = 0.35
 MAX_COORD = 2600.0  # the route is cut this many pixels from the car (the screen's far corner is 1330): beyond adds nothing, and is a risk for the rasteriser
 ROUTE_AHEAD_M = 6000.0
 STATUS_CHECK_S = 2.0
+THEME_CHECK_S = 5.0
+THEN_GAP_M = 800.0  # "Then ..." is shown when the maneuver after the next one comes this soon after it, as Google does
+LEFT_MARGIN = 60.0  # the HUD's left edge (the set-speed box)
+CARD_WIDTH = 720.0
+CARD_HEIGHT = 176.0
+CAMERA_BADGE_SPACE = 220.0  # the speed-camera badge sits where the maneuver card does: the card moves down below it
 
 
 def should_show_map(enabled: bool, navigation_enabled: bool, destination_set: bool, route_points: int, gps_age_s: float,
@@ -86,6 +117,7 @@ class TileTextures:
     self._bad: dict[Tile, float] = {}
     self._requests: queue.Queue = queue.Queue()
     self._decoded: queue.SimpleQueue = queue.SimpleQueue()
+    self._generation = 0  # raised by reset(): pictures decoded for the old style are thrown away
     self._threaded = threaded
     self._thread: threading.Thread | None = None
     if threaded:
@@ -94,10 +126,11 @@ class TileTextures:
 
   def _work(self) -> None:
     while True:
-      tile = self._requests.get()
-      if tile is None:
+      item = self._requests.get()
+      if item is None:
         return
-      self._decoded.put((tile, self._decode(self.store.path(tile))))
+      generation, tile, path = item
+      self._decoded.put((generation, tile, self._decode(path)))
 
   def request(self, tile: Tile, now: float) -> None:
     if tile in self._textures or tile in self._pending:
@@ -108,18 +141,21 @@ class TileTextures:
       self._absent[tile] = now
       return
     self._pending.add(tile)
+    path = self.store.path(tile)
     if self._threaded:
-      self._requests.put(tile)
+      self._requests.put((self._generation, tile, path))
     else:
-      self._decoded.put((tile, self._decode(self.store.path(tile))))
+      self._decoded.put((self._generation, tile, self._decode(path)))
 
   def pump(self, now: float) -> None:
     """Move decoded tiles to the GPU (call once per frame)."""
     for _ in range(UPLOADS_PER_FRAME):
       try:
-        tile, rgb = self._decoded.get_nowait()
+        generation, tile, rgb = self._decoded.get_nowait()
       except queue.Empty:
         return
+      if generation != self._generation:
+        continue
       self._pending.discard(tile)
       if rgb is None:
         self._bad[tile] = now
@@ -146,6 +182,16 @@ class TileTextures:
       if tile not in keep:
         rl.unload_texture(self._textures.pop(tile)[0])
 
+  def reset(self) -> None:
+    """Forget every picture (the store now shows another style): the textures are freed, what is still being decoded is dropped."""
+    self._generation += 1
+    for texture, _, _ in self._textures.values():
+      rl.unload_texture(texture)
+    self._textures.clear()
+    self._pending.clear()
+    self._absent.clear()
+    self._bad.clear()
+
   def close(self) -> None:
     if self._thread is not None:
       self._requests.put(None)
@@ -165,7 +211,8 @@ def arrow_shape(modifier: str) -> list[tuple[float, float]]:
 class NavMapView(Widget):
   def __init__(self, store: TileStore | None = None, textures: TileTextures | None = None):
     super().__init__()
-    self._store = store or TileStore(style=map_style())
+    self._store = store or TileStore(style=tile_style(NIGHT))
+    self._theme = NIGHT  # the look on screen (follows the store's style: see _update_theme)
     self._textures = textures or TileTextures(self._store)
     self._cjk = CjkText()
     self._route = Route()
@@ -227,24 +274,46 @@ class NavMapView(Widget):
     self._last_draw = now
     if self._fix is None:
       return
-    if now - self._style_checked > 30.0:
-      self._style_checked = now
-      self._store.style = map_style()
     lat, lon, speed, bearing = self._position(now)
     self._bearing = map_view.smooth_angle(self._bearing, bearing, dt, BEARING_TAU_S)
     target = map_view.view_zoom_for_speed(speed)
     self._zoom += (target - self._zoom) * (1.0 - math.exp(-dt / ZOOM_TAU_S))
     self._tile_zoom = map_view.pick_tile_zoom(self._zoom, self._tile_zoom)
     anchor = (rect.x + rect.width * map_view.ANCHOR[0], rect.y + rect.height * map_view.ANCHOR[1])
+    self._update_theme(now, rect, lat, lon)
+    look = LOOKS[self._theme]
 
-    rl.draw_rectangle_rec(rect, BACKGROUND)
+    rl.draw_rectangle_rec(rect, look.background)
     drawn = self._draw_tiles(rect, lat, lon, anchor, now)
-    self._draw_route(rect, lat, lon, anchor)
-    self._draw_car(anchor)
+    self._draw_route(rect, lat, lon, anchor, look)
+    self._draw_car(anchor, look)
     if not drawn:
-      self._draw_loading(rect, now)
+      self._draw_loading(rect, now, look)
+    rl.draw_rectangle_gradient_v(int(rect.x), int(rect.y), int(rect.width), 330, rl.Color(0, 0, 0, look.scrim_alpha), rl.Color(0, 0, 0, 0))
     self._draw_banner(rect)
-    self._draw_eta(rect)
+    self._draw_eta(rect, look)
+    self._draw_compass(rect, look)
+
+  def _update_theme(self, now: float, rect, lat: float, lon: float) -> None:
+    """Day or night (nav_theme: the sun at the car). The other look comes only once the tiles for what is on screen are in the cache,
+    so the map never goes empty at dusk; the tiles are the other style's folder, so the pictures in memory are dropped at the switch."""
+    if now - self._style_checked < THEME_CHECK_S:
+      return
+    self._style_checked = now
+    theme = pick_theme(theme_setting(), lat, lon, time.time(), system_time_trusted())  # noqa: TID251  (the sun's position: wall clock)
+    style = tile_style(theme)
+    if style != self._store.style:
+      if not self._tiles_ready(style, rect, lat, lon) and self._tiles_ready(self._store.style, rect, lat, lon):
+        return  # still coming: the look on screen stays
+      self._store.style = style
+      self._textures.reset()
+    self._theme = theme
+
+  def _tiles_ready(self, style: str, rect, lat: float, lon: float) -> bool:
+    store = TileStore(self._store.root, style)
+    tile_zoom = self._tile_zoom if self._tile_zoom is not None else map_view.pick_tile_zoom(self._zoom)
+    tiles = map_view.visible_tiles(lat, lon, self._bearing, self._zoom, tile_zoom, rect.width, rect.height)
+    return all(store.has(tile) for tile in tiles)
 
   def _draw_tiles(self, rect, lat, lon, anchor, now) -> int:
     self._textures.pump(now)
@@ -280,7 +349,7 @@ class NavMapView(Widget):
     self._textures.trim(used)
     return drawn
 
-  def _draw_route(self, rect, lat, lon, anchor) -> None:
+  def _draw_route(self, rect, lat, lon, anchor, look: Look) -> None:
     if len(self._route) < 2:
       return
     route_lat, route_lon = self._route.ahead(lat, lon, self._bearing, ROUTE_AHEAD_M)
@@ -290,8 +359,8 @@ class NavMapView(Widget):
     points = np.vstack([np.array([anchor]), np.stack([x, y], axis=1)])
     points = map_view.thin(map_view.cut_at_radius(points, anchor, MAX_COORD), 5.0)
     width = max(14.0, min(26.0, 6.0 / map_view.meters_per_px(lat, self._zoom)))  # about a lane's width, within sensible limits
-    draw_polygon(rect, map_view.ribbon(points, width + 8.0), ROUTE_OUTLINE)
-    draw_polygon(rect, map_view.ribbon(points, width), ROUTE_FILL)
+    draw_polygon(rect, map_view.ribbon(points, width + 8.0), look.route_outline)
+    draw_polygon(rect, map_view.ribbon(points, width), look.route_fill)
     destination = self._destination(lat, lon, anchor)
     if destination is not None:
       rl.draw_circle_v(rl.Vector2(*destination), 26, rl.WHITE)
@@ -305,14 +374,14 @@ class NavMapView(Widget):
       return None
     return float(x), float(y)
 
-  def _draw_car(self, anchor) -> None:
-    rl.draw_circle_v(rl.Vector2(*anchor), 46, rl.Color(46, 140, 255, 60))
+  def _draw_car(self, anchor, look: Look) -> None:
+    rl.draw_circle_v(rl.Vector2(*anchor), 46, look.car_halo)
 
     def shape(scale):
       return np.array([[anchor[0], anchor[1] - 36 * scale], [anchor[0] - 25 * scale, anchor[1] + 26 * scale],
                        [anchor[0], anchor[1] + 12 * scale], [anchor[0] + 25 * scale, anchor[1] + 26 * scale]], dtype=np.float32)
     draw_polygon(self._rect, shape(1.28), rl.WHITE)
-    draw_polygon(self._rect, shape(1.0), CAR_BLUE)
+    draw_polygon(self._rect, shape(1.0), look.car_fill)
 
   def _text(self, text: str, x: float, y: float, width: float, size: int, color, weight=FontWeight.MEDIUM) -> None:
     """Latin text, or Chinese through the CJK font (as the panel does): never ?????."""
@@ -327,51 +396,101 @@ class NavMapView(Widget):
   def _routing(self) -> bool:
     return ui_state.sm.valid['navInstruction'] and ui_state.sm.alive['navInstruction']
 
+  def _camera_badge(self) -> bool:
+    """The blue speed-camera badge (a HUD part) is on screen: it sits below the set-speed box, where the card would go."""
+    data = ui_state.sm.data
+    return 'speedCameraSP' in data and bool(data['speedCameraSP'].active) and bool(ui_state.sm.alive['speedCameraSP'])
+
+  @staticmethod
+  def _maneuvers(instruction) -> list[tuple[float, str, str]]:
+    """(distance from now, type, modifier) of the maneuvers ahead, nearest first; [] where navd doesn't say."""
+    try:
+      return [(float(m.distance), m.type, m.modifier) for m in instruction.allManeuvers]
+    except (AttributeError, KeyError):
+      return []
+
+  def _glyph(self, cx: float, cy: float, k: float, modifier: str, kind: str = '') -> None:
+    """The maneuver symbol in white: the turn arrow, or a pin for the arrival."""
+    if kind == 'arrive':
+      rl.draw_circle_v(rl.Vector2(cx, cy), 15 * k, PIN_RED)
+      rl.draw_circle_v(rl.Vector2(cx, cy), 6 * k, rl.WHITE)
+      return
+    points = [rl.Vector2(cx + k * px, cy + k * py) for px, py in arrow_shape(modifier)]
+    for a, b in zip(points[:-1], points[1:], strict=True):
+      rl.draw_line_ex(a, b, 4.8 * k, rl.WHITE)
+    for point in points:
+      rl.draw_circle_v(point, 2.4 * k, rl.WHITE)
+
   def _draw_banner(self, rect) -> None:
-    """Google-style: the next maneuver at the top right: arrow, distance, and the street or exit."""
+    """Google-style, left under the set-speed box: a green card with the arrow, the distance and the street or exit; under it, when
+    the next maneuver follows soon after, a darker "Then (arrow) 300 m"."""
     if not self._routing():
       return
     instruction = ui_state.sm['navInstruction']
-    width, height = min(880.0, rect.width * 0.42), 176.0
-    x, y = rect.x + rect.width - width - 28, rect.y + 70
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.16, 12, BANNER)
-    cx, cy, k = x + 78, y + height / 2, 2.5
-    points = [rl.Vector2(cx + k * px, cy + k * py) for px, py in arrow_shape(instruction.maneuverModifier)]
-    for a, b in zip(points[:-1], points[1:], strict=True):
-      rl.draw_line_ex(a, b, 12, rl.WHITE)
-    for point in points:
-      rl.draw_circle_v(point, 6, rl.WHITE)
+    x, y = rect.x + LEFT_MARGIN, rect.y + 45 + UI_CONFIG.set_speed_height + 30
+    if self._camera_badge():
+      y += CAMERA_BADGE_SPACE
+    width = min(CARD_WIDTH, rect.width * 0.36)
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, CARD_HEIGHT), 0.16, 12, BANNER)
+    self._glyph(x + 80, y + CARD_HEIGHT / 2, 2.6, instruction.maneuverModifier, instruction.maneuverType)
     text_x, text_w = x + 160, width - 180
     self._text(format_distance(max(0, instruction.maneuverDistance)), text_x, y + 14, text_w, 64, rl.WHITE, FontWeight.BOLD)
     self._text(instruction.maneuverPrimaryText or '', text_x, y + 88, text_w, 36, rl.WHITE, FontWeight.BOLD)
     self._text(instruction.maneuverSecondaryText or '', text_x, y + 128, text_w, 30, MUTED)
 
-  def _draw_eta(self, rect) -> None:
+    maneuvers = self._maneuvers(instruction)
+    if len(maneuvers) >= 2 and 0 <= maneuvers[1][0] - maneuvers[0][0] < THEN_GAP_M:
+      gap, kind, modifier = maneuvers[1][0] - maneuvers[0][0], maneuvers[1][1], maneuvers[1][2]
+      pill = rl.Rectangle(x, y + CARD_HEIGHT + 10, min(width, 380.0), 70)
+      rl.draw_rectangle_rounded(pill, 0.5, 12, BANNER_THEN)
+      self._text("Then", pill.x + 28, pill.y + 17, 90, 34, rl.WHITE, FontWeight.BOLD)
+      self._glyph(pill.x + 156, pill.y + pill.height / 2, 1.3, modifier, kind)
+      self._text(format_distance(gap), pill.x + 200, pill.y + 19, pill.width - 220, 32, MUTED)
+
+  def _draw_eta(self, rect, look: Look) -> None:
+    """Bottom left (the driver-monitoring icon is further left): the arrival time, then the minutes and the distance left."""
     if not self._routing():
       return
     instruction = ui_state.sm['navInstruction']
     minutes = max(1, round(max(0.0, instruction.timeRemaining) / 60))
-    text = f"{minutes} min   {format_distance(max(0, instruction.distanceRemaining))}"
+    left = f"{minutes} min · {format_distance(max(0, instruction.distanceRemaining))}"
     if system_time_trusted():
       arrival = time.localtime(time.time() + max(0.0, instruction.timeRemaining))  # noqa: TID251  (a clock time: wall clock)
-      text += f"   {arrival.tm_hour:02d}:{arrival.tm_min:02d}"
+      big, label, small = f"{arrival.tm_hour:02d}:{arrival.tm_min:02d}", "arrival", left
+    else:
+      big, label, small = str(minutes), "min left", format_distance(max(0, instruction.distanceRemaining))
     try:
       from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
       lift = get_bottom_dev_ui_offset()
     except Exception:
       lift = 0
-    width, height = 600.0, 84.0
-    x, y = rect.x + rect.width - width - 28, rect.y + rect.height - height - 28 - lift
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.4, 12, CHIP)
-    self._text(text, x + 28, y + 14, width - 56, 48, rl.WHITE, FontWeight.BOLD)
+    width, height = 560.0, 132.0
+    x, y = rect.x + 250, rect.y + rect.height - height - 28 - lift
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.28, 12, look.card)
+    self._text(big, x + 32, y + 12, 220, 60, look.card_text, FontWeight.BOLD)
+    self._text(label, x + 32 + 33 * len(big) + 22, y + 33, 220, 32, look.card_muted)  # right after the big text (60 px digits)
+    self._text(small, x + 32, y + 82, width - 60, 34, look.card_muted)
 
-  def _draw_loading(self, rect, now) -> None:
+  def _draw_compass(self, rect, look: Look) -> None:
+    """Top right: where north is, turning with the map (the map is heading up)."""
+    cx, cy, radius = rect.x + rect.width - 110, rect.y + 135, 46.0
+    rl.draw_circle_v(rl.Vector2(cx, cy), radius + 4, rl.Color(0, 0, 0, 70))
+    rl.draw_circle_v(rl.Vector2(cx, cy), radius, look.card)
+    theta = -math.radians(self._bearing)
+    ux, uy = math.sin(theta), -math.cos(theta)  # north, on the screen
+    px, py = -uy * radius * 0.28, ux * radius * 0.28
+    tip = radius * 0.78
+    for sign, color in ((-1, COMPASS_SOUTH), (1, COMPASS_NORTH)):
+      points = np.array([[cx + sign * ux * tip, cy + sign * uy * tip], [cx + px, cy + py], [cx - px, cy - py]], dtype=np.float32)
+      draw_polygon(self._rect, points, color)
+
+  def _draw_loading(self, rect, now, look: Look) -> None:
     if now - self._status_checked > STATUS_CHECK_S:
       self._status_checked = now
       state, text = read_status(EXTRA_PARAMS_DIR / "MapTiles.json")
       self._status_text = "Map service not running" if state == "not_running" else text
-    self._text("Loading the map...", rect.x + 40, rect.y + rect.height * 0.40, rect.width - 80, 54, rl.WHITE, FontWeight.BOLD)
-    self._text(self._status_text, rect.x + 40, rect.y + rect.height * 0.40 + 70, rect.width - 80, 32, MUTED)
+    self._text("Loading the map...", rect.x + 40, rect.y + rect.height * 0.40, rect.width - 80, 54, look.card_text, FontWeight.BOLD)
+    self._text(self._status_text, rect.x + 40, rect.y + rect.height * 0.40 + 70, rect.width - 80, 32, look.card_muted)
 
   def close(self) -> None:
     self._textures.close()

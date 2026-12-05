@@ -13,11 +13,26 @@ from openpilot.sunnypilot.navd import map_view as mv
 from openpilot.sunnypilot.navd import tile_cache as tc
 
 nmv = pytest.importorskip("openpilot.selfdrive.ui.onroad.nav_map_view")
+log_capnp = pytest.importorskip("openpilot.cereal").log
 ui_state = nmv.ui_state
 
 CAR = (25.0330, 121.5654)
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 300
 RECT = rl.Rectangle(0, 0, 2160, 1080)
+
+
+def make_instruction(maneuvers=((420.0, "turn", "right"), (620.0, "turn", "left"))):
+  """A real navInstruction (the schema's own types), as navd sends it."""
+  instruction = log_capnp.Event.new_message().init("navInstruction")
+  instruction.maneuverDistance = 420.0
+  instruction.maneuverType = "turn"
+  instruction.maneuverModifier = "right"
+  instruction.maneuverPrimaryText = "Exit 35"
+  instruction.maneuverSecondaryText = "Zhongshan Fwy"
+  instruction.timeRemaining = 900.0
+  instruction.distanceRemaining = 12_300.0
+  instruction.allManeuvers = [{"distance": d, "type": t, "modifier": m} for d, t, m in maneuvers]
+  return instruction
 
 
 class FakeSM:
@@ -35,8 +50,7 @@ class FakeSM:
       "gpsLocation": NS(hasFix=False, latitude=0.0, longitude=0.0, speed=0.0, bearingDeg=0.0),
       "gpsLocationExternal": NS(hasFix=True, latitude=CAR[0], longitude=CAR[1], speed=14.0, bearingDeg=90.0),
       "navRoute": NS(coordinates=[NS(latitude=CAR[0], longitude=CAR[1] + i * 10 / 101_000.0) for i in range(300)]),
-      "navInstruction": NS(maneuverDistance=420.0, maneuverModifier="right", maneuverPrimaryText="Exit 35",
-                           maneuverSecondaryText="Zhongshan Fwy", timeRemaining=900.0, distanceRemaining=12_300.0),
+      "navInstruction": make_instruction(),
     }
 
   def __getitem__(self, key):
@@ -64,12 +78,20 @@ def world(tmp_path, monkeypatch):
 def record(monkeypatch):
   """Everything the widget draws, in order."""
   log = []
-  for name in ("draw_texture_pro", "draw_circle_v", "draw_rectangle_rounded", "draw_rectangle_rec", "draw_line_ex"):
+  for name in ("draw_texture_pro", "draw_circle_v", "draw_rectangle_rounded", "draw_rectangle_rec", "draw_line_ex",
+               "draw_rectangle_gradient_v"):
     monkeypatch.setattr(rl, name, lambda *a, _n=name, **k: log.append((_n, a)))
   monkeypatch.setattr(rl.cpu, "polygon", lambda pts, *a: log.append(("polygon", (np.array(pts),))), raising=False)
   texts = []
   monkeypatch.setattr(nmv, "gui_label", lambda rect, text, *a, **k: texts.append(text))
+  monkeypatch.setattr(nmv, "tile_style", lambda theme: tc_style(theme))
   return log, texts
+
+
+def tc_style(theme):
+  """The device's style files are not read by the tests: the standard day and night styles."""
+  from openpilot.sunnypilot.navd import nav_theme
+  return nav_theme.tile_style(theme, "/nonexistent/MapboxStyle")
 
 
 def test_the_map_shows_only_with_the_switch_a_destination_a_route_and_a_position(world):
@@ -321,3 +343,136 @@ def test_the_switch_defaults_to_off_and_survives_a_missing_folder(tmp_path, monk
   c3xl_settings.set_nav_fullscreen_enabled(False)
   c3xl_settings.set_nav_fullscreen_enabled(False)  # twice is fine
   assert not c3xl_settings.nav_fullscreen_enabled()
+
+
+# ---------------------------------------------------------------------------------- the look: cards, compass, day and night
+
+def rounded_cards(log):
+  return [a[0] for name, a in log if name == "draw_rectangle_rounded"]
+
+
+def test_the_maneuver_card_is_under_the_set_speed_box_with_a_then_hint_when_the_next_one_is_close(world, monkeypatch):
+  assert world.view.show()
+  log, texts = record(monkeypatch)
+  world.view._bearing = 90.0
+  world.view.render(RECT)
+  card, pill = rounded_cards(log)[:2]
+  assert (card.x, card.y) == (60, 45 + 204 + 30)  # the HUD's left edge, below the set-speed box (which ends at y = 249)
+  assert pill.y > card.y + card.height and pill.x == card.x  # the "Then" strip hangs under the card
+  assert "Then" in texts and "200 m" in texts  # 620 m - 420 m between the two maneuvers
+
+
+def test_no_then_hint_when_the_next_maneuver_is_far_or_unknown(world, monkeypatch):
+  assert world.view.show()
+  for maneuvers in (((420.0, "turn", "right"), (2420.0, "turn", "left")), ((420.0, "turn", "right"),), ()):
+    world.sm.data["navInstruction"] = make_instruction(maneuvers)
+    log, texts = record(monkeypatch)
+    world.view.render(RECT)
+    assert "Then" not in texts and len(rounded_cards(log)) == 2  # only the maneuver card and the arrival card
+
+
+def test_the_card_makes_room_for_the_speed_camera_badge(world, monkeypatch):
+  assert world.view.show()
+  log, _ = record(monkeypatch)
+  world.view.render(RECT)
+  free_y = rounded_cards(log)[0].y
+  world.sm.data["speedCameraSP"] = NS(active=True)
+  world.sm.alive["speedCameraSP"] = True
+  log.clear()
+  world.view.render(RECT)
+  assert rounded_cards(log)[0].y == free_y + nmv.CAMERA_BADGE_SPACE  # the badge is 190 high at y = 279: the card is below it
+  world.sm.data["speedCameraSP"] = NS(active=False)
+  log.clear()
+  world.view.render(RECT)
+  assert rounded_cards(log)[0].y == free_y
+
+
+def test_the_arrival_card_gives_the_clock_time_or_the_minutes_without_a_trusted_clock(world, monkeypatch):
+  assert world.view.show()
+  _, texts = record(monkeypatch)
+  monkeypatch.setattr(nmv, "system_time_trusted", lambda: True)
+  world.view.render(RECT)
+  assert "arrival" in texts and any(t.count(":") == 1 and len(t) == 5 for t in texts)  # HH:MM
+  assert "15 min · 12.3 km" in texts
+  monkeypatch.setattr(nmv, "system_time_trusted", lambda: False)
+  texts.clear()
+  world.view.render(RECT)
+  assert "arrival" not in texts and "min left" in texts and "15" in texts
+
+
+def test_the_compass_needle_turns_with_the_map(world, monkeypatch):
+  assert world.view.show()
+  log, _ = record(monkeypatch)
+  center = (RECT.width - 110, 135)
+
+  def north_tip(bearing):
+    world.view._bearing = bearing
+    world.sm.data["gpsLocationExternal"].bearingDeg = bearing
+    log.clear()
+    world.view.render(RECT)
+    needles = [a[0] for name, a in log if name == "polygon" and abs(a[0][:, 0].mean() - center[0]) < 60 and abs(a[0][:, 1].mean() - center[1]) < 60]
+    return needles[-1][0]  # the north half is drawn last: its first point is the tip
+
+  tip = north_tip(0.0)
+  assert abs(tip[0] - center[0]) < 1 and tip[1] < center[1] - 30  # heading north: north is up
+  tip = north_tip(90.0)
+  assert tip[0] < center[0] - 30 and abs(tip[1] - center[1]) < 1  # heading east: north is to the left
+  tip = north_tip(180.0)
+  assert tip[1] > center[1] + 30  # heading south: north is down
+
+
+def test_the_look_follows_day_and_night_but_waits_for_the_other_styles_tiles(world, monkeypatch):
+  from openpilot.sunnypilot.navd import nav_theme
+  assert world.view.show()
+  log, _ = record(monkeypatch)
+  view, store = world.view, world.store
+  view._bearing, view._zoom, view._tile_zoom = 90.0, 16.0, 16
+  night_tiles = mv.visible_tiles(*CAR, 90.0, 16.0, 16, RECT.width, RECT.height)
+  for tile in night_tiles:
+    store.write(tile, PNG)
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "day")
+  view._style_checked = -1e9
+  view.render(RECT)
+  assert store.style == nav_theme.NIGHT_STYLE and view._theme == "night"  # the day tiles aren't here yet: the night map stays
+  assert view._textures._textures or view._textures._pending  # and is not thrown away
+
+  day = tc.TileStore(store.root, nav_theme.DAY_STYLE)
+  for tile in night_tiles:
+    day.write(tile, PNG)
+  generation = view._textures._generation
+  view._style_checked = -1e9
+  log.clear()
+  view.render(RECT)
+  assert store.style == nav_theme.DAY_STYLE and view._theme == "day"
+  assert view._textures._generation == generation + 1  # the night pictures were dropped
+  assert any(name == "draw_rectangle_rec" and a[1] == nmv.DAY_LOOK.background for name, a in log)  # the light background
+
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "night")
+  night = tc.TileStore(store.root, nav_theme.NIGHT_STYLE)
+  for tile in night_tiles:
+    night.discard(tile)
+  view._style_checked = -1e9
+  view.render(RECT)
+  assert store.style == nav_theme.DAY_STYLE and view._theme == "day"  # dusk, but the night tiles are gone: the complete day map stays
+
+
+def test_with_no_tiles_in_either_style_the_new_look_is_taken_so_that_it_gets_fetched(world, monkeypatch):
+  from openpilot.sunnypilot.navd import nav_theme
+  assert world.view.show()
+  record(monkeypatch)
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "day")
+  world.view._style_checked = -1e9
+  world.view.render(RECT)
+  assert world.store.style == nav_theme.DAY_STYLE and world.view._theme == "day"  # maptiled fetches this style now
+
+
+def test_a_picture_decoded_for_the_old_style_is_never_shown_after_a_reset(world, monkeypatch):
+  tile = (16, 1, 1)
+  world.store.write(tile, PNG)
+  world.textures.request(tile, 100.0)  # decoded at once (not threaded) and waiting for the GPU upload
+  world.textures.reset()
+  world.textures.pump(100.0)
+  assert world.textures.get(tile) is None and tile not in world.textures._pending
+  world.textures.request(tile, 100.0)  # the tile can be asked for again
+  world.textures.pump(100.0)
+  assert world.textures.get(tile) is not None

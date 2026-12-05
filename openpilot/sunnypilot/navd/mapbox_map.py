@@ -31,15 +31,20 @@ MAX_PATH_POINTS = 120
 ZOOM_MOVING = 15
 
 
-def map_style(path: str = STYLE_FILE) -> str:
-  """The map style: the file's "<user>/<style id>" if it is valid, else the default. The Static Images API has no language option, so
-  English labels need a style whose labels use the English name (made in Mapbox Studio); this is how it is chosen."""
+def style_override(path: str = STYLE_FILE) -> str | None:
+  """The file's "<user>/<style id>" if there is a valid one, else None."""
   try:
     with open(path, encoding="utf-8") as f:
       style = f.read().strip()
   except OSError:
-    return STYLE
-  return style if STYLE_RE.match(style) else STYLE
+    return None
+  return style if STYLE_RE.match(style) else None
+
+
+def map_style(path: str = STYLE_FILE) -> str:
+  """The map style: the file's "<user>/<style id>" if it is valid, else the default. The Static Images API has no language option, so
+  English labels need a style whose labels use the English name (made in Mapbox Studio); this is how it is chosen."""
+  return style_override(path) or STYLE
 
 
 def encode_polyline(points: list[tuple[float, float]]) -> str:
