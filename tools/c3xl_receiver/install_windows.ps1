@@ -23,7 +23,7 @@ if (-not (Test-Path $py)) { throw "Python 3 (pythonw.exe) not found. Install Pyt
 & (Join-Path (Split-Path $py) "python.exe") -m pip install --user --quiet pystray pillow
 
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Copy-Item (Join-Path $PSScriptRoot "receiver.py"), (Join-Path $PSScriptRoot "receiver_core.py") $dir -Force
+foreach ($f in "receiver.py", "receiver_core.py", "folder_dialog.py", "limit_dialog.py") { Copy-Item (Join-Path $PSScriptRoot $f) $dir -Force }
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 
 $action = New-ScheduledTaskAction -Execute $py -Argument "`"$dir\receiver.py`" --root `"$Root`"" -WorkingDirectory $dir

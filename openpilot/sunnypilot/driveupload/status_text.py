@@ -17,6 +17,7 @@ STATES = {
   "waiting_pc": ("WAITING", "warning", "Waiting for the PC (off or out of reach)"),
   "paused": ("PAUSED", "warning", "Paused on the PC"),
   "pc_full": ("PC FULL", "danger", "The PC is out of disk space"),
+  "pc_limit": ("LIMIT", "warning", "The PC's drives folder reached its size limit"),
   "auth_error": ("KEY", "danger", "The PC refused the pairing key"),
   "stopped": ("HOLD", "disabled", "On hold while driving (Onroad Uploads is off)"),
 }

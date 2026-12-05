@@ -7,6 +7,8 @@
 
 Listens ONLY on the Tailscale address (or the one given with --bind); never on all interfaces unless --allow-any.
 Paused: every request except /v1/ping answers 503 {"paused": true}; the device keeps its files and retries quietly.
+Size limit: config.json "limit_gb" (tray: Set folder size limit...). When the drives folder reaches it, receiving pauses by itself
+(the device is told "limit") and resumes when the limit is raised or space is freed.
 The pause is saved in state.json (next to config.json) so it survives a reboot or a restart of this program.
 Pairing key (optional): a line in <config dir>/key.txt, the same text in /data/params_extra/DriveUploadKey on the device.
 Standard library; the tray icon needs `pip install pystray pillow` (without them it still works, console only).
@@ -71,6 +73,60 @@ class State:
     self._load()
 
 
+GB = 1024**3  # what Windows Explorer calls a GB
+
+
+class Config:
+  """config.json next to state.json: {"root": drives folder, "limit_gb": max size of that folder, 0 = no limit}.
+  Re-read whenever the file changes (the tray, a script or an edit by hand all take effect without a restart)."""
+  def __init__(self, path: Path, default_root: Path):
+    self.path = path
+    self.default_root = default_root
+    self._data: dict = {}
+    self._stamp = None
+    self._load()
+
+  def _load(self) -> None:
+    try:
+      stamp = self.path.stat().st_mtime_ns
+    except OSError:
+      stamp = None
+    if stamp == self._stamp:
+      return
+    self._stamp = stamp
+    try:
+      data = json.loads(self.path.read_text(encoding="utf-8"))
+      self._data = data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+      self._data = {}
+
+  @property
+  def root(self) -> Path:
+    self._load()
+    return Path(self._data["root"]) if isinstance(self._data.get("root"), str) and self._data["root"] else self.default_root
+
+  @property
+  def limit_gb(self) -> float:
+    self._load()
+    try:
+      return max(0.0, float(self._data.get("limit_gb", 0) or 0))
+    except (TypeError, ValueError):
+      return 0.0
+
+  def limit_bytes(self) -> int:
+    return int(self.limit_gb * GB)
+
+  def update(self, **values) -> None:
+    self._load()
+    data = {**self._data, **values}
+    self.path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = self.path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    os.replace(tmp, self.path)
+    self._stamp = None
+    self._load()
+
+
 def make_handler(store: Store, state: State, key: str, log):
   class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -112,7 +168,7 @@ def make_handler(store: Store, state: State, key: str, log):
         self.close_connection = True
         body = {"error": e.message}
         if e.status == 503:
-          body = {"paused": True}
+          body = {"paused": True, "reason": "limit" if e.message == "limit" else "user"}
         self._send(e.status, body)
       except (ValueError, KeyError, TypeError):
         self.close_connection = True
@@ -127,7 +183,10 @@ def make_handler(store: Store, state: State, key: str, log):
         if urlparse(self.path).path != "/v1/ping":
           raise ProtocolError(404, "not found")
         self._check(allow_when_paused=True)
-        self._send(200, {"ok": True, "v": VERSION, "paused": state.paused, "free": store.free_bytes()})
+        hit = store.limit_hit()
+        self._send(200, {"ok": True, "v": VERSION, "paused": state.paused or hit,
+                         "reason": "user" if state.paused else ("limit" if hit else ""),
+                         "free": store.free_bytes(), "used": store.used_bytes(), "limit": store.limit()})
       self._dispatch(run)
 
     def do_POST(self):
@@ -182,8 +241,8 @@ def tailscale_ip() -> str:
 
 
 def serve(root: Path, bind: str, port: int, state: State, key: str = "", log=print, min_free: int = 2 * 1024**3,
-          abandon_grace_s: float = 600.0):
-  store = Store(root, min_free=min_free, abandon_grace_s=abandon_grace_s)
+          abandon_grace_s: float = 600.0, limit_bytes=lambda: 0):
+  store = Store(root, min_free=min_free, abandon_grace_s=abandon_grace_s, limit_bytes=limit_bytes)
   server = ThreadingHTTPServer((bind, port), make_handler(store, state, key, log))
   server.daemon_threads = True
   return server, store
@@ -191,19 +250,6 @@ def serve(root: Path, bind: str, port: int, state: State, key: str = "", log=pri
 
 # ---- tray icon -----------------------------------------------------------------------------------------------------
 DEFAULT_ROOT = Path.home() / "c3xl_drives" / "from_device"
-
-
-def load_root(cdir: Path) -> Path:
-  try:
-    return Path(json.loads((cdir / "config.json").read_text(encoding="utf-8"))["root"])
-  except (OSError, ValueError, KeyError, TypeError):
-    return DEFAULT_ROOT
-
-
-def save_root(cdir: Path, root: Path) -> None:
-  tmp = cdir / "config.json.tmp"
-  tmp.write_text(json.dumps({"root": str(root)}, indent=1), encoding="utf-8")
-  os.replace(tmp, cdir / "config.json")
 
 
 def ask_folder_and_move(current: Path):
@@ -217,7 +263,18 @@ def ask_folder_and_move(current: Path):
     return None
 
 
-def run_tray(server, store: Store, state: State, root: Path, bind: str, port: int, cdir: Path) -> bool:
+def ask_limit(current_gb: float):
+  """The size-limit question in its own process. Returns the new limit in GB (0 = none), or None when cancelled."""
+  helper = Path(__file__).resolve().parent / "limit_dialog.py"
+  out = subprocess.run([sys.executable, str(helper), str(current_gb)], capture_output=True, text=True, timeout=600)
+  try:
+    value = json.loads(out.stdout.strip().splitlines()[-1])
+    return None if value is None else max(0.0, float(value))
+  except (ValueError, IndexError, TypeError):
+    return None
+
+
+def run_tray(server, store: Store, state: State, root: Path, bind: str, port: int, cfg: Config) -> bool:
   try:
     import pystray
     from PIL import Image, ImageDraw
@@ -229,16 +286,27 @@ def run_tray(server, store: Store, state: State, root: Path, bind: str, port: in
     ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=color)
     return img
 
-  colors = {"idle": (46, 160, 67, 255), "receiving": (47, 129, 247, 255), "paused": (219, 137, 18, 255)}
+  colors = {"idle": (46, 160, 67, 255), "receiving": (47, 129, 247, 255), "paused": (219, 137, 18, 255),
+            "limit": (201, 34, 49, 255)}
 
   def status() -> str:
     if state.paused:
       return "paused"
+    if store.limit_hit():
+      return "limit"
     return "receiving" if time.time() - store.last_activity < 15 else "idle"
+
+  def gb(n: float) -> str:
+    return f"{n / GB:.1f} GB"
+
+  def usage() -> str:
+    lim = store.limit()
+    return f"Drives folder: {gb(store.used_bytes())}" + (f" of {gb(lim)} limit" if lim else " (no size limit)")
 
   def label() -> str:
     s = store.stats()
-    return f"C3XL receiver: {status()}, {s['complete_files']} files received, {s['partial_files']} in progress"
+    word = {"limit": "paused, folder size limit reached"}.get(status(), status())
+    return f"C3XL receiver: {word}, {s['complete_files']} files received, {s['partial_files']} in progress. {usage()}"
 
   def toggle(icon, item):
     state.set_paused(not state.paused)
@@ -269,11 +337,18 @@ def run_tray(server, store: Store, state: State, root: Path, bind: str, port: in
             moved, skipped = move_drives(old, new)
             print(f"moved {moved} drive entries from {old} to {new}; skipped (already there): {skipped}")
           store.set_root(new)
-          save_root(cdir, new)
+          cfg.update(root=str(new))
           print(f"drives folder is now {new}")
     finally:
       state.set_paused(was_paused)
       refresh(icon)
+
+  def set_limit(icon, item):
+    value = ask_limit(round(cfg.limit_gb, 2))
+    if value is not None:
+      cfg.update(limit_gb=value)
+      print(f"drives folder size limit is now {'none' if not value else f'{value} GB'}")
+    refresh(icon)
 
   def quit_(icon, item):
     icon.stop()
@@ -284,6 +359,8 @@ def run_tray(server, store: Store, state: State, root: Path, bind: str, port: in
     pystray.MenuItem(lambda item: "Resume receiving" if state.paused else "Pause receiving", toggle, default=True),
     pystray.MenuItem("Open drives folder", open_folder),
     pystray.MenuItem("Change drives folder...", change_folder),
+    pystray.MenuItem(lambda item: usage(), None, enabled=False),
+    pystray.MenuItem("Set folder size limit...", set_limit),
     pystray.MenuItem(lambda item: f"Listening on {bind}:{port}", None, enabled=False),
     pystray.MenuItem("Quit", quit_),
   )
@@ -311,6 +388,7 @@ def main() -> int:
   ap.add_argument("--no-tray", action="store_true")
   ap.add_argument("--allow-any", action="store_true", help="allow listening on all interfaces (not recommended)")
   ap.add_argument("--min-free-gb", type=float, default=2.0)
+  ap.add_argument("--limit-gb", type=float, default=None, help="max size of the drives folder in GB (0 = none); default: config.json")
   ap.add_argument("--abandon-grace-s", type=float, default=600.0, help="age of partial files of vanished drives before they are removed")
   args = ap.parse_args()
 
@@ -329,11 +407,14 @@ def main() -> int:
     print("Refusing to listen on all interfaces; use the Tailscale address (or --allow-any).", file=sys.stderr)
     return 2
 
-  root = Path(args.root) if args.root else load_root(cdir)
-  server, store = serve(root, bind, args.port, state, key, min_free=int(args.min_free_gb * 1024**3),
-                        abandon_grace_s=args.abandon_grace_s)
-  print(f"C3XL receiver on {bind}:{args.port} -> {root} (paused: {state.paused}, key: {'yes' if key else 'no'})")
-  if not args.no_tray and run_tray(server, store, state, root, bind, args.port, cdir):
+  cfg = Config(cdir / "config.json", DEFAULT_ROOT)
+  root = Path(args.root) if args.root else cfg.root
+  limit_bytes = (lambda: int(args.limit_gb * GB)) if args.limit_gb is not None else cfg.limit_bytes
+  server, store = serve(root, bind, args.port, state, key, min_free=int(args.min_free_gb * GB),
+                        abandon_grace_s=args.abandon_grace_s, limit_bytes=limit_bytes)
+  limit_text = f"size limit {limit_bytes() / GB:.1f} GB" if limit_bytes() else "no size limit"
+  print(f"C3XL receiver on {bind}:{args.port} -> {root} (paused: {state.paused}, key: {'yes' if key else 'no'}, {limit_text})")
+  if not args.no_tray and run_tray(server, store, state, root, bind, args.port, cfg):
     return 0
   if not args.no_tray:
     print("pystray/pillow not installed: running without the tray icon (pip install pystray pillow)")

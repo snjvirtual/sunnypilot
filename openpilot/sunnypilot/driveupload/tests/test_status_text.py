@@ -13,7 +13,7 @@ def s(state, **kw):
 
 def test_every_daemon_state_has_a_word_and_colour():
   from openpilot.sunnypilot.driveupload.uploader import DriveUploader  # noqa: F401
-  for state in ("not_configured", "idle", "uploaded", "uploading", "waiting_pc", "paused", "pc_full", "auth_error", "stopped"):
+  for state in ("not_configured", "idle", "uploaded", "uploading", "waiting_pc", "paused", "pc_full", "pc_limit", "auth_error", "stopped"):
     word, color = st.sidebar(s(state), NOW)
     assert word and color in ("good", "progress", "warning", "danger", "disabled")
   assert st.sidebar(s("paused"), NOW) == ("PAUSED", "warning")
@@ -47,5 +47,5 @@ def test_daemon_states_are_all_known():
   import re
   from pathlib import Path
   src = (Path(st.__file__).parent / "uploader.py").read_text() + (Path(st.__file__).parent / "driveuploadd.py").read_text()
-  written = set(re.findall(r'write_status\(\s*"(\w+)"', src)) | set(re.findall(r'"(waiting_pc|paused|pc_full|auth_error|stopped)"', src))
+  written = set(re.findall(r'write_status\(\s*"(\w+)"', src)) | set(re.findall(r'"(waiting_pc|paused|pc_full|pc_limit|auth_error|stopped)"', src))
   assert written <= set(st.STATES), written - set(st.STATES)

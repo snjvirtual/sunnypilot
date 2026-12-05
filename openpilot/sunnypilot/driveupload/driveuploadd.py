@@ -24,7 +24,7 @@ KEY_FILE = EXTRA / "DriveUploadKey"
 STATUS_FILE = EXTRA / "DriveUpload.json"
 ONROAD_RATE_BPS = 400_000.0  # while driving: about 3 Mbit/s at most, the rest of the link stays free
 
-WAIT_S = {"idle": 60, "uploaded": 20, "waiting_pc": 60, "paused": 120, "pc_full": 600, "auth_error": 600, "stopped": 30}
+WAIT_S = {"idle": 60, "uploaded": 20, "waiting_pc": 60, "paused": 120, "pc_full": 600, "pc_limit": 300, "auth_error": 600, "stopped": 30}
 
 
 def read_text(path: Path) -> str:

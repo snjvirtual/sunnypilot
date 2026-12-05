@@ -18,6 +18,8 @@ from pathlib import Path
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 MAX_CHUNK = 16 * 1024 * 1024
 ABANDON_GRACE_S = 600
+LIMIT_ROOM = 1 << 20  # "at the limit" for the status shown to the device: less than this much room left
+RESCAN_S = 300.0  # the folder size is tracked as files arrive and re-measured from disk this often
 PART = ".part"
 MANIFEST = ".part.json"
 
@@ -47,8 +49,13 @@ def sha256_file(path: Path) -> str:
 
 
 class Store:
-  def __init__(self, root: Path, min_free: int = 2 * 1024**3, abandon_grace_s: float = ABANDON_GRACE_S):
+  def __init__(self, root: Path, min_free: int = 2 * 1024**3, abandon_grace_s: float = ABANDON_GRACE_S,
+               limit_bytes=lambda: 0):
     self.root = Path(root)
+    self.limit_bytes = limit_bytes  # callable: max size of the whole drives folder in bytes, 0 = no limit
+    self._used = None
+    self._scanned = 0.0
+    self._size_lock = threading.Lock()
     self.min_free = min_free
     self.abandon_grace_s = abandon_grace_s
     self.root.mkdir(parents=True, exist_ok=True)
@@ -61,6 +68,46 @@ class Store:
   def set_root(self, new_root: Path) -> None:
     self.root = Path(new_root)
     self.root.mkdir(parents=True, exist_ok=True)
+    self.forget_size()
+
+  # ---- folder size limit ------------------------------------------------------------------------------------------
+  def _scan(self) -> int:
+    total = 0
+    for dirpath, _dirs, files in os.walk(self.root):
+      for name in files:
+        try:
+          total += os.stat(os.path.join(dirpath, name)).st_size
+        except OSError:
+          pass
+    return total
+
+  def used_bytes(self) -> int:
+    """Everything in the drives folder (complete files, partial files at their full size, whatever else is there)."""
+    with self._size_lock:
+      if self._used is None or time.monotonic() - self._scanned > RESCAN_S:
+        self._used = self._scan()
+        self._scanned = time.monotonic()
+      return self._used
+
+  def forget_size(self) -> None:
+    with self._size_lock:
+      self._used = None
+
+  def _grow(self, n: int) -> None:
+    with self._size_lock:
+      if self._used is not None:
+        self._used += n
+
+  def limit(self) -> int:
+    try:
+      return max(0, int(self.limit_bytes() or 0))
+    except (TypeError, ValueError):
+      return 0
+
+  def limit_hit(self) -> bool:
+    """True when (almost) no room is left: receiving pauses by itself, and resumes when the limit is raised or space is freed."""
+    lim = self.limit()
+    return lim > 0 and self.used_bytes() + min(LIMIT_ROOM, lim // 50) > lim
 
   def _lock(self, rel: str) -> threading.Lock:
     with self._guard:
@@ -126,13 +173,23 @@ class Store:
     with self._lock(rel):
       m = self._read_manifest(manifest, size, chunk)
       new_file = not part.is_file() or not m["done"]
+      lim = self.limit()
+      if lim:
+        used = self.used_bytes()
+        if used >= lim or (new_file and not part.is_file() and used + size > lim):
+          raise ProtocolError(503, "limit")  # the drives folder would pass its size limit: pause, never go over
       if new_file and self.free_bytes() - size < self.min_free:
         raise ProtocolError(507, "not enough free space on the PC")
       part.parent.mkdir(parents=True, exist_ok=True)
       if not part.is_file() or not m["done"]:
         m = {"size": size, "chunk": chunk, "done": {}}  # a manifest and a data file that don't match: start over
+        existed = part.is_file()
         with open(part, "wb") as f:
           f.truncate(size)
+        if existed:
+          self.forget_size()
+        else:
+          self._grow(size)
       with open(part, "r+b") as f:
         f.seek(index * chunk)
         f.write(data)
@@ -156,8 +213,12 @@ class Store:
       if sha256_file(part) != sha_hex.lower():
         part.unlink(missing_ok=True)
         manifest.unlink(missing_ok=True)
+        self.forget_size()
         return False
+      replaced = final.exists()
       os.replace(part, final)
+      if replaced:
+        self.forget_size()
       manifest.unlink(missing_ok=True)
       self.last_activity = time.time()
       return True
@@ -184,6 +245,8 @@ class Store:
         d.rmdir()  # only when nothing is left
       except OSError:
         pass
+    if removed:
+      self.forget_size()
     return removed
 
   def stats(self) -> dict:
@@ -195,7 +258,8 @@ class Store:
         partial += 1
       elif not f.name.endswith(MANIFEST):
         complete += 1
-    return {"complete_files": complete, "partial_files": partial, "received_bytes": self.received_bytes}
+    return {"complete_files": complete, "partial_files": partial, "received_bytes": self.received_bytes,
+            "used_bytes": self.used_bytes(), "limit_bytes": self.limit()}
 
 
 def move_drives(old: Path, new: Path) -> tuple[int, list[str]]:

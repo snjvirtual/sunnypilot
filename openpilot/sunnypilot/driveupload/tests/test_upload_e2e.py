@@ -31,12 +31,13 @@ def make_file(path: Path, size: int, seed: int = 1, age: float = 60.0) -> bytes:
 
 
 class Env:
-  def __init__(self, tmp_path, key="", min_free=0):
+  def __init__(self, tmp_path, key="", min_free=0, limit=lambda: 0):
     self.dev = tmp_path / "device"
     self.pc = tmp_path / "pc"
     self.dev.mkdir()
     self.state = receiver.State(tmp_path / "state.json")
-    self.server, self.store = receiver.serve(self.pc, "127.0.0.1", 0, self.state, key, log=lambda m: None, min_free=min_free)
+    self.server, self.store = receiver.serve(self.pc, "127.0.0.1", 0, self.state, key, log=lambda m: None, min_free=min_free,
+                                         limit_bytes=limit)
     threading.Thread(target=self.server.serve_forever, daemon=True).start()
     self.port = self.server.server_address[1]
     self.key = key

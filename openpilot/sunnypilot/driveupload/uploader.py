@@ -50,6 +50,12 @@ def sha256_of(path: Path) -> str:
   return h.hexdigest()
 
 
+def state_of(e: UploadError) -> str:
+  if e.kind == "paused" and e.detail == "limit":
+    return "pc_limit"
+  return {"unreachable": "waiting_pc", "paused": "paused", "auth": "auth_error", "full": "pc_full"}.get(e.kind, "waiting_pc")
+
+
 class DriveUploader:
   def __init__(self, client: Client, root: str | Path, status_path: str | Path | None = None,
                allowed: Callable[[], bool] = lambda: True, rate: Callable[[], float | None] = lambda: None,
@@ -148,10 +154,14 @@ class DriveUploader:
   def step(self) -> str:
     """One pass over everything pending. Returns: idle, uploaded, waiting_pc, paused, pc_full, auth_error, stopped."""
     try:
-      self.client.ping()
+      info = self.client.ping()
     except UploadError as e:
-      state = {"unreachable": "waiting_pc", "paused": "paused", "auth": "auth_error", "full": "pc_full"}.get(e.kind, "waiting_pc")
+      state = state_of(e)
       self.write_status(state, error=str(e))
+      return state
+    if info.get("paused"):  # the tray switch or the folder size limit: don't even read the files
+      state = "pc_limit" if info.get("reason") == "limit" else "paused"
+      self.write_status(state, used_bytes=info.get("used"), limit_bytes=info.get("limit"))
       return state
     segments = listdir_by_creation(self.root)
     try:
@@ -175,7 +185,7 @@ class DriveUploader:
         left = max(0, left - path.stat().st_size) if path.exists() else left
         self.write_status("uploading", pending_files=len(todo) - n - 1, pending_bytes=left)
     except UploadError as e:
-      state = {"unreachable": "waiting_pc", "paused": "paused", "auth": "auth_error", "full": "pc_full"}.get(e.kind, "waiting_pc")
+      state = state_of(e)
       self.write_status(state, error=str(e))
       return state
     self.write_status("uploaded", pending_files=len(self.pending(listdir_by_creation(self.root))))

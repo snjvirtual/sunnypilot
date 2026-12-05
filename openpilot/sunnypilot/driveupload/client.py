@@ -15,6 +15,7 @@ class UploadError(Exception):
   def __init__(self, kind: str, message: str = ""):
     super().__init__(f"{kind}: {message}" if message else kind)
     self.kind = kind
+    self.detail = message  # for paused: "user" (tray switch) or "limit" (the PC's drives folder reached its size limit)
 
 
 class Client:
@@ -47,7 +48,11 @@ class Client:
       except ValueError:
         raise UploadError("bad", "not json") from None
     if code == 503:
-      raise UploadError("paused")
+      try:
+        reason = str(r.json().get("reason", "user"))
+      except (ValueError, AttributeError):
+        reason = "user"
+      raise UploadError("paused", reason)
     if code == 401:
       raise UploadError("auth", "the PC refused the pairing key")
     if code == 507:
