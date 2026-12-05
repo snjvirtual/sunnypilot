@@ -55,3 +55,31 @@ def test_process_is_registered_for_c3xl_only():
   import inspect
   src = inspect.getsource(pc)
   assert '"driveuploadd"' in src and "drive_upload_ok, enabled=C3XL" in src
+
+
+class CPStub:
+  def __init__(self, notCar=False):
+    self.notCar = notCar
+
+
+def test_logging_starts_with_comma_on_the_c3xl_even_parked(monkeypatch):
+  monkeypatch.setattr(pc, "C3XL", True)
+  assert pc.logging(False, P(DisableLogging=False), CPStub())  # parked, car off: still logging
+  assert pc.logging(True, P(DisableLogging=False), CPStub())
+  assert not pc.logging(False, P(DisableLogging=True), CPStub(notCar=True))  # the existing DisableLogging switch still wins
+  assert pc.started_or_c3xl(False, P(), CPStub()) and pc.started_or_c3xl(True, P(), CPStub())
+
+
+def test_logging_elsewhere_is_unchanged(monkeypatch):
+  monkeypatch.setattr(pc, "C3XL", False)
+  assert not pc.logging(False, P(DisableLogging=False), CPStub())
+  assert pc.logging(True, P(DisableLogging=False), CPStub())
+  assert not pc.started_or_c3xl(False, P(), CPStub())
+
+
+def test_cameras_and_encoders_stay_onroad_only():
+  """Parked logging is data only: camerad/encoderd (heat, power) still run only when the car is on."""
+  import inspect
+  src = inspect.getsource(pc)
+  assert '["./encoderd"], only_onroad' in src
+  assert '["./camerad"], or_(driverview, livestream)' in src

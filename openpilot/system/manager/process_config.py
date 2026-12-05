@@ -28,7 +28,12 @@ def iscar(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def logging(started: bool, params: Params, CP: car.CarParams) -> bool:
   run = (not CP.notCar) or not params.get_bool("DisableLogging")
-  return started and run
+  # snjvirtual C3XL: log from the moment comma starts, parked too (loggerd rotates segments on a timer without cameras)
+  return (started or C3XL) and run
+
+def started_or_c3xl(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """C3XL: the system-side logs (process stats, journal) run all the time, so a parked log has them too."""
+  return started or C3XL
 
 def ublox_available() -> bool:
   return os.path.exists('/dev/ttyHS0') and not os.path.exists('/persist/comma/use-quectel-gps')
@@ -129,8 +134,8 @@ procs = [
 
   NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(driverview, livestream), enabled=not WEBCAM),
   PythonProcess("webcamerad", "openpilot.system.camerad.webcam.camerad", driverview, enabled=WEBCAM),
-  PythonProcess("proclogd", "openpilot.system.proclogd", only_onroad, enabled=platform.system() != "Darwin"),
-  PythonProcess("journald", "openpilot.system.journald", only_onroad, platform.system() != "Darwin"),
+  PythonProcess("proclogd", "openpilot.system.proclogd", started_or_c3xl, enabled=platform.system() != "Darwin"),
+  PythonProcess("journald", "openpilot.system.journald", started_or_c3xl, platform.system() != "Darwin"),
   PythonProcess("micd", "openpilot.system.micd", iscar, enabled=not C3XL),
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
