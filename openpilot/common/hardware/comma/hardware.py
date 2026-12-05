@@ -265,7 +265,10 @@ class HardwareComma(HardwareBase):
     return self.get_modem_state().get('temperatures', [])
 
   def get_current_power_draw(self):
-    return (self.read_param_file(f"{hwmon('ina231')}/power1_input", int) / 1e6)
+    from openpilot.sunnypilot.c3xl.power_sensor import sane_power_draw  # snjvirtual: the C3XL's INA231 power register is mis-scaled
+    hw = hwmon('ina231')
+    return sane_power_draw(self.read_param_file(f"{hw}/power1_input", int), self.read_param_file(f"{hw}/in1_input", int),
+                           self.read_param_file(f"{hw}/curr1_input", int))
 
   def get_som_power_draw(self):
     return (self.read_param_file("/sys/class/power_supply/bms/voltage_now", int) * self.read_param_file("/sys/class/power_supply/bms/current_now", int) / 1e12)
