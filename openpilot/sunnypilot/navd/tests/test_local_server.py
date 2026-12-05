@@ -311,3 +311,18 @@ def test_tailscale_switch_and_key_from_the_page(monkeypatch, tmp_path):
     assert _post(port, "/api/tailscale", {"enabled": True})[0] == 403  # needs a login
   finally:
     server.shutdown()
+
+
+def test_a_places_own_coordinates_beat_a_viewport_centre_from_an_earlier_redirect():
+  from openpilot.sunnypilot.navd import local_server as ls
+  first = "https://www.google.com/maps/@25.0294,121.5205,15z?entry=tts"  # only the map's viewport
+  last = "https://www.google.com/maps/place/Some+Place/@25.0300,121.5210,17z/data=!3m1!4b1!4m6!3m5!8m2!3d25.2000!4d121.7000"
+  assert ls.best_coordinates([first, last]) == (25.2, 121.7)  # the place, not the viewport of the first hop
+  assert ls.best_coordinates([last, first]) == (25.2, 121.7)
+  # nothing but viewports: the first one is used as before
+  assert ls.best_coordinates([first]) == (25.0294, 121.5205)
+  # the place's coordinates only in the landing page's HTML
+  assert ls.best_coordinates([first], page_text='..."!3d24.1!4d120.6"...') == (24.1, 120.6)
+  # an explicit destination in a query wins over everything
+  assert ls.best_coordinates([first, "https://www.google.com/maps?daddr=23.5,121.0"]) == (23.5, 121.0)
+  assert ls.best_coordinates([], "") is None

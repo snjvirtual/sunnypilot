@@ -114,6 +114,30 @@ def coords_from_page(text: str) -> tuple[float, float] | None:
   return None
 
 
+def best_coordinates(urls: list[str], page_text: str = "") -> tuple[float, float] | None:
+  """The most reliable coordinates among every URL a short link went through and the page it landed on. A place's own coordinates
+  (!3d..!4d.., or an explicit destination in a query) beat the map's viewport centre (@lat,lon, center=) from ANY step, so an early
+  redirect that only carries the viewport can't win over a later one that has the place."""
+  urls = [u for u in urls if u]
+  for u in urls:  # 1. an explicit point in a query, or the place's own coordinates
+    parsed = urllib.parse.urlparse(urllib.parse.unquote(u))
+    for key in _QUERY_KEYS:
+      for value in urllib.parse.parse_qs(parsed.query).get(key, []):
+        if _pair(value):
+          return _pair(value)
+    m = _BANG.search(urllib.parse.unquote(u))
+    if m and _valid(float(m.group(1)), float(m.group(2))):
+      return float(m.group(1)), float(m.group(2))
+  m = _BANG.search(page_text)
+  if m and _valid(float(m.group(1)), float(m.group(2))):
+    return float(m.group(1)), float(m.group(2))
+  for u in urls:  # 2. the viewport centre or a coordinate in the path
+    found = coords_from_url(u)
+    if found:
+      return found
+  return coords_from_page(page_text)
+
+
 def resolve_short_link(url: str, timeout: float = 8.0) -> tuple[float, float] | None:
   """Follow a short link (maps.app.goo.gl/...) and read the coordinates from where it lands. Needs internet."""
   import requests
@@ -121,11 +145,8 @@ def resolve_short_link(url: str, timeout: float = 8.0) -> tuple[float, float] | 
     response = requests.get(url, timeout=timeout, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
   except requests.RequestException:
     return None
-  for hop in [r.headers.get("Location", "") for r in response.history] + [response.url]:
-    found = coords_from_url(hop) if hop else None
-    if found:
-      return found
-  return coords_from_page(response.text[:500_000])
+  hops = [r.headers.get("Location", "") for r in response.history] + [response.url]
+  return best_coordinates(hops, response.text[:500_000])
 
 
 def parse_location(text: str, resolver=resolve_short_link) -> tuple[float, float] | None:
