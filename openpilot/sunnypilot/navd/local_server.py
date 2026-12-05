@@ -114,39 +114,99 @@ def coords_from_page(text: str) -> tuple[float, float] | None:
   return None
 
 
-def best_coordinates(urls: list[str], page_text: str = "") -> tuple[float, float] | None:
-  """The most reliable coordinates among every URL a short link went through and the page it landed on. A place's own coordinates
-  (!3d..!4d.., or an explicit destination in a query) beat the map's viewport centre (@lat,lon, center=) from ANY step, so an early
-  redirect that only carries the viewport can't win over a later one that has the place."""
+def exact_coordinates(urls: list[str], page_text: str = "") -> tuple[float, float] | None:
+  """A place's own coordinates (!3d..!4d.., or an explicit point in a query) from any URL of the chain or the landing page."""
   urls = [u for u in urls if u]
-  for u in urls:  # 1. an explicit point in a query, or the place's own coordinates
-    parsed = urllib.parse.urlparse(urllib.parse.unquote(u))
+  for u in urls:
+    unquoted = urllib.parse.unquote(u)
     for key in _QUERY_KEYS:
-      for value in urllib.parse.parse_qs(parsed.query).get(key, []):
+      for value in urllib.parse.parse_qs(urllib.parse.urlparse(unquoted).query).get(key, []):
         if _pair(value):
           return _pair(value)
-    m = _BANG.search(urllib.parse.unquote(u))
+    m = _BANG.search(unquoted)
     if m and _valid(float(m.group(1)), float(m.group(2))):
       return float(m.group(1)), float(m.group(2))
   m = _BANG.search(page_text)
   if m and _valid(float(m.group(1)), float(m.group(2))):
     return float(m.group(1)), float(m.group(2))
-  for u in urls:  # 2. the viewport centre or a coordinate in the path
+  return None
+
+
+def best_coordinates(urls: list[str], page_text: str = "") -> tuple[float, float] | None:
+  """The most reliable coordinates among every URL a short link went through and the page it landed on. A place's own coordinates
+  beat the map's viewport centre (@lat,lon, center=) from ANY step, so an early redirect that only carries the viewport can't win
+  over a later one that has the place."""
+  found = exact_coordinates(urls, page_text)
+  if found:
+    return found
+  for u in [u for u in urls if u]:  # the viewport centre or a coordinate in the path
     found = coords_from_url(u)
     if found:
       return found
   return coords_from_page(page_text)
 
 
-def resolve_short_link(url: str, timeout: float = 8.0) -> tuple[float, float] | None:
-  """Follow a short link (maps.app.goo.gl/...) and read the coordinates from where it lands. Needs internet."""
+def address_text(urls: list[str]) -> str | None:
+  """The destination as TEXT in a Maps directions link (daddr=...), e.g. '2 之 8, No. 95, Zhongzheng Rd, Bade District, Taoyuan City'
+  (the longest one when several steps of the redirect chain carry it)."""
+  found = []
+  for u in urls:
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
+    for key in ("daddr", "destination"):
+      for value in query.get(key, []):
+        if value.strip() and _pair(value) is None:
+          found.append(value.strip()[:200])
+  return max(found, key=len) if found else None
+
+
+def distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+  dy = (a[0] - b[0]) * 111_320
+  dx = (a[1] - b[1]) * 111_320 * math.cos(math.radians((a[0] + b[0]) / 2))
+  return math.hypot(dx, dy)
+
+
+GEOCODE_MAX_FROM_VIEW_M = 3000.0  # an address match further than this from the map's own view is a different place of the same name
+
+
+def geocode_address(text: str, near: tuple[float, float] | None, token: str, get=None, timeout: float = 6.0):
+  """Mapbox Geocoding for an address, biased toward `near` (lat, lon): 'Zhongzheng Rd' alone is also a district of Taipei."""
+  if not token or not text:
+    return None
+  if get is None:
+    import requests
+    get = requests.get
+  params = {"access_token": token, "limit": "1"}
+  if near is not None:
+    params["proximity"] = f"{near[1]:.5f},{near[0]:.5f}"
+  try:
+    response = get(f"https://api.mapbox.com/geocoding/v5/mapbox.places/{urllib.parse.quote(text, safe='')}.json", params=params, timeout=timeout)
+    center = response.json()["features"][0]["center"]
+    point = (float(center[1]), float(center[0]))
+  except Exception:  # any failure: the caller keeps what it had; the error text could hold the token, so none is logged
+    return None
+  return point if _valid(*point) else None
+
+
+def resolve_short_link(url: str, timeout: float = 8.0, token: str = "", get=None, geocode=geocode_address) -> tuple[float, float] | None:
+  """Follow a short link (maps.app.goo.gl/...) and read the coordinates from where it lands. Needs internet. A directions link with
+  only a text address is looked up with Mapbox (token) near the map's view; without exact coordinates the view centre is the fallback."""
   import requests
   try:
-    response = requests.get(url, timeout=timeout, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
+    response = (get or requests.get)(url, timeout=timeout, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
   except requests.RequestException:
     return None
   hops = [r.headers.get("Location", "") for r in response.history] + [response.url]
-  return best_coordinates(hops, response.text[:500_000])
+  page = response.text[:500_000]
+  exact = exact_coordinates(hops, page)
+  if exact:
+    return exact
+  view = best_coordinates(hops, page)
+  text = address_text(hops)
+  if text and token:
+    point = geocode(text, view, token, get)
+    if point and (view is None or distance_m(point, view) <= GEOCODE_MAX_FROM_VIEW_M):
+      return point
+  return view
 
 
 def parse_location(text: str, resolver=resolve_short_link) -> tuple[float, float] | None:
@@ -463,6 +523,24 @@ def check_mapbox_token(token: str, timeout: float = 8.0) -> tuple[bool | None, s
   return None, f"Mapbox answered {resp.status_code}"
 
 
+def rounded(destination) -> str:
+  if not isinstance(destination, dict) or "latitude" not in destination:
+    return "none"
+  stops = len(destination.get("waypoints") or [])
+  return f"{destination['latitude']:.4f},{destination['longitude']:.4f}" + (f" +{stops} stops" if stops else "")
+
+
+def log_destination_change(source: str, client: str, old, new) -> str:
+  """One log line (positions rounded, never a link or key): where the destination came from and what it replaced."""
+  line = f"nav_local: destination {rounded(new)} set by {source} from {client or '?'} (was {rounded(old)})"
+  try:
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.warning(line)
+  except Exception:
+    pass
+  return line
+
+
 def describe(destination) -> str:
   if not isinstance(destination, dict):
     return "No destination set."
@@ -526,8 +604,20 @@ class Handler(BaseHTTPRequestHandler):
     return [{"slug": slug, "name": p.get("name", slug), "summary": describe(p.get("destination"))}
             for slug, p in sorted(self.store.places.items(), key=lambda kv: kv[1].get("name", kv[0]).lower())]
 
-  def _set_destination(self, destination: dict) -> None:
+  def _resolver(self):
+    """The short-link resolver with the saved Mapbox token (for the address lookup of directions links)."""
+    token = get_mapbox_token(self.params) or ""
+    return lambda url: resolve_short_link(url, token=token)
+
+  def _set_destination(self, destination: dict, source: str = "page") -> None:
+    """Saves the destination and says in the log (rlog included) who set it and what it replaced: on a test drive the destination
+    changed mid-drive and nothing recorded why."""
+    try:
+      old = self.params.get(DESTINATION_PARAM)
+    except Exception:
+      old = None
     self.params.put(DESTINATION_PARAM, destination, block=True)
+    log_destination_change(source, self.client_address[0] if self.client_address else "", old, destination)
 
   def do_GET(self):
     url = urllib.parse.urlparse(self.path)
@@ -547,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
         self._html(404, GO_PAGE.replace("__NAME__", "C3XL").replace("__TITLE__", "Unknown place")
                    .replace("__TEXT__", "This place was deleted on the device."))
         return
-      self._set_destination(place["destination"])
+      self._set_destination(place["destination"], f"shortcut link, saved place {place.get('name', slug)!r}")
       name = html.escape(place.get("name", slug))
       self._html(200, GO_PAGE.replace("__NAME__", name).replace("__TITLE__", f"Navigating to {name}")
                  .replace("__TEXT__", html.escape(describe(place["destination"]))))
@@ -602,13 +692,14 @@ class Handler(BaseHTTPRequestHandler):
                  cookie)
 
     if path == "/api/destination":
-      destination, error = parse_route(str(data.get("text", "")))
+      destination, error = parse_route(str(data.get("text", "")), self._resolver())
       if destination is None:
         self._json(400, {"success": 0, "error": error}, cookie)
         return
-      self._set_destination(destination)
+      self._set_destination(destination, "page text/link")
       reply("Destination sent to the car")
     elif path == "/api/clear":
+      log_destination_change("page: clear", self.client_address[0] if self.client_address else "", self.params.get(DESTINATION_PARAM), None)
       self.params.remove(DESTINATION_PARAM)
       reply("Destination cleared")
     elif path == "/api/token":
@@ -694,7 +785,7 @@ class Handler(BaseHTTPRequestHandler):
       if not slugify(name):
         self._json(400, {"success": 0, "error": "Give the place a name (letters or digits)"}, cookie)
         return
-      destination, error = parse_route(str(data.get("text", "")))
+      destination, error = parse_route(str(data.get("text", "")), self._resolver())
       if destination is None:
         self._json(400, {"success": 0, "error": error}, cookie)
         return
@@ -712,7 +803,7 @@ class Handler(BaseHTTPRequestHandler):
       if place is None:
         self._json(404, {"success": 0, "error": "Unknown place"}, cookie)
         return
-      self._set_destination(place["destination"])
+      self._set_destination(place["destination"], f"saved place {place.get('name')!r} (page button)")
       reply(f"Navigating to {place.get('name')}")
     elif path == "/api/shortcut_reset":
       self.store.reset_key()

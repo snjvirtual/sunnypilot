@@ -326,3 +326,91 @@ def test_a_places_own_coordinates_beat_a_viewport_centre_from_an_earlier_redirec
   # an explicit destination in a query wins over everything
   assert ls.best_coordinates([first, "https://www.google.com/maps?daddr=23.5,121.0"]) == (23.5, 121.0)
   assert ls.best_coordinates([], "") is None
+
+
+def test_every_destination_change_is_logged_with_its_source_and_what_it_replaced():
+  from openpilot.sunnypilot.navd import local_server as ls
+  line = ls.log_destination_change("saved place 'Taipei' (page button)", "192.168.1.20", {"latitude": 24.9301, "longitude": 121.2819},
+                                   {"latitude": 25.0293, "longitude": 121.5206, "waypoints": [[1, 2, False]]})
+  assert "25.0293,121.5206 +1 stops" in line and "saved place 'Taipei'" in line and "was 24.9301,121.2819" in line and "192.168.1.20" in line
+  assert "none" in ls.log_destination_change("page: clear", "", {"latitude": 1.0, "longitude": 2.0}, None)
+  assert ls.rounded(None) == "none" and ls.rounded({"x": 1}) == "none"
+
+
+def test_all_ways_to_set_a_destination_log_through_one_function():
+  import inspect
+
+  from openpilot.sunnypilot.navd import local_server as ls
+  src = inspect.getsource(ls)
+  assert src.count("self.params.put(DESTINATION_PARAM") == 1  # only inside _set_destination
+  assert src.count("self._set_destination(") == 3 and "log_destination_change(source" in src
+
+
+class _Resp:
+  def __init__(self, url, history=(), text="", features=None):
+    self.url, self.history, self.text = url, list(history), text
+    self.headers = {}
+    self._features = features
+
+  def json(self):
+    return {"features": self._features}
+
+
+class _Hop:
+  def __init__(self, location):
+    self.headers = {"Location": location}
+
+
+GOOGLE_DIRECTIONS = "".join([
+  "https://maps.google.com/maps?daddr=2+%E4%B9%8B+8,+No.+95,+Zhongzheng+Rd,+Bade+District,+Taoyuan+City,+334",
+  "&saddr=24.8104505,120.9700469&dirflg=d&ftid=0x1:0x2"])
+
+
+def _link_world(geocode_center, view="24.9331712,121.2776448"):
+  """The real link's shape: two redirects to a directions page with a TEXT destination and only a viewport centre."""
+  page = f'..."center={view.split(",")[0]}%2C{view.split(",")[1]}"...'
+  chain = [_Hop(GOOGLE_DIRECTIONS.replace("/maps?", "/?")), _Hop(GOOGLE_DIRECTIONS)]
+  calls = []
+
+  def get(url, **kw):
+    calls.append((url, kw.get("params")))
+    if "geocoding" in url:
+      return _Resp(url, features=[{"center": geocode_center}] if geocode_center else [])
+    return _Resp(GOOGLE_DIRECTIONS, history=chain, text=page)
+  return get, calls
+
+
+def test_a_directions_link_with_a_text_address_is_looked_up_near_the_map_view():
+  from openpilot.sunnypilot.navd import local_server as ls
+  get, calls = _link_world([121.28297, 24.929419])  # Mapbox: lon, lat of the address
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get) == (24.929419, 121.28297)
+  geo = [c for c in calls if "geocoding" in c[0]][0]
+  assert "Zhongzheng" in __import__("urllib.parse").parse.unquote(geo[0]) and geo[1]["proximity"] == "121.27764,24.93317"  # biased to the view
+
+
+def test_without_a_token_or_when_the_lookup_fails_or_is_far_away_the_view_centre_is_kept():
+  from openpilot.sunnypilot.navd import local_server as ls
+  view = (24.9331712, 121.2776448)
+  get, _ = _link_world([121.28297, 24.929419])
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="", get=get) == view  # no token
+  get, _ = _link_world(None)
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get) == view  # no match
+  get, _ = _link_world([121.5206, 25.0293])  # same street name, but Taipei's Zhongzheng District 26 km away
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get) == view
+
+
+def test_exact_place_coordinates_never_trigger_a_lookup():
+  from openpilot.sunnypilot.navd import local_server as ls
+  place = "https://www.google.com/maps/place/X/@24.9,121.2,17z/data=!3m1!4b1!8m2!3d24.93!4d121.28"
+
+  def get(url, **kw):
+    assert "geocoding" not in url
+    return _Resp(place, history=[_Hop(place)], text="")
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get) == (24.93, 121.28)
+
+
+def test_address_text_is_only_taken_when_it_is_not_a_coordinate_pair():
+  from openpilot.sunnypilot.navd import local_server as ls
+  assert ls.address_text([GOOGLE_DIRECTIONS]).startswith("2 之 8, No. 95, Zhongzheng Rd")
+  assert ls.address_text(["https://maps.google.com/?daddr=25.03,121.52"]) is None
+  assert ls.address_text([]) is None
