@@ -28,12 +28,14 @@ import requests
 import openpilot.cereal.messaging as messaging
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.navigation.navd import RECOMPUTE_HOLD, RouteEngine
-from openpilot.selfdrive.navigation.route import local_meters
+from openpilot.selfdrive.navigation.navd import RECOMPUTE_HOLD, REROUTE_COUNTER_MIN, REROUTE_DISTANCE, RouteEngine
+from openpilot.selfdrive.navigation.route import along_path, local_meters
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
 from openpilot.sunnypilot.navd.status import write_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, param_with_waypoints, waypoints_from_param
 
+REROUTE_ACCURACY_FACTOR = 2.0  # off-route only when the car is further than this many GPS accuracies from the route
+REROUTE_MAX_DISTANCE = 150.0   # ... but never wait for more than this
 PASSED_DISTANCE = 50  # meters; at 130 km/h and 1 Hz the ego is sampled every 36 m
 GPS_SERVICES = ('gpsLocationSP', 'gpsLocationExternal', 'gpsLocation')
 GPS_MAX_AGE = 2.0  # s
@@ -112,6 +114,7 @@ class RouteEngineSP(RouteEngine):
     self.mapbox_host = MAPBOX_HOST
     self.nav_waypoints = ()  # the waypoints of the current route, (longitude, latitude, via)
     self.last_speed = 0.0
+    self.last_accuracy = 0.0
     self.status = None
 
   def set_status(self, state: str, detail: str = ""):
@@ -130,6 +133,7 @@ class RouteEngineSP(RouteEngine):
     if gps is not None:
       self.last_position, self.last_bearing = (gps.longitude, gps.latitude), gps.bearingDeg
       self.last_speed = gps.speed
+      self.last_accuracy = float(getattr(gps, "horizontalAccuracy", 0.0) or 0.0)
     route = self.route
     try:
       self.recompute_route(gps_ok=service is not None)
@@ -146,6 +150,25 @@ class RouteEngineSP(RouteEngine):
       self.set_status("routing", self.status[1])
     elif self.status is not None:
       self.set_status(*self.status)
+
+  def reroute_distance(self) -> float:
+    """How far from the route the car must be before it counts as off it: upstream's fixed 25 m, or twice the GPS's own accuracy
+    when that is worse (the first fix of a drive had 94 m, 32 m a minute later: with 25 m the route was recalculated every 15 s)."""
+    return min(REROUTE_MAX_DISTANCE, max(REROUTE_DISTANCE, REROUTE_ACCURACY_FACTOR * self.last_accuracy))
+
+  def should_recompute(self):
+    """Upstream's rule (more than the reroute distance from the current step for REROUTE_COUNTER_MIN seconds), with the distance
+    scaled to the GPS accuracy."""
+    if self.step_idx is None:
+      return True
+    assert self.route is not None and self.route_geometry is not None and self.last_position is not None
+    if self.step_idx == len(self.route) - 1:
+      return False  # last segment: assume the destination is reached
+    if along_path(self.route_geometry[self.step_idx], self.last_position)[1] > self.reroute_distance():
+      self.reroute_counter += 1
+    else:
+      self.reroute_counter = 0
+    return self.reroute_counter > REROUTE_COUNTER_MIN
 
   def recompute_route(self, gps_ok: bool):
     if self.last_position is None:

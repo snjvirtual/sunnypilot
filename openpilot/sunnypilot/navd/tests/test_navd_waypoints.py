@@ -177,3 +177,41 @@ class TestRouteEngineWaypoints(unittest.TestCase):
     self.assertEqual(engine.nav_waypoints, ())
 
 
+
+
+def test_off_route_distance_scales_with_the_gps_accuracy():
+  """A fix with 94 m accuracy made every position look 25 m off the route: reroutes every ~15 s on the first minutes of a drive."""
+  import numpy as np
+
+  from openpilot.sunnypilot.navd import navd as m
+
+  def engine(accuracy, offset_m):
+    e = m.RouteEngineSP.__new__(m.RouteEngineSP)
+    e.route = [object(), object()]
+    e.step_idx = 0
+    e.route_geometry = [np.array([[121.0, 25.0], [121.0, 25.01]]), np.array([[121.0, 25.01], [121.0, 25.02]])]
+    e.last_position = (121.0 + offset_m / 100_900.0, 25.005)  # east of the route by offset_m metres
+    e.last_accuracy = accuracy
+    e.reroute_counter = 0
+    return e
+
+  def seconds_until_reroute(e, limit=10):
+    for n in range(1, limit + 1):
+      if e.should_recompute():
+        return n
+    return None
+
+  assert seconds_until_reroute(engine(accuracy=3.0, offset_m=40)) == 4  # good GPS, really off: as upstream (after > 3 s)
+  assert seconds_until_reroute(engine(accuracy=94.0, offset_m=60)) is None  # poor fix: 60 m is within its error
+  assert seconds_until_reroute(engine(accuracy=94.0, offset_m=200)) == 4  # but a real detour still counts
+  assert engine(accuracy=0.0, offset_m=0).reroute_distance() == m.REROUTE_DISTANCE  # unknown accuracy: upstream's 25 m
+  assert engine(accuracy=1000.0, offset_m=0).reroute_distance() == m.REROUTE_MAX_DISTANCE  # capped
+  e = engine(accuracy=3.0, offset_m=10)
+  e.reroute_counter = 2
+  e.should_recompute()
+  assert e.reroute_counter == 0  # back on the route: the count restarts
+  e = engine(accuracy=3.0, offset_m=0)
+  e.step_idx = 1
+  assert e.should_recompute() is False  # last segment
+  e.step_idx = None
+  assert e.should_recompute() is True
