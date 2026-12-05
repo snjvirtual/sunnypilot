@@ -113,7 +113,7 @@ def status(tmp_path):
 def test_language_mapping(navd):
   m, _ = navd
   assert m.mapbox_language("main_zh-CHT") == "zh-Hant" and m.mapbox_language("main_en") == "en"
-  assert m.mapbox_language(None) is None
+  assert m.mapbox_language(None) == "en" and m.mapbox_language("") == "en"  # English names by default
 
 
 def test_any_gps_source_freshest_wins(navd, monkeypatch):

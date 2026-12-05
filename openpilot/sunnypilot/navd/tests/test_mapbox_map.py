@@ -49,3 +49,14 @@ def test_the_map_picture_is_sent_again_between_fetches_so_the_panel_does_not_go_
   assert pub.next_rgb(rgb, timeout=0.5) == (rgb, False)
   pub.frames.put(None)
   assert pub.next_rgb(rgb, timeout=0.5) == (None, True)
+
+
+def test_map_style_can_be_chosen_by_file_and_a_bad_value_falls_back(tmp_path):
+  from openpilot.sunnypilot.navd import mapbox_map as mm
+  f = tmp_path / "MapboxStyle"
+  assert mm.map_style(str(f)) == mm.STYLE  # no file
+  f.write_text("myuser/cl1abc2def0001xyz\n")
+  assert mm.map_style(str(f)) == "myuser/cl1abc2def0001xyz"
+  for bad in ("../../x/y", "a/b/c", "evil?x=1/s", "", "a b/c"):
+    f.write_text(bad)
+    assert mm.map_style(str(f)) == mm.STYLE

@@ -45,7 +45,7 @@ MAPBOX_LANGUAGES = {"zh-CHT": "zh-Hant", "zh-CHS": "zh-Hans", "pt-BR": "pt-BR", 
 
 def mapbox_language(setting) -> str | None:
   if not setting:
-    return None
+    return "en"  # no UI language set: ask for English names (Mapbox otherwise answers Taiwan's roads and exits in Chinese)
   code = str(setting).replace('main_', '')
   return MAPBOX_LANGUAGES.get(code, code.split('-')[0] or None)
 

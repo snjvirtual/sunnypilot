@@ -4,6 +4,7 @@ import raylib_nb as rl
 from msgq.visionipc import VisionIpcClient
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.common.constants import CV
+from openpilot.selfdrive.ui.onroad.nav_text import CjkText, ascii_only, has_cjk
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, TextAlignmentVertical
 from openpilot.system.ui.widgets import Widget
@@ -35,6 +36,7 @@ class NavigationPanel(Widget):
     self._texture = None
     self._map_width = FALLBACK_MAP_WIDTH
     self._map_height = FALLBACK_MAP_HEIGHT
+    self._cjk = CjkText()
     self._eta_label = UnifiedLabel('', 34, FontWeight.BOLD, rl.WHITE, scroll=True)
     self._accent = rl.Color(155, 230, 185, 255)
     self._muted = rl.Color(162, 175, 185, 255)
@@ -67,6 +69,16 @@ class NavigationPanel(Widget):
   @property
   def map_ready(self):
     return self._texture is not None and 0 <= rl.get_time() - self._frame_time < STALE_SECONDS
+
+  def _text(self, text: str, x: float, y: float, width: float, size: int, color, weight=FontWeight.MEDIUM):
+    """A line of text; Chinese names (Mapbox's answer when it has no English one) are drawn with a CJK font, not as ?????."""
+    if not text:
+      return
+    if has_cjk(text):
+      if self._cjk.draw(text, x, y, width, size, color):
+        return
+      text = ascii_only(text)
+    gui_label(rl.Rectangle(x, y, width, size + 6), text, size, color, weight, alignment_vertical=TextAlignmentVertical.TOP)
 
   def _nav_pin(self) -> str:
     """The local destination page's PIN (written by nav_local), re-read every few seconds."""
@@ -119,8 +131,7 @@ class NavigationPanel(Widget):
     y = rect.y + 12
     for text, size, color, weight in lines:
       if text:
-        gui_label(rl.Rectangle(rect.x + 10, y, rect.width - 20, size + 6), text, size, color, weight,
-                  alignment_vertical=TextAlignmentVertical.TOP)
+        self._text(text, rect.x + 10, y, rect.width - 20, size, color, weight)
       y += size + 10
 
   def _render(self, rect):
@@ -154,6 +165,7 @@ class NavigationPanel(Widget):
       source = rl.Rectangle(0, 0, self._map_width, self._map_height)
       target = rl.Rectangle(map_rect.x + (map_rect.width - width) / 2, map_rect.y + (map_rect.height - height) / 2, width, height)
       rl.draw_texture_pro(self._texture, source, target, rl.Vector2(0, 0), 0, rl.WHITE)
+      self._draw_maneuver_text(map_rect)
     else:
       self._draw_status(map_rect)
     if self.routing:
@@ -162,6 +174,23 @@ class NavigationPanel(Widget):
       self._eta_label.set_text(f'{max(1, round(seconds / 60))} min / {format_distance(remaining)}')
       self._eta_label.render(rl.Rectangle(x+9, y+rect.height-45, rect.width-18, 40))
 
+  def _draw_maneuver_text(self, map_rect):
+    """The exit / turn text (e.g. "Exit 35" and where it leads) over the top of the map: it used to show only when the map was missing."""
+    if not self.routing:
+      return
+    instruction = ui_state.sm['navInstruction']
+    primary, secondary = instruction.maneuverPrimaryText or '', instruction.maneuverSecondaryText or ''
+    if not primary and not secondary:
+      return
+    height = (28 if primary else 0) + (24 if secondary else 0) + 8
+    rl.draw_rectangle_rec(rl.Rectangle(map_rect.x, map_rect.y, map_rect.width, height), rl.Color(0, 0, 0, 190))
+    y = map_rect.y + 4
+    if primary:
+      self._text(primary, map_rect.x + 6, y, map_rect.width - 12, 22, rl.WHITE, FontWeight.BOLD)
+      y += 28
+    if secondary:
+      self._text(secondary, map_rect.x + 6, y, map_rect.width - 12, 18, self._muted, FontWeight.MEDIUM)
+
   def _unload_texture(self):
     if self._texture:
       rl.unload_texture(self._texture)
@@ -169,3 +198,4 @@ class NavigationPanel(Widget):
 
   def close(self):
     self._unload_texture()
+    self._cjk.close()

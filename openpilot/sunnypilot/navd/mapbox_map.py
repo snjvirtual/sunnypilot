@@ -12,12 +12,15 @@ Requests are rate-limited (at most one every MIN_INTERVAL_S, refreshed on route 
 moving or when the car moved > MOVED_M), well inside Mapbox's free static-image quota.
 """
 import math
+import re
 import time
 import urllib.parse
 
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
 
 STYLE = "mapbox/navigation-night-v1"
+STYLE_FILE = "/data/params_extra/MapboxStyle"  # optional: "<user>/<style id>", e.g. your own Mapbox Studio style with English labels
+STYLE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_-]{1,64}$")
 WIDTH, HEIGHT = 384, 512
 MIN_INTERVAL_S = 4.0
 MOVING_REFRESH_S = 6.0
@@ -26,6 +29,17 @@ MOVED_M = 80.0
 MOVING_SPEED = 3.0  # m/s
 MAX_PATH_POINTS = 120
 ZOOM_MOVING = 15
+
+
+def map_style(path: str = STYLE_FILE) -> str:
+  """The map style: the file's "<user>/<style id>" if it is valid, else the default. The Static Images API has no language option, so
+  English labels need a style whose labels use the English name (made in Mapbox Studio); this is how it is chosen."""
+  try:
+    with open(path, encoding="utf-8") as f:
+      style = f.read().strip()
+  except OSError:
+    return STYLE
+  return style if STYLE_RE.match(style) else STYLE
 
 
 def encode_polyline(points: list[tuple[float, float]]) -> str:
@@ -75,7 +89,7 @@ def static_map_url(token: str, route: list[tuple[float, float]], car: tuple[floa
   else:
     view = "auto"
     padding = "&padding=40"
-  return (f"{MAPBOX_HOST}/styles/v1/{STYLE}/static/{','.join(overlays)}/{view}/{WIDTH}x{HEIGHT}"
+  return (f"{MAPBOX_HOST}/styles/v1/{map_style()}/static/{','.join(overlays)}/{view}/{WIDTH}x{HEIGHT}"
           f"?access_token={urllib.parse.quote(token, safe='')}{padding}")
 
 
