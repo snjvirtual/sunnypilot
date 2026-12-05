@@ -24,7 +24,7 @@ def inline(text: str) -> str:
 
 def render_table(rows: list[str]) -> str:
   cells = [[c.strip() for c in r.strip().strip("|").split("|")] for r in rows]
-  head, body = cells[0], [r for r in cells[2:]] if len(cells) > 1 and set(cells[1][0]) <= set(":- ") else cells[1:]
+  head, body = cells[0], cells[2:] if len(cells) > 1 and set(cells[1][0]) <= set(":- ") else cells[1:]
   out = ["<table><thead><tr>" + "".join(f"<th>{inline(c)}</th>" for c in head) + "</tr></thead><tbody>"]
   for r in body:
     out.append("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>")
