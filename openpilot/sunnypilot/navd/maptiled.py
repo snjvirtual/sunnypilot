@@ -12,6 +12,7 @@ import time
 
 from openpilot.sunnypilot.navd import map_view
 from openpilot.sunnypilot.navd.map_view import Route, Tile
+from openpilot.sunnypilot.navd.nav_theme import pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.tile_cache import MAX_CACHE_BYTES, TILE_ROOT, TileFetcher, TileStore
 
 SCREEN_W, SCREEN_H = 2160.0, 1080.0  # the map as big as it can be: a smaller map (sidebar open) needs a subset
@@ -40,6 +41,14 @@ def plan_tiles(car: tuple[float, float] | None, bearing: float, speed: float, ro
   return tiles, zoom
 
 
+def style_for(car: tuple[float, float] | None, route: Route, unix_s: float, clock_trusted: bool) -> str:
+  """The style to fetch: the day or night look (see nav_theme) at the car, or at the start of the route while there is no position."""
+  if car is None and len(route):
+    car = (float(route.lat[0]), float(route.lon[0]))
+  lat, lon = car if car is not None else (None, None)
+  return tile_style(pick_theme(theme_setting(), lat, lon, unix_s, clock_trusted))
+
+
 def main():
   import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
@@ -47,12 +56,12 @@ def main():
   from openpilot.selfdrive.navigation.helpers import latest_gps_source
   from openpilot.sunnypilot.c3xl import settings
   from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR, get_mapbox_token
-  from openpilot.sunnypilot.navd.mapbox_map import map_style
+  from openpilot.common.time_helpers import system_time_trusted
   from openpilot.sunnypilot.navd.status import write_status
 
   params = Params()
   sm = messaging.SubMaster(['navRoute', 'gpsLocation', 'gpsLocationExternal'])
-  store = TileStore(TILE_ROOT, map_style())
+  store = TileStore(TILE_ROOT, style_for(None, Route(), time.time(), False))  # noqa: TID251  (the sun's position: wall clock)
   fetcher = TileFetcher(store, lambda: get_mapbox_token(params))
   status_path = EXTRA_PARAMS_DIR / STATUS_FILE_NAME
   route = Route()
@@ -84,7 +93,7 @@ def main():
         bearing = gps.bearingDeg
     if now - last_plan >= PLAN_EVERY_S:
       last_plan = now
-      store.style = map_style()
+      store.style = style_for(car, route, time.time(), system_time_trusted())  # noqa: TID251  (the sun's position: wall clock)
       tiles, zoom = plan_tiles(car, bearing, speed, route, zoom)
     if tiles and get_mapbox_token(params):
       try:

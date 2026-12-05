@@ -17,6 +17,18 @@ MANEUVER_TRANSITION_THRESHOLD = 10
 REROUTE_COUNTER_MIN = 3
 ROUTE_RESEND_PERIOD = 10  # updates (seconds); a restarted mapsd gets the route within this
 RECOMPUTE_HOLD = 10  # updates (seconds) between route requests
+MAX_MANEUVERS = 3  # maneuvers ahead in navInstruction.allManeuvers
+
+
+def set_all_maneuvers(instruction, route, step_idx, distance_to_maneuver, limit=MAX_MANEUVERS):
+  """The maneuvers ahead, nearest first, each with its distance from now: what the banner announces (the start of the next step), then
+  the ones after it. The full-screen map shows the second as "Then ..." when it follows soon."""
+  maneuvers, distance = [], max(0.0, float(distance_to_maneuver))
+  for step in route[step_idx + 1:step_idx + 1 + limit]:
+    maneuver = step.get('maneuver') or {}
+    maneuvers.append({'distance': distance, 'type': maneuver.get('type') or '', 'modifier': maneuver.get('modifier') or ''})
+    distance += float(step.get('distance') or 0.0)
+  instruction.allManeuvers = maneuvers
 
 
 def set_banner(instruction, banners, distance_to_maneuver):
@@ -159,6 +171,7 @@ class RouteEngine:
     # Current instruction
     msg.navInstruction.maneuverDistance = distance_to_maneuver_along_geometry
     set_banner(msg.navInstruction, banner_step['bannerInstructions'], distance_to_maneuver_along_geometry)
+    set_all_maneuvers(msg.navInstruction, self.route, self.step_idx, distance_to_maneuver_along_geometry)
 
     # Total remaining distance and time: the rest of this step, then every step after it
     remaining = 1.0 - along_geometry / max(step['distance'], 1)
