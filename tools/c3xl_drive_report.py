@@ -106,7 +106,8 @@ class Analysis:
     elif w == "radarState":
       r = evt.radarState
       def pack(ld):
-        return (bool(ld.status), ld.dRel, ld.yRel, ld.vLead, bool(g(ld, "radar", False)))
+        # this build's lead has `present` (older ones `status`)
+        return (bool(g(ld, "present", g(ld, "status", False))), ld.dRel, ld.yRel, ld.vLead, bool(g(ld, "radar", False)))
       self.leads.append((t, pack(r.leadOne), pack(r.leadTwo)))
     elif w == "modelV2":
       m = evt.modelV2
@@ -171,6 +172,59 @@ class Analysis:
         out.update(driven_km_while_routing=round(driven / 1000, 2),
                    remaining_fell_km=round((rem[0] - rem[-1]) / 1000, 2))
       out["seconds_with_instruction"] = round(len(self.nav) / max(1.0, len(self.nav) / max(1.0, self.nav[-1][0] - self.nav[0][0])))
+    return out
+
+  @staticmethod
+  def distance_to_polyline(point, poly) -> float:
+    """Metres from `point` (lat, lon) to the closest part of the polyline (local flat-earth projection)."""
+    if not poly:
+      return float("inf")
+    lat0 = math.radians(point[0])
+    kx, ky = 111_320 * math.cos(lat0), 111_320
+
+    def xy(p):
+      return ((p[1] - point[1]) * kx, (p[0] - point[0]) * ky)
+    best = float("inf")
+    pts = [xy(p) for p in poly]
+    for (x1, y1), (x2, y2) in zip(pts[:-1], pts[1:], strict=False):
+      dx, dy = x2 - x1, y2 - y1
+      seg = dx * dx + dy * dy
+      u = 0.0 if seg == 0 else max(0.0, min(1.0, -(x1 * dx + y1 * dy) / seg))
+      best = min(best, math.hypot(x1 + u * dx, y1 + u * dy))
+    return best
+
+  def reroutes(self, show: int = 14) -> dict:
+    """Every time a new route was calculated: how long after the previous one, how far the car was from the previous route then
+    (upstream reroutes after 25 m for 4 s), and how the length changed. Tells GPS noise and a really wrong way apart."""
+    distinct = []
+    for t, c in self.routes:
+      if len(c) < 2:
+        continue
+      key = (round(c[0][0], 5), round(c[0][1], 5), len(c))
+      if not distinct or distinct[-1][0] != key:
+        distinct.append((key, t, c))
+    rows = []
+    for (_, t0, c0), (_, t1, c1) in zip(distinct[:-1], distinct[1:], strict=False):
+      off = self.distance_to_polyline(c1[0], c0)  # where the car was when the new route started, vs the old route
+      rows.append({"t_s": round(t1 - (self.t0 or 0)), "since_previous_s": round(t1 - t0), "car_off_previous_route_m": round(off),
+                   "km_before": round(route_length(c0) / 1000, 1), "km_after": round(route_length(c1) / 1000, 1), **self.at(t1)})
+    offs = sorted(r["car_off_previous_route_m"] for r in rows)
+    out = {"routes": len(distinct), "reroutes": len(rows)}
+    if rows:
+      out.update(median_off_route_m=offs[len(offs) // 2], over_25m=sum(1 for o in offs if o > 25), over_100m=sum(1 for o in offs if o > 100),
+                 median_gap_s=sorted(r["since_previous_s"] for r in rows)[len(rows) // 2], first=rows[:show], last=rows[-5:])
+    return out
+
+  def timeline(self, every: float = 120.0) -> list:
+    """What the screen showed over the drive: remaining distance/time, the next maneuver, the car's position and speed."""
+    out, nxt = [], None
+    for t, rem, tim, mdist, mod, text in self.nav:
+      if nxt is not None and t < nxt:
+        continue
+      nxt = t + every
+      speed = min(self.car, key=lambda c: abs(c[0] - t))[1] * 3.6 if self.car else None
+      out.append({**self.at(t), "remaining_km": round(rem / 1000, 1), "remaining_min": round(tim / 60), "next_m": round(mdist),
+                  "next": f"{mod} {text}".strip()[:40], "kph": None if speed is None else round(speed)})
     return out
 
   def processes(self) -> dict:
@@ -265,7 +319,8 @@ class Analysis:
 
   def report(self) -> dict:
     out = {}
-    for name, fn in (("overview", self.overview), ("navigation", self.navigation), ("processes", self.processes),
+    for name, fn in (("overview", self.overview), ("navigation", self.navigation), ("reroutes", self.reroutes),
+                     ("timeline", self.timeline), ("processes", self.processes),
                      ("log_problems", self.log_problems), ("leads", self.leads_summary), ("lane", self.lane_summary),
                      ("low_speed_steering", self.low_speed_steering), ("speed_limits", self.speed_limits)):
       try:

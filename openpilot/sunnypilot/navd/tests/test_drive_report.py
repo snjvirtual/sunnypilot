@@ -23,7 +23,7 @@ def coords(*pts):
 
 
 def lead(present, d=30.0, y=0.0, v=5.0, radar=True):
-  return NS(status=present, dRel=d, yRel=y, vLead=v, radar=radar)
+  return NS(present=present, dRel=d, yRel=y, vLead=v, radar=radar)  # this build's field is `present`
 
 
 def drive():
@@ -121,3 +121,30 @@ def test_route_discovery(tmp_path):
     (tmp_path / name / "rlog.zst").write_bytes(b"x")
   assert rep.latest_route(tmp_path) in ("00000001--aaaaaaaaaa", "00000002--bbbbbbbbbb")
   assert [p.name for p in rep.segments_of("00000001--aaaaaaaaaa", tmp_path)] == ["00000001--aaaaaaaaaa--0", "00000001--aaaaaaaaaa--1"]
+
+
+def test_older_builds_with_status_instead_of_present_still_read():
+  a = rep.Analysis()
+  a.add(Ev("radarState", 1.0, leadOne=NS(status=True, dRel=20.0, yRel=0.0, vLead=3.0), leadTwo=NS(status=False, dRel=0.0, yRel=0.0, vLead=0.0)))
+  assert a.leads[0][1][0] is True and a.leads[0][2][0] is False
+  assert a.report()["unreadable_messages"] == 0
+
+
+def test_reroutes_tell_gps_noise_from_a_real_detour():
+  a = rep.Analysis()
+  base = [(25.0 + i * 1e-3, 121.5) for i in range(11)]  # a straight 1.1 km route north
+  a.add(Ev("navRoute", 0.0, coordinates=coords(*base)))
+  # car 10 m east of the route, new route from there (GPS noise: still on the road)
+  a.add(Ev("navRoute", 40.0, coordinates=coords((25.003, 121.50010), *base[4:])))
+  # car 300 m east: a real detour
+  a.add(Ev("navRoute", 100.0, coordinates=coords((25.006, 121.5030), (25.007, 121.5030), (25.008, 121.5030))))
+  r = a.reroutes()
+  assert r["routes"] == 3 and r["reroutes"] == 2
+  assert r["first"][0]["car_off_previous_route_m"] < 15 and r["first"][1]["car_off_previous_route_m"] > 250
+  assert r["over_25m"] == 1 and r["over_100m"] == 1 and r["first"][0]["since_previous_s"] == 40
+
+
+def test_timeline_shows_what_the_screen_said():
+  tl = analysis().timeline(every=30.0)
+  assert len(tl) >= 3 and tl[0]["remaining_km"] == 5.0 and tl[1]["remaining_km"] < tl[0]["remaining_km"]
+  assert tl[0]["kph"] == 36 and "left" in tl[0]["next"]
