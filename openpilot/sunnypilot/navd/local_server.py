@@ -13,6 +13,8 @@ the first time the PIN is right (one year, so the phone stays signed in):
   POST /api/clear | /api/status | /api/logout
   POST /api/token        {"token": "pk.xxx"}: checked with Mapbox, then saved; "" tests the saved one
   POST /api/token_remove
+  POST /api/google_key   {"key": "AIza..."}: your own Google Maps key, checked with one lookup, then saved; "" tests the saved one
+  POST /api/google_key_remove
   POST /api/tailscale    {"enabled": true|false, "authkey": "tskey-auth-..."}: remote access (tailscale_manager)
   POST /api/assistnow    {"token": "<u-blox AssistNow token>" or ""}: the AssistNowToken param pigeond uses
   POST /api/pin          {"pin": "<current>", "new_pin": "4-8 digits"}   the user's own fixed PIN; signs other phones out
@@ -40,6 +42,8 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from openpilot.sunnypilot.navd.google_geocode import check_google_key, get_google_key, google_geocode, key_hint, put_google_key, \
+  remove_google_key, valid_google_key
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR, get_mapbox_token, put_mapbox_token, remove_mapbox_token, \
   valid_mapbox_token
 from openpilot.sunnypilot import tailscale_manager as tailscale
@@ -159,6 +163,27 @@ def address_text(urls: list[str]) -> str | None:
   return max(found, key=len) if found else None
 
 
+def place_name(urls: list[str]) -> str | None:
+  """The place as TEXT in a Maps place link (/maps/place/Taoyuan+Yuehua+Hotel/...) or a search link (?q=name), when it is not a
+  coordinate pair: the text a lookup can turn into a point when the page has no exact coordinates."""
+  found = []
+  for u in urls:
+    parsed = urllib.parse.urlparse(u)
+    segments = parsed.path.split("/")
+    if "place" in segments:
+      i = segments.index("place")
+      if i + 1 < len(segments):
+        value = urllib.parse.unquote_plus(segments[i + 1]).strip()
+        if len(value) >= 3 and _pair(value) is None and not value.startswith("@"):
+          found.append(value[:200])
+    query = urllib.parse.parse_qs(parsed.query)
+    for key in ("q", "query"):
+      for value in query.get(key, []):
+        if len(value.strip()) >= 3 and _pair(value) is None and not _URL.search(value):
+          found.append(value.strip()[:200])
+  return max(found, key=len) if found else None
+
+
 def distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
   dy = (a[0] - b[0]) * 111_320
   dx = (a[1] - b[1]) * 111_320 * math.cos(math.radians((a[0] + b[0]) / 2))
@@ -166,6 +191,7 @@ def distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
 
 
 GEOCODE_MAX_FROM_VIEW_M = 3000.0  # an address match further than this from the map's own view is a different place of the same name
+GOOGLE_MAX_FROM_VIEW_M = 25_000.0  # Google resolves place names well, but the view is not always the place: the same city, not the same street
 
 
 def geocode_address(text: str, near: tuple[float, float] | None, token: str, get=None, timeout: float = 6.0):
@@ -187,9 +213,11 @@ def geocode_address(text: str, near: tuple[float, float] | None, token: str, get
   return point if _valid(*point) else None
 
 
-def resolve_short_link(url: str, timeout: float = 8.0, token: str = "", get=None, geocode=geocode_address) -> tuple[float, float] | None:
-  """Follow a short link (maps.app.goo.gl/...) and read the coordinates from where it lands. Needs internet. A directions link with
-  only a text address is looked up with Mapbox (token) near the map's view; without exact coordinates the view centre is the fallback."""
+def resolve_short_link(url: str, timeout: float = 8.0, token: str = "", get=None, geocode=geocode_address, google_key: str | None = None,
+                       google=google_geocode) -> tuple[float, float] | None:
+  """Follow a short link (maps.app.goo.gl/...) and read the coordinates from where it lands. Needs internet. A link with only a text
+  address (directions) or a place name is looked up near the map's view: with the user's Google key first (saved on the page; `google_key`
+  "" turns it off), then with Mapbox (token). Without exact coordinates and without a lookup that fits, the view centre is the fallback."""
   import requests
   try:
     response = (get or requests.get)(url, timeout=timeout, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
@@ -201,11 +229,17 @@ def resolve_short_link(url: str, timeout: float = 8.0, token: str = "", get=None
   if exact:
     return exact
   view = best_coordinates(hops, page)
-  text = address_text(hops)
-  if text and token:
-    point = geocode(text, view, token, get)
-    if point and (view is None or distance_m(point, view) <= GEOCODE_MAX_FROM_VIEW_M):
-      return point
+  text = address_text(hops) or place_name(hops)
+  if text:
+    key = get_google_key() if google_key is None else google_key
+    if key:
+      point = google(text, key, view, get)
+      if point and (view is None or distance_m(point, view) <= GOOGLE_MAX_FROM_VIEW_M):
+        return point
+    if token:
+      point = geocode(text, view, token, get)
+      if point and (view is None or distance_m(point, view) <= GEOCODE_MAX_FROM_VIEW_M):
+        return point
   return view
 
 
@@ -438,6 +472,12 @@ kept on the device and never shown again in full: the status line above shows it
 field to test the saved token.</small>
 <input id="token" autocomplete="off" placeholder="pk.… (empty: test the saved token)"><button class="alt" onclick="send('token')">Save / test token</button>
 <button class="alt" onclick="if(confirm('Remove the saved Mapbox token?'))send('token_remove')">Remove token</button></fieldset>
+<fieldset><legend>Google Maps key (optional)</legend><small>Your own Google Maps Platform API key (AIza…, with the Geocoding API
+turned on). Used only to find the place of a shared link that has a name or address but no exact coordinates; Mapbox is the fallback.
+The link's text and the map's area are sent to Google, one request per link, on your own Google quota. The key is kept on the device
+and never shown again in full: the status line above shows its last 4 characters. Save with an empty field to test the saved key.</small>
+<input id="gkey" autocomplete="off" placeholder="AIza… (empty: test the saved key)"><button class="alt" onclick="send('google_key')">Save / test key</button>
+<button class="alt" onclick="if(confirm('Remove the saved Google key?'))send('google_key_remove')">Remove key</button></fieldset>
 <fieldset><legend>GPS assistance (optional)</legend><small>A u-blox AssistNow token lets the GPS find its position in
 seconds instead of minutes. Without one it still works, just slower on a cold start.</small>
 <input id="assist" autocomplete="off" placeholder="u-blox AssistNow token (empty: remove)">
@@ -464,13 +504,14 @@ async function api(kind,extra){const body=Object.assign({},extra||{});if($('pin'
 async function send(kind,extra){const m=$('msg');m.textContent='…';extra=extra||{};
   if(kind==='destination')extra.text=$('text').value;if(kind==='token')extra.token=$('token').value.trim();
   if(kind==='pin'){extra.new_pin=$('newpin').value.trim();extra.pin=$('curpin').value.trim()}
-  if(kind==='assistnow')extra.token=$('assist').value.trim();
+  if(kind==='assistnow')extra.token=$('assist').value.trim();if(kind==='google_key')extra.key=$('gkey').value.trim();
   try{const [code,j]=await api(kind,extra);m.textContent=j.success?(j.message||'Done'):(j.error||'Failed');
     if(j.success){try{localStorage.setItem('navpin',kind==='pin'?extra.new_pin:$('pin').value)}catch(e){}
       if(kind==='pin'){$('pin').value=extra.new_pin;$('newpin').value='';$('curpin').value=''}}
     if(kind==='logout'){signedIn(false);return}
     if(code===403){if(kind!=='pin')signedIn(false);return}
     if(j.tailscale){$('tsstate').textContent=j.tailscale;$('tskey').value=''}
+    if(j.success&&kind==='google_key')$('gkey').value='';
     signedIn(true);if(j.hostname!==undefined)host=j.hostname;if(j.status)$('status').innerHTML='<small>'+j.status+'</small>';
     if(j.places)showPlaces(j.places,j.key,j.hostname);else loadPlaces()}
   catch(e){m.textContent='Device not reachable'}}
@@ -596,8 +637,10 @@ class Handler(BaseHTTPRequestHandler):
   def _status(self) -> str:
     saved = get_mapbox_token(self.params)
     token = f"Mapbox token saved (…{saved[-4:]})." if saved else "No Mapbox token: routes can't be computed."
+    google = get_google_key()
+    google_text = f" Google key saved ({key_hint(google)})." if google else ""
     _, nav = read_status()
-    return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token + " Navigation: " + nav + ". " +
+    return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token + google_text + " Navigation: " + nav + ". " +
                        tailscale.describe() + ".")
 
   def _places(self) -> list[dict]:
@@ -725,6 +768,32 @@ class Handler(BaseHTTPRequestHandler):
         self._json(500, {"success": 0, "error": f"Couldn't save the token on the device: {e}"}, cookie)
         return
       reply(f"Token …{token[-4:]} saved. {message}")
+    elif path == "/api/google_key":
+      key = str(data.get("key", "")).strip()
+      if key == "":  # an empty field never removes the saved key (that's /api/google_key_remove)
+        saved = get_google_key()
+        if not saved:
+          self._json(400, {"success": 0, "error": "Paste your Google Maps API key (AIza…) first"}, cookie)
+          return
+        ok, message = check_google_key(saved)
+        reply(f"Saved Google key {key_hint(saved)}: {message}")
+        return
+      if not valid_google_key(key):
+        self._json(400, {"success": 0, "error": "A Google Maps API key starts with AIza and is 39 characters"}, cookie)
+        return
+      ok, message = check_google_key(key)
+      if ok is False:
+        self._json(400, {"success": 0, "error": f"Not saved: {message}"}, cookie)
+        return
+      try:
+        put_google_key(key)
+      except OSError as e:
+        self._json(500, {"success": 0, "error": f"Couldn't save the Google key on the device: {e}"}, cookie)
+        return
+      reply(f"Google key {key_hint(key)} saved. {message}")
+    elif path == "/api/google_key_remove":
+      remove_google_key()
+      reply("Google key removed")
     elif path == "/api/assistnow":
       # u-blox AssistNow token: pigeond downloads the satellite data straight from u-blox with it (fix in seconds
       # instead of a cold start); without one it tries comma's AGPS proxy, which this device can't use
