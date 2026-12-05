@@ -296,6 +296,45 @@ class Analysis:
     return {"left_line_prob": round(best[1], 2), "right_line_prob": round(best[2], 2), "left_edge_m": round(abs(best[3]), 2),
             "right_edge_m": round(abs(best[4]), 2), "outer_left_prob": round(best[5], 2), "outer_right_prob": round(best[6], 2)}
 
+  def near_line_events(self, close_m: float = 1.1, max_events: int = 15) -> dict:
+    """Waiting or creeping (< 8 m/s) with the car close to a lane line: the 'tried to cut the double line behind a lead' kind of event.
+    A line distance is the model's lateral distance from the car centre to that line (a car is about 1.8 m wide)."""
+    lead_by_time = {round(t): a for t, a, _ in self.leads}
+    nav_by_time = {round(n[0]): n for n in self.nav}
+    lane_by_time = {round(s[0]): s for s in self.lane}
+    events, run = [], None
+    moving_rows = near_left = near_right = 0
+    for t, v, steer, lb, rb, _brake in self.car:
+      lane = lane_by_time.get(round(t))
+      if lane is None:
+        continue
+      left, right = abs(lane[3]), abs(lane[4])
+      if v > 8:
+        moving_rows += 1
+        near_left += left < close_m
+        near_right += right < close_m
+      a = lead_by_time.get(round(t))
+      side = "left" if left < close_m else ("right" if right < close_m else None)
+      if v < 8 and side and a is not None and a[0]:
+        if run is None or run["side"] != side:
+          run = {"t0": t, "t1": t, "side": side, "min_m": min(left, right), "steer": steer, "lb": lb, "rb": rb, "v": v, "d": a[1], "prob": lane[1]}
+          events.append(run)
+        run["t1"] = t
+        run["min_m"] = min(run["min_m"], left, right)
+        run["lb"], run["rb"] = run["lb"] or lb, run["rb"] or rb
+      else:
+        run = None
+    out = []
+    for e in events:
+      if e["t1"] - e["t0"] < 1.5:
+        continue
+      n = nav_by_time.get(round(e["t0"]))
+      out.append({**self.at(e["t0"]), "seconds": round(e["t1"] - e["t0"], 1), "toward": e["side"], "closest_to_line_m": round(e["min_m"], 2),
+                  "speed_kph": round(e["v"] * 3.6), "lead_dRel_m": round(e["d"], 1), "left_blinker": e["lb"], "right_blinker": e["rb"],
+                  "nav_next": f"{n[4]} in {round(n[3])} m" if n else None, "line_prob_at_start": round(e["prob"], 2)})
+    return {"moving_close_to_left_line_pct": round(100 * near_left / max(1, moving_rows), 1),
+            "moving_close_to_right_line_pct": round(100 * near_right / max(1, moving_rows), 1), "events": out[:max_events]}
+
   def lane_summary(self) -> dict:
     if not self.lane:
       return {}
@@ -322,7 +361,7 @@ class Analysis:
     for name, fn in (("overview", self.overview), ("navigation", self.navigation), ("reroutes", self.reroutes),
                      ("timeline", self.timeline), ("processes", self.processes),
                      ("log_problems", self.log_problems), ("leads", self.leads_summary), ("lane", self.lane_summary),
-                     ("low_speed_steering", self.low_speed_steering), ("speed_limits", self.speed_limits)):
+                     ("low_speed_steering", self.low_speed_steering), ("near_line_events", self.near_line_events), ("speed_limits", self.speed_limits)):
       try:
         out[name] = fn()
       except Exception as e:

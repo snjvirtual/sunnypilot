@@ -30,6 +30,16 @@ class ModelPoints:
   projected_points: np.ndarray = field(default_factory=lambda: np.empty((0, 2), dtype=np.float32))
 
 
+DUPLICATE_LEAD_D_M = 3.0   # leadTwo this close to leadOne in distance ...
+DUPLICATE_LEAD_Y_M = 1.5   # ... and sideways is taken to be the same vehicle
+
+
+def is_duplicate_lead(lead_one, lead_two) -> bool:
+  """True when leadTwo is the same car as leadOne (both present, within 3 m ahead and 1.5 m sideways)."""
+  return bool(lead_one and lead_two and lead_one.present and lead_two.present
+              and abs(lead_one.dRel - lead_two.dRel) < DUPLICATE_LEAD_D_M and abs(lead_one.yRel - lead_two.yRel) < DUPLICATE_LEAD_Y_M)
+
+
 @dataclass
 class LeadVehicle:
   glow: list[tuple[float, float]] = field(default_factory=list)
@@ -157,6 +167,8 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     leads = [radar_state.leadOne, radar_state.leadTwo]
 
     for i, lead_data in enumerate(leads):
+      if i == 1 and is_duplicate_lead(radar_state.leadOne, lead_data):
+        continue  # snjvirtual: leadTwo is often the same car as leadOne (72% of a test drive): one triangle, not two
       if lead_data and lead_data.present:
         d_rel, y_rel, v_rel = lead_data.dRel, lead_data.yRel, lead_data.vRel
         idx = self._get_path_length_idx(path_x_array, d_rel)

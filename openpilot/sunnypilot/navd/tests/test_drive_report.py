@@ -148,3 +148,22 @@ def test_timeline_shows_what_the_screen_said():
   tl = analysis().timeline(every=30.0)
   assert len(tl) >= 3 and tl[0]["remaining_km"] == 5.0 and tl[1]["remaining_km"] < tl[0]["remaining_km"]
   assert tl[0]["kph"] == 36 and "left" in tl[0]["next"]
+
+
+def test_waiting_behind_a_lead_close_to_the_left_line_is_found_with_what_navigation_said():
+  a = rep.Analysis()
+  for i in range(40):
+    t = float(i)
+    waiting = 10 <= i <= 20
+    a.add(Ev("carState", t, vEgo=1.0 if waiting else 12.0, steeringAngleDeg=4.0, leftBlinker=False, rightBlinker=False, brakePressed=False))
+    a.add(Ev("gpsLocationExternal", t, latitude=25.0, longitude=121.5 + i * 1e-5, speed=1.0, hasFix=True, horizontalAccuracy=3.0))
+    a.add(Ev("radarState", t, leadOne=lead(True, 9.0), leadTwo=lead(False)))
+    a.add(Ev("navInstruction", t, distanceRemaining=3000.0, timeRemaining=300.0, maneuverDistance=25.0, maneuverModifier="left",
+             maneuverPrimaryText="Turn left"))
+    left_y = -0.7 if waiting else -1.8  # while waiting the car drifts to 0.7 m from the left line
+    a.add(Ev("modelV2", t, laneLines=[NS(y=[-3.5]), NS(y=[left_y]), NS(y=[1.7]), NS(y=[5.0])], laneLineProbs=[0.1, 0.9, 0.9, 0.1]))
+  r = a.near_line_events()
+  assert len(r["events"]) == 1
+  e = r["events"][0]
+  assert e["toward"] == "left" and e["closest_to_line_m"] == 0.7 and e["lead_dRel_m"] == 9.0 and e["nav_next"] == "left in 25 m"
+  assert e["seconds"] >= 9 and r["moving_close_to_left_line_pct"] == 0.0
