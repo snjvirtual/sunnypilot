@@ -148,6 +148,9 @@ procs = [
   PythonProcess("navd_c3xl", "openpilot.sunnypilot.navd.navd", navigation_offroad_too, enabled=C3XL),
   # the map image beside the instructions (Mapbox Static Images on the "phone_navi" stream the panel shows)
   PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", navigation_offroad_too, enabled=C3XL),
+  # snjvirtual C3XL: fills the tile cache of the full-screen navigation map (does nothing unless the switch in Settings > Display is on
+  # and a destination is set)
+  PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", navigation_offroad_too, enabled=C3XL),
   # destination page on the local network / Tailscale: http://<device>:8099, PIN protected
   PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too, enabled=C3XL),
   # snjvirtual C3XL: Mapbox's speed limit of the road (Map Matching), the fallback of OSM's in the map source

@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
+from openpilot.selfdrive.ui.onroad.nav_map_view import NavMapView
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -62,6 +63,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
     self.navigation_panel = NavigationPanel()  # snjvirtual C3XL: Navigation (Alpha) turn panel and map
+    self.nav_map_view = NavMapView() if C3XL else None  # snjvirtual C3XL: full-screen navigation map (Settings > Display)
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -90,14 +92,19 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       int(self._content_rect.height)
     )
 
-    # Render the base camera view
-    super()._render(self._content_rect)
+    # snjvirtual C3XL: with Full-Screen Navigation Map on and a route, the map takes the camera's place (the HUD and alerts stay)
+    show_map = self.nav_map_view is not None and self.nav_map_view.show()
+    if show_map:
+      self.nav_map_view.render(self._content_rect)
+    else:
+      # Render the base camera view
+      super()._render(self._content_rect)
 
-    # Draw all UI overlays
-    self.model_renderer.render(self._content_rect)
-    AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
+      # Draw all UI overlays
+      self.model_renderer.render(self._content_rect)
+      AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
-    if C3XL and ui_state.navigation_enabled and ui_state.nav_destination_set:
+    if C3XL and not show_map and ui_state.navigation_enabled and ui_state.nav_destination_set:
       panel_width = min(380.0, self._content_rect.width * 0.32)
       panel_height = min(620.0, self._content_rect.height * 0.70)
       self.navigation_panel.render(rl.Rectangle(
