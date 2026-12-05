@@ -21,6 +21,8 @@ DISABLED_FILE = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra")) /
 WARNINGS = (AudibleAlert.refuse, AudibleAlert.prompt, AudibleAlert.warningSoft)
 # snjvirtual C3XL: the speed-camera tune of c3xl-dev-vision: three short beeps and a long one, (on, off) seconds
 SPEED_CAMERA_TUNE = ((0.12, 0.12), (0.12, 0.12), (0.12, 0.35), (0.8, 0.0))
+# snjvirtual C3XL: an exit or turn is coming (nav_prompts.py): two medium beeps, unlike the engage, disengage and warning patterns
+NAV_PROMPT_TUNE = ((0.25, 0.2), (0.25, 0.0))
 
 
 def sudo_write(path: str, value: str) -> None:
@@ -75,6 +77,10 @@ class Beeper:
       threading.Thread(target=self.tune, args=(SPEED_CAMERA_TUNE,), daemon=True).start()
     self.speedcam_counter = counter
 
+  def nav_prompt(self) -> None:
+    """snjvirtual C3XL: the exit or turn chime (Alert Beeper off = silent, like every other beep)."""
+    threading.Thread(target=self.tune, args=(NAV_PROMPT_TUNE,), daemon=True).start()
+
   def update(self, alert) -> None:
     if alert == self.current:
       return
@@ -87,9 +93,11 @@ class Beeper:
 def main():
   import openpilot.cereal.messaging as messaging
   from openpilot.common.realtime import Ratekeeper
+  from openpilot.sunnypilot.c3xl.nav_prompts import NavPrompter
   b = Beeper()
   b.enable_gpio()
-  sm = messaging.SubMaster(["selfdriveState", "speedCameraSP"])
+  prompter = NavPrompter()
+  sm = messaging.SubMaster(["selfdriveState", "speedCameraSP", "navInstruction", "carState"])
   rk = Ratekeeper(20, print_delay_threshold=None)
   while True:
     sm.update(0)
@@ -97,6 +105,12 @@ def main():
       b.update(sm["selfdriveState"].alertSound.raw)
     if sm.updated["speedCameraSP"]:
       b.update_speed_camera(sm["speedCameraSP"].beepCounter)
+    if sm.updated["navInstruction"]:
+      instruction = sm["navInstruction"]
+      v_ego = sm["carState"].vEgo if sm.alive["carState"] else 0.0
+      if prompter.update(sm.valid["navInstruction"], instruction.maneuverDistance, instruction.maneuverType,
+                         instruction.maneuverModifier, instruction.maneuverPrimaryText, v_ego, instruction.speedLimit):
+        b.nav_prompt()
     rk.keep_time()
 
 
