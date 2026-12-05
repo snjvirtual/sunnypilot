@@ -1,0 +1,103 @@
+Useful Information:
+The selectable driving models in sunnypilot come from two main pipelines: official releases archived from comma.ai, and custom driving policies trained directly by the sunnypilot team and community.
+
+1. Archived & Official comma.ai Models
+
+Most models in the Sunnylink model picker are snapshots of openpilot models originally trained by comma.ai.
+• How comma.ai generates them. Comma.ai continuously trains new driving models on massive amounts of fleet driving data using its Firehose/SOTA pipeline—combining imitation learning, world-model simulation, and reinforcement learning—and releases them on a roughly weekly cadence.
+• Why sunnypilot has so many. Stock openpilot only ships with a single default model per release. Sunnypilot archives past, experimental, and current official comma.ai model bundles (such as legacy favorites like Blue Diamond or Recertified Herbalist) so users can switch between different steering and longitudinal personalities via Models & AI settings.
+
+2. Custom sunnypilot-Trained Models (Frozen Vision + RL)
+
+In addition to bundling comma.ai's releases, sunnypilot also trains its own custom driving policies (such as its x19 / Chronos model) without needing to pretrain a massive vision network from scratch:
+• Freezing comma.ai's vision encoder. As detailed in the sunnypilot model training breakdown, sunnypilot takes an existing open-source comma vision backbone (like comma's CHD model), freezes its weights so it continues perceiving the road the exact same way, and trains only the downstream policy/planning head.
+• Reprojective simulator + distilled World Model. To let the policy learn from its own steering and braking mistakes on real driving logs, sunnypilot uses a reprojective simulator (warping real camera frames based on where the simulated car steers) blended with a distilled version of comma's open-weights 4B world model to fill in pixels when the car deviates far from the recorded path.
+• Imitation, DAgger, and RL. Using car-specific steering/response fits from community logs, the new policy is trained with imitation learning, DAgger, and reinforcement learning rewards (tuning behaviors like how hard to brake for red lights or how to compensate for steering lag).
+
+How They Are Packaged for Your Device
+
+When you pick a model in Sunnylink or on your comma device (detailed in the CommaGuide driving model reference), sunnypilot downloads a modular bundle of ONNX/compiled neural network files—typically split into a Vision Model (perceiving lanes, leads, and road geometry) and a Policy Model (deciding the trajectory and control plan). Because these components are decoupled in modern openpilot architectures, sunnypilot can swap either complete bundles or newly trained policy heads onto an existing vision backbone.
+(Note: A single user on r/Comma_ai recommends driving roughly 200 miles after switching models so your car's live torque and steering delay learning can adapt to the new model's behavior.)
+Would you like to look into:
+How sunnypilot's frozen-vision + reprojective simulator approach could be adapted to train a custom policy on your RTX 5080Which specific models in sunnypilot are popular for different driving styles (e.g., highway smoothness vs. city stop-and-go)How Vision vs. Policy model components interact with sunnypilot features like NNLC and LAGD
+Try without personalization
+Reddit·r/Comma_ai
+How to select driving model : r/Comma_ai
+January 2, 2026 — Running FrogPilot. * fionaellie 1y ago Oops! I forgot to mention the car. It is a 2019 Chevy Volt. * vincentw56 • 1y ago What the models control depends on your...
+sunnypilot Community
+Models & AI - Features - sunnypilot Community
+March 13, 2026 — # What It Does Select and configure the driving model used by sunnypilot. Different models offer different driving characteristics — some may be smoother, other...
+GitHub
+Models Settings - sunnypilot/user-docs
+comma four users must use sunnylink to change this setting. * Current Model A button labeled SELECT that opens a model selection dialog. The currently active mo...
+Sunnylink Wiki
+openpilot Driving Models — Complete Database & Comparison - Sunnylink Wiki
+Where do openpilot models come from — comma.ai or sunnypilot? Most stock driving models ship with openpilot from comma.ai, and sunnypilot — the popular communit...
+sunnypilot Community
+Training sunnypilot's driving model: a reprojective simulator, RL, and a world ...
+December 4, 2026 — This post covers how we built that setup: - More cars. Every car we fit makes the simulator answer for one more car. The more drives people share, the closer "i...
+sunnypilot Community
+Models Settings - Settings - sunnypilot Community
+March 13, 2026 — Settings -> Models: Select/manage driving models (Current Model, Refresh Model List, Clear Model Cache, Cancel Download). Model Download Progress: Driving Model...
+CommaGuide
+Driving Model in sunnypilot: meaning and settings - CommaGuide
+Where to find it. comma 3X · On the device: Settings → Models → Driving Model. Visible for bundles that contain this model type. Sources for this explanation. C...
+
+Can I train such a model on a 5080 to optimize for my driving behaviors and location specific rules and norms?
+
+Yes, you can realistically fine-tune a custom policy model on your RTX 5080 to reflect your personal driving habits and local road norms—provided you freeze comma.ai’s existing vision model and train only the smaller policy/planning network on your own recorded driving logs.
+Because you are in Taoyuan, Taiwan, tailoring a policy to your own driving is especially compelling for handling local quirks like dense scooters weaving in inner/outer lanes, tight turns, specific highway merging habits, and local traffic light timing—without needing a massive data center.
+
+Why This Works on an RTX 5080 (16GB VRAM)
+
+• Skip training the Vision Model: Pretraining the vision backbone or a 4-billion-parameter world model requires massive GPU clusters. By keeping comma.ai’s open-source Vision ONNX frozen, your RTX 5080 only needs to extract features once and train the lightweight Policy Model (the planner that outputs trajectories and speed profiles).
+• Manageable compute & storage: Training just a policy head on a curated dataset of your own local drives (e.g., 50 to 200+ hours of rlog / qcamera or fcamera segments from your comma device) easily fits within 16GB of VRAM using small batch sizes and mixed precision, taking hours to a few days rather than weeks.
+
+What You Can (and Cannot) Customize
+
+
+Goal	Feasibility on RTX 5080	Why
+Personal driving style (following distance, braking smoothness, cornering speed, lane positioning bias)	High	Directly learned by the policy head from your human-driven logs and custom RL reward weights.
+Local road norms (scooter-heavy traffic flow, local merging etiquette, typical intersection pacing)	High	Local driving logs teach the policy how you react to local traffic patterns, provided the frozen vision model already perceives the vehicles/lanes cleanly.
+Hardcoded local traffic rules (e.g., Taiwan-specific hook-turn boxes, localized text signs, red-light cameras)	Low via model weights alone	The frozen vision encoder was not specifically trained on local signage text, and end-to-end policies do not strictly enforce hard legal rules without rule-based software logic or map data (like OSM/Mapd).
+
+
+Practical Roadmap to Train Your Own Policy
+
+1. Collect clean local driving logs: Gather segments from your comma device where you are driving the way you want the car to behave (both highway and city driving in Taiwan), rather than segments where openpilot was already engaged.
+2. Pre-extract vision embeddings: Run comma’s frozen vision model over your recorded frames once and save the output embeddings to your NVMe SSD. This removes heavy video decoding and vision inference from your training loop, massively speeding up RTX 5080 training.
+3. Train with Imitation Learning + Reprojective Simulation: Start with behavioral cloning (imitation learning) on your trajectories, then use a reprojective simulator (like sunnypilot’s approach) with simple RL rewards—such as penalizing jerk, rewarding your preferred following gap, and compensating for your specific car’s steering delay.
+4. Export to ONNX & deploy safely: Export your trained policy head to .onnx alongside the matching frozen vision .onnx, load it onto a test branch of openpilot or sunnypilot, and test cautiously with hands on the wheel, as custom policies can behave unpredictably in rare edge cases not covered in your personal logs.
+If you'd like to dive deeper into the setup, let me know:
+• Which car model and comma device (e.g., comma 3X) you are running
+• Whether you want to focus on imitation learning from your logs or adding custom RL rewards
+• If you'd like an overview of the open-source repositories and tools needed to extract rlog data and export ONNX models
+
+Is a retrained policy model able to take new input parameters such as IMU/compass, map, navigation route,junction vs straight road, etc?
+
+Yes, a retrained policy model can take new input parameters—like IMU data, map attributes, navigation routes, or junction flags—provided you modify the policy network's input tensors and update the openpilot/sunnypilot C++/Python runtime (modeld) to feed those new signals into the ONNX model at every frame.
+Because you are keeping comma’s vision encoder frozen, the policy model simply takes a vector of vision embeddings plus state inputs (like desire, traffic convention, and lateral control params). Adding extra numerical inputs to the policy head is straightforward on an RTX 5080, though each type of input comes with specific architectural and deployment trade-offs.
+
+1. What Inputs Already Exist vs. What You Must Add
+
+Before building new inputs, note what modern openpilot/sunnypilot policy models already consume:
+• Already built in: Lateral desire commands (none, turnLeft, turnRight, laneChangeLeft, laneChangeRight), traffic convention (left-hand vs. right-hand drive), speed/curvature state, and—in experimental/nav-enabled architectures—compressed navigation route features or map turn-ahead cues.
+• What you would add: Raw or filtered IMU/compass readings (yaw rate, pitch/roll, heading), OSM/Mapd attributes (road type, speed limit, curvature ahead, lane count), junction/intersection proximity flags, or custom navigation route vectors.
+
+2. Feasibility & Effort by Input Type
+
+
+New Input Parameter	Difficulty	How to Feed It Into the Policy	Key Caveat
+IMU / Compass (pitch, roll, yaw rate, heading)	Easy	Concatenate normalized sensor values from liveLocationKalman or sensorEvents directly into the policy's state input vector.	Compass heading alone is noisy/arbitrary without a target bearing; relative yaw rate, pitch (hills), and lateral acceleration are much more useful.
+Junction vs. Straight Road / Road Type	Easy – Moderate	Pull road class, intersection distance, or turn flags from sunnypilot's mapd / OSM data and pass them as one-hot or scalar inputs.	Your training dataset must have matching mapd tags logged alongside every driving clip, or the model won't learn how to use them.
+Navigation Route (upcoming turns, distance to maneuver)	Moderate	Encode upcoming maneuver type + distance-to-turn (or a sequence of relative waypoints) into a small MLP branch merged with vision features.	Requires active navigation logging during data collection so your human driving logs actually correlate with the route prompts.
+Raw Map Tiles / Visual Minimap	Hard	Requires adding a lightweight 2D CNN encoder to process a rasterized top-down map crop alongside the frozen vision features.	Higher latency on the comma device and much more data needed to prevent overfitting to specific roads you drive daily.
+
+
+3. Essential Steps & Caveats for Training on Your RTX 5080
+
+• Modify both Training and modeld: Adding an input tensor means changing the PyTorch policy architecture, re-exporting the .onnx file with the new input signature, and editing selfdrive/modeld/modeld.py (and related cereal messaging/C++ runners) in your sunnypilot fork so the comma device supplies those exact normalized floats at 20 Hz.
+• Prevent "Shortcut Learning" (Overfitting): If you pass absolute GPS coordinates or compass headings on a small personal dataset, the policy may memorize specific intersections in Taoyuan instead of learning general driving rules. Always convert spatial inputs into ego-centric, relative values (e.g., meters to next junction or relative angle to route, rather than latitude/longitude or magnetic north).
+• Dropout / Masking During Training: Randomly zero out your new map/navigation inputs during training (e.g., 20–30% of the time) so the policy still drives safely when GPS drifts, OSM map data is missing, or no navigation route is set.
+Would you like to look at:
+How
