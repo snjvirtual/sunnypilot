@@ -84,14 +84,14 @@ def record(monkeypatch):
   monkeypatch.setattr(rl.cpu, "polygon", lambda pts, *a: log.append(("polygon", (np.array(pts),))), raising=False)
   texts = []
   monkeypatch.setattr(nmv, "gui_label", lambda rect, text, *a, **k: texts.append(text))
-  monkeypatch.setattr(nmv, "tile_style", lambda theme: tc_style(theme))
+  monkeypatch.setattr(nmv, "tile_style", lambda theme, source="mapbox": tc_style(theme, source))
   return log, texts
 
 
-def tc_style(theme):
+def tc_style(theme, source="mapbox"):
   """The device's style files are not read by the tests: the standard day and night styles."""
   from openpilot.sunnypilot.navd import nav_theme
-  return nav_theme.tile_style(theme, "/nonexistent/MapboxStyle")
+  return nav_theme.tile_style(theme, "/nonexistent/MapboxStyle", source)
 
 
 def test_the_map_shows_only_with_the_switch_a_destination_a_route_and_a_position(world):
@@ -348,7 +348,8 @@ def test_the_switch_defaults_to_off_and_survives_a_missing_folder(tmp_path, monk
 # ---------------------------------------------------------------------------------- the look: cards, compass, day and night
 
 def rounded_cards(log):
-  return [a[0] for name, a in log if name == "draw_rectangle_rounded"]
+  """The big rounded cards (not the thin attribution chip at the bottom right)."""
+  return [a[0] for name, a in log if name == "draw_rectangle_rounded" and a[0].height > 60]
 
 
 def test_the_maneuver_card_is_under_the_set_speed_box_with_a_then_hint_when_the_next_one_is_close(world, monkeypatch):
@@ -476,3 +477,226 @@ def test_a_picture_decoded_for_the_old_style_is_never_shown_after_a_reset(world,
   world.textures.request(tile, 100.0)  # the tile can be asked for again
   world.textures.pump(100.0)
   assert world.textures.get(tile) is not None
+
+
+# ---------------------------------------------------------------------------------- the map source: Mapbox or OpenStreetMap
+
+def choose_source(world, name):
+  """What Settings > Display > Map Source does, and the view's next look at the setting."""
+  c3xl_settings.set_nav_map_source(name)
+  world.view._enabled_checked = -1e9
+  world.view.show()
+  world.view._style_checked = -1e9
+
+
+def screen_tiles(world):
+  world.view._bearing, world.view._zoom, world.view._tile_zoom = 90.0, 16.0, 16
+  return mv.visible_tiles(*CAR, 90.0, 16.0, 16, RECT.width, RECT.height)
+
+
+def test_choosing_another_source_keeps_the_map_until_its_tiles_are_stored_then_replaces_it(world, monkeypatch):
+  from openpilot.sunnypilot.navd import nav_theme
+  from openpilot.sunnypilot.navd import tile_sources as ts
+  assert world.view.show()
+  log, texts = record(monkeypatch)
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "night")
+  for tile in screen_tiles(world):
+    world.store.write(tile, PNG)
+  view = world.view
+  choose_source(world, "osm")
+  texts.clear()
+  view.render(RECT)
+  assert view._source == "mapbox" and world.store.style == nav_theme.NIGHT_STYLE  # the OpenStreetMap tiles are not here yet
+  assert ts.attribution("mapbox") in texts and ts.attribution("osm") not in texts  # and the map on screen says what it is
+
+  osm = tc.TileStore(world.store.root, ts.OSM_STYLE)
+  for tile in screen_tiles(world):
+    osm.write(tile, PNG)
+  generation = view._textures._generation
+  view._style_checked = -1e9
+  texts.clear()
+  view.render(RECT)
+  assert view._source == "osm" and world.store.style == ts.OSM_STYLE
+  assert view._textures._generation == generation + 1  # the Mapbox pictures were dropped
+  assert ts.attribution("osm") in texts and ts.attribution("mapbox") not in texts
+
+
+def test_a_source_that_cannot_deliver_is_taken_after_the_wait_and_the_screen_says_why(world, monkeypatch):
+  from openpilot.sunnypilot.navd import tile_sources as ts
+  assert world.view.show()
+  log, texts = record(monkeypatch)
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "night")
+  for tile in screen_tiles(world):
+    world.store.write(tile, PNG)
+  view = world.view
+  choose_source(world, "osm")
+  view.render(RECT)
+  assert view._source == "mapbox" and view._source_change_since is not None  # waiting
+  view._source_change_since -= nmv.SOURCE_SWITCH_WAIT_S + 1.0
+  view._style_checked = -1e9
+  texts.clear()
+  view.render(RECT)
+  assert view._source == "osm" and any("Loading the map" in t for t in texts)  # what was chosen is what is shown
+  assert ts.attribution("osm") in texts and view._source_change_since is None
+
+
+def test_with_no_tiles_at_all_the_chosen_source_is_taken_at_once(world, monkeypatch):
+  record(monkeypatch)
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "night")
+  assert world.view.show()
+  choose_source(world, "osm")
+  world.view.render(RECT)
+  assert world.view._source == "osm" and world.store.style == "osm"  # maptiled fetches it now
+
+
+def test_the_view_starts_with_the_source_that_is_set(tmp_path, monkeypatch, window):
+  monkeypatch.setattr(c3xl_settings, "EXTRA", tmp_path)
+  c3xl_settings.set_nav_map_source("osm")
+  view = nmv.NavMapView(tc.TileStore(tmp_path / "t", "osm"), nmv.TileTextures(tc.TileStore(tmp_path / "t", "osm"), threaded=False))
+  assert view._source == view._source_setting == "osm"
+  view.close()
+
+
+def test_the_default_view_reads_the_cache_where_maptiled_writes_it(tmp_path, monkeypatch, window):
+  monkeypatch.setattr(c3xl_settings, "EXTRA", tmp_path)
+  monkeypatch.setattr(nmv, "TileTextures", lambda store, **k: NS(store=store, close=lambda: None))
+  view = nmv.NavMapView()
+  assert view._store.root == tc.TILE_ROOT
+
+
+def test_openstreetmap_is_decoded_dark_after_dark_and_as_it_is_by_day(world, monkeypatch):
+  uploads = []
+  monkeypatch.setattr(rl, "update_texture", lambda texture, rgb: uploads.append(np.array(rgb)))
+  world.textures._decode = lambda path: np.full((8, 8, 3), 255, np.uint8)  # a white picture
+  record(monkeypatch)
+  assert world.view.show()
+  tiles = screen_tiles(world)
+  choose_source(world, "osm")
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "night")
+  osm = tc.TileStore(world.store.root, "osm")
+  for tile in tiles:
+    osm.write(tile, PNG)
+  for _ in range(4):
+    world.view._style_checked = -1e9
+    world.view.render(RECT)
+  assert world.view._source == "osm" and world.view._theme == "night" and uploads
+  assert all(u.max() < 40 for u in uploads)  # white paper became a dark map
+
+  uploads.clear()
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "day")
+  generation = world.textures._generation
+  for _ in range(4):
+    world.view._style_checked = -1e9
+    world.view.render(RECT)
+  assert world.view._theme == "day" and world.store.style == "osm"  # the same tiles
+  assert world.textures._generation == generation + 1 and uploads and all(u.min() == 255 for u in uploads)  # redone light
+
+
+def test_mapbox_night_tiles_are_never_filtered(world, monkeypatch):
+  uploads = []
+  monkeypatch.setattr(rl, "update_texture", lambda texture, rgb: uploads.append(np.array(rgb)))
+  world.textures._decode = lambda path: np.full((8, 8, 3), 255, np.uint8)
+  record(monkeypatch)
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "night")
+  assert world.view.show()
+  for tile in screen_tiles(world):
+    world.store.write(tile, PNG)
+  for _ in range(4):
+    world.view._style_checked = -1e9
+    world.view.render(RECT)
+  assert uploads and all(u.min() == 255 for u in uploads)  # Mapbox has its own night style: the picture is shown as it is
+
+
+def test_the_display_row_shows_with_the_map_on_and_writes_the_choice(window, tmp_path, monkeypatch):
+  from openpilot.selfdrive.ui.sunnypilot.layouts.settings import display
+  monkeypatch.setattr(c3xl_settings, "EXTRA", tmp_path)
+  monkeypatch.setattr(display, "C3XL", True)
+  layout = display.DisplayLayout()
+  row = layout._nav_source
+  assert row is not None and row.title == "Map Source" and row.action_item.selected_button == 0
+  layout._update_state()
+  assert not row.is_visible  # the map is off: nothing to choose
+  c3xl_settings.set_nav_fullscreen_enabled(True)
+  layout._update_state()
+  assert row.is_visible
+  row.action_item.callback(1)  # a tap on OpenStreetMap
+  assert c3xl_settings.nav_map_source() == "osm" and (tmp_path / "NavMapSource").read_text() == "osm"
+  row.action_item.callback(0)
+  assert c3xl_settings.nav_map_source() == "mapbox"
+  c3xl_settings.set_nav_map_source("osm")  # changed elsewhere: the row follows
+  layout._update_state()
+  assert row.action_item.selected_button == 1
+  monkeypatch.setattr(display, "C3XL", False)
+  assert display.DisplayLayout()._nav_source is None  # not on other hardware
+
+
+# ---------------------------------------------------------------------------------- warnings stay visible over the map
+
+def real_alert_road_view(world, monkeypatch, size, status, text1, text2):
+  """The real road view with the real map and the real AlertRenderer, a real selfdriveState with an alert, and every draw call recorded."""
+  from openpilot.selfdrive.ui.onroad import alert_renderer
+  from openpilot.system.ui.lib.application import gui_app
+  view, calls = road_view(world, monkeypatch)
+  state = log_capnp.Event.new_message().init("selfdriveState")
+  state.alertSize, state.alertStatus, state.alertText1, state.alertText2 = size, status, text1, text2
+  world.sm.valid["selfdriveState"] = world.sm.alive["selfdriveState"] = world.sm.updated["selfdriveState"] = True
+  world.sm.recv_time["selfdriveState"] = time.monotonic()
+  world.sm.data["selfdriveState"] = state
+  monkeypatch.setattr(ui_state, "received_since_started", lambda name: True, raising=False)
+  monkeypatch.setattr(ui_state, "started_time", time.monotonic(), raising=False)
+  monkeypatch.setattr(gui_app, "sunnypilot_ui", lambda: False)
+  view.alert_renderer = alert_renderer.AlertRenderer()
+  tile = mv.tile_of(*CAR, mv.pick_tile_zoom(mv.view_zoom_for_speed(14.0)))
+  world.store.write(tile, PNG)
+  log, texts = record(monkeypatch)
+  for name in ("draw_text_ex", "draw_rectangle_lines_ex", "draw_rectangle_rounded_lines_ex"):
+    monkeypatch.setattr(rl, name, lambda *a, _n=name, **k: log.append((_n, a)))
+  return view, log, alert_renderer
+
+
+@pytest.mark.parametrize("size", ["small", "mid", "full"])
+def test_a_critical_alert_is_drawn_over_the_whole_map_and_the_border_after_it(world, window, monkeypatch, size):
+  view, log, alert_renderer = real_alert_road_view(world, monkeypatch, size, "critical", "BRAKE!", "Risk of Collision")
+  for _ in range(3):
+    log.clear()
+    view._render(RECT)
+  names = [name for name, _ in log]
+  assert "draw_texture_pro" in names and "polygon" in names  # the map was there
+  last_map = max(i for i, name in enumerate(names) if name in ("draw_texture_pro", "polygon", "draw_circle_v"))
+  last_card = max(i for i, (name, a) in enumerate(log) if name == "draw_rectangle_rounded" and a[0].height < 200 and a[0].y > 900)
+  colour = alert_renderer.ALERT_COLORS[alert_renderer.AlertStatus.critical]
+  backgrounds = [i for i, (name, a) in enumerate(log)
+                 if (name == "draw_rectangle_rounded" and a[3] == colour) or (name == "draw_rectangle_rec" and a[1] == colour)]
+  assert backgrounds, "the alert's red background was not drawn"
+  assert min(backgrounds) > last_map and min(backgrounds) > last_card  # over the map, its cards and its attribution
+  if size == "full":
+    rect = next(a[0] for name, a in log if name == "draw_rectangle_rec" and a[1] == colour)
+    assert rect.width == RECT.width - 2 * nmv_border() and rect.height == RECT.height - 2 * nmv_border()  # the whole picture
+  else:
+    rect = next(a[0] for name, a in log if name == "draw_rectangle_rounded" and a[3] == colour)
+    assert rect.y + rect.height > RECT.height - 80 and rect.width > RECT.width - 200  # the strip along the bottom
+  texts = [a[1] for name, a in log if name == "draw_text_ex" and a[1]]
+  assert any("BRAKE" in t for t in texts)
+  assert names[-1] == "draw_rectangle_rounded_lines_ex" and "draw_rectangle_lines_ex" in names  # the status border is the last thing drawn
+  assert names.index("draw_rectangle_lines_ex") > max(backgrounds)
+
+
+def nmv_border():
+  from openpilot.selfdrive.ui import UI_BORDER_SIZE
+  return UI_BORDER_SIZE
+
+
+@pytest.mark.parametrize("status", ["normal", "userPrompt", "critical"])
+def test_every_alert_status_draws_its_own_colour_over_the_map(world, window, monkeypatch, status):
+  view, log, alert_renderer = real_alert_road_view(world, monkeypatch, "mid", status, "Take Control", "Steering Temporarily Unavailable")
+  view._render(RECT)
+  colour = alert_renderer.ALERT_COLORS[getattr(alert_renderer.AlertStatus, status)]
+  assert any(name == "draw_rectangle_rounded" and a[3] == colour for name, a in log)
+  assert any(name == "draw_text_ex" and a[1] and "Take Control" in a[1] for name, a in log)
+
+
+def test_no_alert_leaves_the_map_clear(world, window, monkeypatch):
+  view, log, alert_renderer = real_alert_road_view(world, monkeypatch, "none", "normal", "", "")
+  view._render(RECT)
+  colours = list(alert_renderer.ALERT_COLORS.values())
+  assert not any(name == "draw_rectangle_rounded" and a[3] in colours for name, a in log)
