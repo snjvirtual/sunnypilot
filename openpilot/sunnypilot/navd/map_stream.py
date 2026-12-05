@@ -21,6 +21,7 @@ MAP_STREAM_NAME = "phone_navi"
 MAP_WIDTH = 384
 MAP_HEIGHT = 512
 MAP_JPEG_MAX_BYTES = 4 * 1024 * 1024
+KEEPALIVE_S = 1.0  # the newest picture is sent again this often (see MapStreamPublisher.next_rgb)
 
 
 def to_rgb(image_bytes: bytes) -> bytes:
@@ -55,15 +56,33 @@ class MapStreamPublisher:
         except queue.Empty:
           pass
 
+  def next_rgb(self, last: bytes | None, timeout: float = KEEPALIVE_S) -> tuple[bytes | None, bool]:
+    """(rgb to send, stop). A new map image is decoded when one arrived; when none did within `timeout` the last picture is
+    sent again. The panel treats a stream that is silent for 3 s as dead and shows black, but a map is fetched every 6 s while
+    driving (every 60 s parked): re-sending keeps the picture on screen between fetches, and only a stopped process goes black."""
+    try:
+      image_bytes = self.frames.get(timeout=timeout)
+    except queue.Empty:
+      return last, False
+    if image_bytes is None:
+      return None, True
+    try:
+      return to_rgb(image_bytes), False
+    except Exception:
+      LOGGER.exception("map frame decode failed")
+      return last, False
+
   def _run(self) -> None:
+    rgb = None
     while True:
-      image_bytes = self.frames.get()
-      if image_bytes is None:
+      rgb, stop = self.next_rgb(rgb)
+      if stop:
         return
+      if rgb is None:
+        continue
       try:
-        rgb = to_rgb(image_bytes)
         now = time.monotonic_ns()
         self.server.send(VisionStreamType.VISION_STREAM_MAP, rgb, self.frame_id, now, now)
         self.frame_id += 1
       except Exception:
-        LOGGER.exception("map frame decode failed")
+        LOGGER.exception("map frame send failed")
