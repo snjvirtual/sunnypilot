@@ -4,13 +4,18 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import os
 from enum import IntEnum
 
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp
 from openpilot.sunnypilot.system.params_migration import ONROAD_BRIGHTNESS_TIMER_VALUES
+
+
+C3XL = os.environ.get("C3XL") == "1"
 
 
 class OnroadBrightness(IntEnum):
@@ -82,6 +87,19 @@ class DisplayLayout(Widget):
       self._screensaver_toggle,
       self._screensaver_timeout,
     ]
+    # snjvirtual C3XL: the route on a full-screen map instead of the camera (Navigation (Alpha) and a Mapbox token needed)
+    self._nav_fullscreen = None
+    if C3XL:
+      self._nav_fullscreen = toggle_item_sp(
+        title=lambda: tr("Full-Screen Navigation Map"),
+        description=lambda: tr("While a navigation route is active, show a full-screen map (heading up, with the route, the next " +
+                               "turn and the time left) instead of the camera view. Without a route the normal camera view " +
+                               "is shown, even with this on. The map needs an internet connection; map tiles are saved on the " +
+                               "device as you drive, so places you have been before still show without one."),
+        initial_state=c3xl_settings.nav_fullscreen_enabled(),
+        callback=c3xl_settings.set_nav_fullscreen_enabled,
+      )
+      items.append(self._nav_fullscreen)
     return items
 
   @staticmethod
@@ -104,6 +122,8 @@ class DisplayLayout(Widget):
     self._onroad_brightness_timer.action_item.set_enabled(brightness_val not in (OnroadBrightness.AUTO, OnroadBrightness.AUTO_DARK))
 
     self._screensaver_timeout.set_visible(self._screensaver_toggle.action_item.get_state())
+    if self._nav_fullscreen is not None:
+      self._nav_fullscreen.action_item.set_state(c3xl_settings.nav_fullscreen_enabled())
 
   def _render(self, rect):
     self._scroller.render(rect)

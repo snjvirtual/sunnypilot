@@ -76,6 +76,7 @@ class UIState(UIStateSP):
         "gpsLocationExternal",
         "gpsLocation",
         "navInstruction",
+        "navRoute",  # snjvirtual C3XL: the full-screen navigation map draws the route
         "carOutput",
         "carControl",
         "vehicleParameters",

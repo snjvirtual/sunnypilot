@@ -1,0 +1,378 @@
+"""
+snjvirtual/sp: the full-screen navigation map (Settings > Display > Full-Screen Navigation Map).
+
+Replaces the camera picture while a route is active: Mapbox tiles from the cache `maptiled` fills, turned so the heading is up,
+with the route, the car, the destination, the next maneuver and the time and distance left. With the switch off, or with no route,
+the normal camera view stays (AugmentedRoadView asks `show()` every frame). The HUD (speeds, alerts) is drawn over it as usual.
+
+Drawing is done here; the maths is in sunnypilot/navd/map_view.py and the files in sunnypilot/navd/tile_cache.py.
+"""
+import math
+import queue
+import threading
+import time
+from collections import OrderedDict
+
+import numpy as np
+import raylib_nb as rl
+
+from openpilot.common.time_helpers import system_time_trusted
+from openpilot.selfdrive.navigation.helpers import latest_gps_source
+from openpilot.selfdrive.ui.onroad.nav_text import CjkText, ascii_only, has_cjk
+from openpilot.selfdrive.ui.onroad.navigation import format_distance
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+from openpilot.sunnypilot.navd import map_view
+from openpilot.sunnypilot.navd.map_view import Route, Tile
+from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR
+from openpilot.sunnypilot.navd.mapbox_map import map_style
+from openpilot.sunnypilot.navd.status import read_status
+from openpilot.sunnypilot.navd.tile_cache import TileStore
+from openpilot.system.ui.lib.application import FontWeight, TextAlignmentVertical
+from openpilot.system.ui.lib.polygon import draw_polygon
+from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.label import gui_label
+
+BACKGROUND = rl.Color(15, 21, 27, 255)
+ROUTE_OUTLINE = rl.Color(8, 40, 110, 255)
+ROUTE_FILL = rl.Color(38, 132, 255, 255)
+BANNER = rl.Color(12, 104, 78, 238)
+CHIP = rl.Color(18, 24, 30, 225)
+WHITE_SOFT = rl.Color(255, 255, 255, 215)
+MUTED = rl.Color(190, 205, 215, 255)
+CAR_BLUE = rl.Color(46, 140, 255, 255)
+PIN_RED = rl.Color(255, 59, 48, 255)
+
+MAX_TEXTURES = 48
+UPLOADS_PER_FRAME = 1
+ABSENT_RECHECK_S = 1.0
+BAD_TILE_RETRY_S = 30.0
+GPS_GRACE_S = 15.0
+NAV_GRACE_S = 30.0
+ZOOM_TAU_S = 2.5
+BEARING_TAU_S = 0.35
+MAX_COORD = 2600.0  # the route is cut this many pixels from the car (the screen's far corner is 1330): beyond adds nothing, and is a risk for the rasteriser
+ROUTE_AHEAD_M = 6000.0
+STATUS_CHECK_S = 2.0
+
+
+def should_show_map(enabled: bool, navigation_enabled: bool, destination_set: bool, route_points: int, gps_age_s: float,
+                    nav_age_s: float) -> bool:
+  """The map replaces the camera only while there is a route to show and a position to show it at. A short GPS or navigation
+  gap (a tunnel, a reroute) keeps the map; a long one gives the camera back."""
+  return (enabled and navigation_enabled and destination_set and route_points >= 2
+          and gps_age_s <= GPS_GRACE_S and nav_age_s <= NAV_GRACE_S)
+
+
+def decode_tile(path) -> np.ndarray | None:
+  """A cached tile file as RGB pixels, or None when it isn't a readable image."""
+  try:
+    from PIL import Image
+    with Image.open(path) as image:
+      return np.ascontiguousarray(np.asarray(image.convert("RGB"), dtype=np.uint8))
+  except Exception:
+    return None
+
+
+class TileTextures:
+  """Tile pictures as GPU textures. Files are decoded off the drawing thread; at most UPLOADS_PER_FRAME reach the GPU per frame."""
+
+  def __init__(self, store: TileStore, decode=decode_tile, threaded: bool = True):
+    self.store = store
+    self._decode = decode
+    self._textures: OrderedDict[Tile, tuple[object, int, int]] = OrderedDict()
+    self._pending: set[Tile] = set()
+    self._absent: dict[Tile, float] = {}
+    self._bad: dict[Tile, float] = {}
+    self._requests: queue.Queue = queue.Queue()
+    self._decoded: queue.SimpleQueue = queue.SimpleQueue()
+    self._threaded = threaded
+    self._thread: threading.Thread | None = None
+    if threaded:
+      self._thread = threading.Thread(target=self._work, name="map-tiles", daemon=True)
+      self._thread.start()
+
+  def _work(self) -> None:
+    while True:
+      tile = self._requests.get()
+      if tile is None:
+        return
+      self._decoded.put((tile, self._decode(self.store.path(tile))))
+
+  def request(self, tile: Tile, now: float) -> None:
+    if tile in self._textures or tile in self._pending:
+      return
+    if now - self._absent.get(tile, -1e9) < ABSENT_RECHECK_S or now - self._bad.get(tile, -1e9) < BAD_TILE_RETRY_S:
+      return
+    if not self.store.has(tile):
+      self._absent[tile] = now
+      return
+    self._pending.add(tile)
+    if self._threaded:
+      self._requests.put(tile)
+    else:
+      self._decoded.put((tile, self._decode(self.store.path(tile))))
+
+  def pump(self, now: float) -> None:
+    """Move decoded tiles to the GPU (call once per frame)."""
+    for _ in range(UPLOADS_PER_FRAME):
+      try:
+        tile, rgb = self._decoded.get_nowait()
+      except queue.Empty:
+        return
+      self._pending.discard(tile)
+      if rgb is None:
+        self._bad[tile] = now
+        self.store.discard(tile)  # a damaged file: fetched again
+        continue
+      height, width = rgb.shape[:2]
+      texture = rl.load_texture_from_image(rl.Image(None, width, height, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8))
+      rl.update_texture(texture, rgb)
+      rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+      self._textures[tile] = (texture, width, height)
+
+  def get(self, tile: Tile):
+    """(texture, width, height) or None; marks the tile as used now."""
+    entry = self._textures.get(tile)
+    if entry is not None:
+      self._textures.move_to_end(tile)
+    return entry
+
+  def trim(self, keep: set[Tile]) -> None:
+    """Free the least recently used textures beyond the limit (never one in use this frame)."""
+    for tile in list(self._textures):
+      if len(self._textures) <= MAX_TEXTURES:
+        break
+      if tile not in keep:
+        rl.unload_texture(self._textures.pop(tile)[0])
+
+  def close(self) -> None:
+    if self._thread is not None:
+      self._requests.put(None)
+    for texture, _, _ in self._textures.values():
+      rl.unload_texture(texture)
+    self._textures.clear()
+
+
+def arrow_shape(modifier: str) -> list[tuple[float, float]]:
+  """The maneuver arrow (the panel's one): straight up for 'straight', else a turn toward the modifier's side."""
+  flip = -1 if 'left' in modifier else 1
+  if modifier in ('straight', ''):
+    return [(0, 14), (0, -12), (-6, -5), (0, -12), (6, -5)]
+  return [(-flip * 9, 14), (-flip * 9, -4), (-flip * 2, -9), (flip * 9, -9), (flip * 3, -15), (flip * 9, -9), (flip * 3, -3)]
+
+
+class NavMapView(Widget):
+  def __init__(self, store: TileStore | None = None, textures: TileTextures | None = None):
+    super().__init__()
+    self._store = store or TileStore(style=map_style())
+    self._textures = textures or TileTextures(self._store)
+    self._cjk = CjkText()
+    self._route = Route()
+    self._route_frame = -1
+    self._fix: tuple[float, float, float, float] | None = None  # lat, lon, speed, bearing at the last fix
+    self._fix_time = -1e9
+    self._nav_time = -1e9
+    self._bearing = 0.0
+    self._zoom = map_view.view_zoom_for_speed(0.0)
+    self._tile_zoom: int | None = None
+    self._enabled_checked = -1e9
+    self._enabled = False
+    self._style_checked = -1e9
+    self._status_checked = -1e9
+    self._status_text = ""
+    self._last_draw = time.monotonic()
+
+  # ------------------------------------------------------------------ state, once per frame (also while the camera shows)
+
+  def show(self) -> bool:
+    """Update from the messages and say whether the map should be on screen now."""
+    now = time.monotonic()
+    sm = ui_state.sm
+    if now - self._enabled_checked > 0.5:
+      self._enabled_checked = now
+      self._enabled = c3xl_settings.nav_fullscreen_enabled()
+    if not self._enabled:
+      return False
+    if not ui_state.nav_destination_set:
+      self._route = Route()
+    elif sm.updated['navRoute']:
+      coords = sm['navRoute'].coordinates
+      self._route = Route([c.latitude for c in coords], [c.longitude for c in coords])
+    if sm.valid['navInstruction'] and sm.alive['navInstruction']:
+      self._nav_time = now
+    source = latest_gps_source(sm)
+    if source is not None and (sm.updated[source] or self._fix is None):
+      gps = sm[source]
+      bearing = gps.bearingDeg if gps.speed > 2.0 else (self._fix[3] if self._fix else gps.bearingDeg)
+      self._fix = (float(gps.latitude), float(gps.longitude), float(gps.speed), float(bearing))
+      self._fix_time = now
+    return should_show_map(True, ui_state.navigation_enabled, ui_state.nav_destination_set, len(self._route),
+                           now - self._fix_time, now - self._nav_time)
+
+  def _position(self, now: float) -> tuple[float, float, float, float]:
+    """(lat, lon, speed, bearing) now: the last fix moved on by the speed since it (a fix comes every 0.1 s, a frame every 0.05 s)."""
+    lat, lon, speed, bearing = self._fix
+    ahead = min(max(now - self._fix_time, 0.0), 1.0) * speed if speed > 2.0 else 0.0
+    th = math.radians(bearing)
+    lat += ahead * math.cos(th) / 111_320.0
+    lon += ahead * math.sin(th) / (111_320.0 * max(math.cos(math.radians(lat)), 0.01))
+    return lat, lon, speed, bearing
+
+  # ------------------------------------------------------------------ drawing
+
+  def _render(self, rect: rl.Rectangle):
+    now = time.monotonic()
+    dt = min(max(now - self._last_draw, 0.001), 0.25)
+    self._last_draw = now
+    if self._fix is None:
+      return
+    if now - self._style_checked > 30.0:
+      self._style_checked = now
+      self._store.style = map_style()
+    lat, lon, speed, bearing = self._position(now)
+    self._bearing = map_view.smooth_angle(self._bearing, bearing, dt, BEARING_TAU_S)
+    target = map_view.view_zoom_for_speed(speed)
+    self._zoom += (target - self._zoom) * (1.0 - math.exp(-dt / ZOOM_TAU_S))
+    self._tile_zoom = map_view.pick_tile_zoom(self._zoom, self._tile_zoom)
+    anchor = (rect.x + rect.width * map_view.ANCHOR[0], rect.y + rect.height * map_view.ANCHOR[1])
+
+    rl.draw_rectangle_rec(rect, BACKGROUND)
+    drawn = self._draw_tiles(rect, lat, lon, anchor, now)
+    self._draw_route(rect, lat, lon, anchor)
+    self._draw_car(anchor)
+    if not drawn:
+      self._draw_loading(rect, now)
+    self._draw_banner(rect)
+    self._draw_eta(rect)
+
+  def _draw_tiles(self, rect, lat, lon, anchor, now) -> int:
+    self._textures.pump(now)
+    tiles = map_view.visible_tiles(lat, lon, self._bearing, self._zoom, self._tile_zoom, rect.width, rect.height)
+    scale = map_view.tile_scale(self._zoom, self._tile_zoom)
+    size = map_view.TILE_PX * scale
+    car_x, car_y = map_view.world_px(lat, lon, self._zoom)
+    used: set[Tile] = set()
+    drawn = 0
+    for tile in tiles:
+      z, x, y = tile
+      self._textures.request(tile, now)
+      source = None
+      entry = self._textures.get(tile)
+      if entry is not None:
+        used.add(tile)
+        source = (entry[0], rl.Rectangle(0, 0, entry[1], entry[2]))
+      elif z > map_view.MIN_TILE_ZOOM:  # not here yet: the coarser tile above it, enlarged (blurred, but not a hole)
+        parent = (z - 1, x >> 1, y >> 1)
+        self._textures.request(parent, now)
+        entry = self._textures.get(parent)
+        if entry is not None:
+          used.add(parent)
+          half_w, half_h = entry[1] / 2, entry[2] / 2
+          source = (entry[0], rl.Rectangle((x & 1) * half_w, (y & 1) * half_h, half_w, half_h))
+      if source is None:
+        continue
+      dx, dy = x * size - car_x, y * size - car_y  # the tile's top-left from the car, north up
+      overscan = 0.75  # a hair over each edge: no seams between turned tiles
+      dst = rl.Rectangle(anchor[0], anchor[1], size + 2 * overscan, size + 2 * overscan)
+      rl.draw_texture_pro(source[0], source[1], dst, rl.Vector2(-dx + overscan, -dy + overscan), -self._bearing, rl.WHITE)
+      drawn += 1
+    self._textures.trim(used)
+    return drawn
+
+  def _draw_route(self, rect, lat, lon, anchor) -> None:
+    if len(self._route) < 2:
+      return
+    route_lat, route_lon = self._route.ahead(lat, lon, self._bearing, ROUTE_AHEAD_M)
+    if len(route_lat) < 1:
+      return
+    x, y = map_view.to_screen(route_lat, route_lon, lat, lon, self._bearing, self._zoom, anchor)
+    points = np.vstack([np.array([anchor]), np.stack([x, y], axis=1)])
+    points = map_view.thin(map_view.cut_at_radius(points, anchor, MAX_COORD), 5.0)
+    width = max(14.0, min(26.0, 6.0 / map_view.meters_per_px(lat, self._zoom)))  # about a lane's width, within sensible limits
+    draw_polygon(rect, map_view.ribbon(points, width + 8.0), ROUTE_OUTLINE)
+    draw_polygon(rect, map_view.ribbon(points, width), ROUTE_FILL)
+    destination = self._destination(lat, lon, anchor)
+    if destination is not None:
+      rl.draw_circle_v(rl.Vector2(*destination), 26, rl.WHITE)
+      rl.draw_circle_v(rl.Vector2(*destination), 20, PIN_RED)
+      rl.draw_circle_v(rl.Vector2(*destination), 7, rl.WHITE)
+
+  def _destination(self, lat, lon, anchor) -> tuple[float, float] | None:
+    end_lat, end_lon = self._route.lat[-1], self._route.lon[-1]
+    x, y = map_view.to_screen(end_lat, end_lon, lat, lon, self._bearing, self._zoom, anchor)
+    if math.hypot(x - anchor[0], y - anchor[1]) > MAX_COORD:
+      return None
+    return float(x), float(y)
+
+  def _draw_car(self, anchor) -> None:
+    rl.draw_circle_v(rl.Vector2(*anchor), 46, rl.Color(46, 140, 255, 60))
+
+    def shape(scale):
+      return np.array([[anchor[0], anchor[1] - 36 * scale], [anchor[0] - 25 * scale, anchor[1] + 26 * scale],
+                       [anchor[0], anchor[1] + 12 * scale], [anchor[0] + 25 * scale, anchor[1] + 26 * scale]], dtype=np.float32)
+    draw_polygon(self._rect, shape(1.28), rl.WHITE)
+    draw_polygon(self._rect, shape(1.0), CAR_BLUE)
+
+  def _text(self, text: str, x: float, y: float, width: float, size: int, color, weight=FontWeight.MEDIUM) -> None:
+    """Latin text, or Chinese through the CJK font (as the panel does): never ?????."""
+    if not text:
+      return
+    if has_cjk(text):
+      if self._cjk.draw(text, x, y, width, size, color):
+        return
+      text = ascii_only(text)
+    gui_label(rl.Rectangle(x, y, width, size + 8), text, size, color, weight, alignment_vertical=TextAlignmentVertical.TOP)
+
+  def _routing(self) -> bool:
+    return ui_state.sm.valid['navInstruction'] and ui_state.sm.alive['navInstruction']
+
+  def _draw_banner(self, rect) -> None:
+    """Google-style: the next maneuver at the top right: arrow, distance, and the street or exit."""
+    if not self._routing():
+      return
+    instruction = ui_state.sm['navInstruction']
+    width, height = min(880.0, rect.width * 0.42), 176.0
+    x, y = rect.x + rect.width - width - 28, rect.y + 70
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.16, 12, BANNER)
+    cx, cy, k = x + 78, y + height / 2, 2.5
+    points = [rl.Vector2(cx + k * px, cy + k * py) for px, py in arrow_shape(instruction.maneuverModifier)]
+    for a, b in zip(points[:-1], points[1:], strict=True):
+      rl.draw_line_ex(a, b, 12, rl.WHITE)
+    for point in points:
+      rl.draw_circle_v(point, 6, rl.WHITE)
+    text_x, text_w = x + 160, width - 180
+    self._text(format_distance(max(0, instruction.maneuverDistance)), text_x, y + 14, text_w, 64, rl.WHITE, FontWeight.BOLD)
+    self._text(instruction.maneuverPrimaryText or '', text_x, y + 88, text_w, 36, rl.WHITE, FontWeight.BOLD)
+    self._text(instruction.maneuverSecondaryText or '', text_x, y + 128, text_w, 30, MUTED)
+
+  def _draw_eta(self, rect) -> None:
+    if not self._routing():
+      return
+    instruction = ui_state.sm['navInstruction']
+    minutes = max(1, round(max(0.0, instruction.timeRemaining) / 60))
+    text = f"{minutes} min   {format_distance(max(0, instruction.distanceRemaining))}"
+    if system_time_trusted():
+      arrival = time.localtime(time.time() + max(0.0, instruction.timeRemaining))  # noqa: TID251  (a clock time: wall clock)
+      text += f"   {arrival.tm_hour:02d}:{arrival.tm_min:02d}"
+    try:
+      from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
+      lift = get_bottom_dev_ui_offset()
+    except Exception:
+      lift = 0
+    width, height = 600.0, 84.0
+    x, y = rect.x + rect.width - width - 28, rect.y + rect.height - height - 28 - lift
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.4, 12, CHIP)
+    self._text(text, x + 28, y + 14, width - 56, 48, rl.WHITE, FontWeight.BOLD)
+
+  def _draw_loading(self, rect, now) -> None:
+    if now - self._status_checked > STATUS_CHECK_S:
+      self._status_checked = now
+      state, text = read_status(EXTRA_PARAMS_DIR / "MapTiles.json")
+      self._status_text = "Map service not running" if state == "not_running" else text
+    self._text("Loading the map...", rect.x + 40, rect.y + rect.height * 0.40, rect.width - 80, 54, rl.WHITE, FontWeight.BOLD)
+    self._text(self._status_text, rect.x + 40, rect.y + rect.height * 0.40 + 70, rect.width - 80, 32, MUTED)
+
+  def close(self) -> None:
+    self._textures.close()
+    self._cjk.close()

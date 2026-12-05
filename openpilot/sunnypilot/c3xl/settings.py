@@ -1,5 +1,5 @@
 """
-snjvirtual C3XL: settings Mr-One keeps as params (RoadCameraViewMode, BeepEnabled), stored as small files instead:
+snjvirtual C3XL: settings Mr-One keeps as params (RoadCameraViewMode, BeepEnabled) and ours (NavFullScreenMap), stored as small files instead:
 upstream's prebuilt params library only accepts the keys it was compiled with.
 """
 import os
@@ -37,6 +37,19 @@ def set_beep_enabled(on: bool) -> None:
     (EXTRA / "BeepDisabled").unlink(missing_ok=True)
   else:
     (EXTRA / "BeepDisabled").touch()
+
+
+def nav_fullscreen_enabled() -> bool:
+  """Settings > Display > Full-Screen Navigation Map. Off unless switched on."""
+  return (EXTRA / "NavFullScreenMap").exists()
+
+
+def set_nav_fullscreen_enabled(on: bool) -> None:
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  if on:
+    (EXTRA / "NavFullScreenMap").touch()
+  else:
+    (EXTRA / "NavFullScreenMap").unlink(missing_ok=True)
 
 
 def camera_stream_target(mode: int, current, v_ego: float, op_long: bool, available: list, wide, narrow,
