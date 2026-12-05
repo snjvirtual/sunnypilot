@@ -79,6 +79,15 @@ Each item: goal, steps, acceptance, files, depends on. Sizes: S days, M 1-2 week
 **F-060 Turn assist live under nudge (L)**, closed-road trials, gate G3.
 **F-070 Supervised A to B trials (L)**, stage reviews with the owner, gate G4.
 
+## Track B: learned policy with route inputs (decide after M1 data)
+
+**F-080 Dataset logging (S, do from M0)**: per-frame route features in ego coordinates (distance and bearing to the next maneuver, junction flag, route curvature ahead, legal limit), plus IMU, into a compact file beside each segment.
+- Acceptance: file written for every route-driving segment, under 1 MB per segment, replayable; no absolute coordinates inside
+**F-081 Training pipeline study (M)**: with the owner's GPU: embedding extraction from frozen vision, policy-head training, export to ONNX; read `compile_modeld.py` and `model_adapters.py` for the exact input contract.
+**F-082 Input plumbing (M)**: new policy input fed by `modeld_v2/modeld.py` (like `speed_limit`), with masking when the route is missing.
+**F-083 Evaluation (M)**: open-loop and replay comparison against the manual drives; shadow mode before any live use (same gates).
+- Depends on: F-010 (shadow), F-080 data
+
 ## Cross-cutting
 
 **F-090 Safety hazard log (S)**: keep a living table of hazards, mitigations and tests; review at every gate.

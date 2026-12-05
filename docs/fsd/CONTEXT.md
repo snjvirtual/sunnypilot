@@ -11,7 +11,7 @@ A sunnypilot build for a **comma 3X-style third-party device ("C3XL")** in a **K
 | Branch | Role |
 | :-- | :-- |
 | `c3xl-sp-dev` | **Daily driver. The device's updater follows its tip and applies it by itself when parked.** Pushing here is a deploy. Move it only on the owner's explicit instruction |
-| `c3xl-sp-dev-next` | Staging for the daily driver. All work lands here first; the owner then says "move c3xl-sp-dev to <commit>" |
+| `c3xl-sp-dev-next` | Retired on 2026-12-05 (identical to `c3xl-sp-dev`; the owner deletes it on GitHub). Daily-branch work now uses a short-lived feature branch, then a fast-forward of `c3xl-sp-dev` on the owner's explicit instruction |
 | `c3xl-fsd-experimental` | This experiment. Never the updater target |
 | `c3xl-dev`, `c3xl-dev-vision`, `c3xl-dev-radar` | Older Mr-One-based branches (kept; not the current line) |
 
@@ -44,7 +44,7 @@ A sunnypilot build for a **comma 3X-style third-party device ("C3XL")** in a **K
 
 ## Lessons (each cost time once)
 
-1. Pushing to `c3xl-sp-dev` deploys. Work on staging
+1. Pushing to `c3xl-sp-dev` deploys. Work on a feature branch and move `c3xl-sp-dev` only on the owner's explicit instruction; then deploy with the safe procedure (the updater may or may not pull by itself, and its pull has no automatic revert)
 2. A UI change must be run for real before it ships (see Testing)
 3. A flag-style test that only reads source text proves nothing about behaviour
 4. Replay and analysis scripts must tolerate this build's field names (`radarState` leads use `present`, not `status`)

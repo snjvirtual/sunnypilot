@@ -8,6 +8,7 @@ This folder is the hand-over for a new session (or the owner, later) to start th
 | `deck.html` | The same deck as one self-contained page: open it in a browser (arrow keys, `P` to print). Rebuild: `python3 docs/fsd/build_deck.py` |
 | `CONTEXT.md` | Project, branch roles, owner rules, how the device is reached and deployed, testing, lessons, message slots |
 | `BACKLOG.md` | Work items with steps and acceptance, from M0 |
+| `RESEARCH_NOTES.md` | The owner's research note on training a custom policy (file `Useful Information` in the repo root), checked against this code: what holds, what is unverified |
 
 ## In five lines
 
@@ -19,7 +20,7 @@ This folder is the hand-over for a new session (or the owner, later) to start th
 
 ## Branch
 
-`c3xl-fsd-experimental`, created from `c3xl-sp-dev-next` @ 197bed7 on 2026-12-05. The daily branch keeps moving; merge or rebase from `c3xl-sp-dev-next` when you need its fixes (no force-pushes of shared branches).
+`c3xl-fsd-experimental`, created from the daily branch at 197bed7 on 2026-12-05 (then called `c3xl-sp-dev-next`, now retired). The daily branch `c3xl-sp-dev` keeps moving; merge or rebase from it when you need its fixes (no force-pushes of shared branches).
 
 ## Not in this repository (ask the owner)
 
