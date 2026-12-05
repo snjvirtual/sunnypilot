@@ -158,6 +158,8 @@ procs = [
   PythonProcess("native_rebuild", "openpilot.sunnypilot.native_rebuild", only_offroad, enabled=C3XL),
   # snjvirtual/sunnypilot: drives and logs to the PC over Tailscale (chunks, checksums, resumable); PC side: tools/c3xl_receiver
   PythonProcess("driveuploadd", "openpilot.sunnypilot.driveupload.driveuploadd", drive_upload_ok, enabled=C3XL),
+  # snjvirtual/sunnypilot: the power diary (panda voltage/ignition once a second, power-loss detection), parked or driving
+  PythonProcess("powerlogd", "openpilot.sunnypilot.c3xl.powerdiary", always_run, enabled=C3XL),
   # snjvirtual C3XL: Taiwan speed-camera warnings (data.gov.tw 7320): list kept up to date whenever online, detection onroad
   PythonProcess("speedcam_updater", "openpilot.sunnypilot.speedcam.updater", always_run, enabled=C3XL),
   PythonProcess("speedcamd", "openpilot.sunnypilot.speedcam.speedcamd", only_onroad, enabled=C3XL),
