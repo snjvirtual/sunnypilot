@@ -37,7 +37,7 @@ from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR
 from openpilot.sunnypilot.navd.nav_theme import DAY, NIGHT, pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.status import read_status
 from openpilot.sunnypilot.navd.tile_cache import TileStore
-from openpilot.sunnypilot.navd.tile_sources import OSM, attribution, night_filter
+from openpilot.sunnypilot.navd.tile_sources import OSM, attribution, effective_source, night_filter
 from openpilot.system.ui.lib.application import FontWeight, TextAlignmentVertical
 from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.widgets import Widget
@@ -227,7 +227,7 @@ def arrow_shape(modifier: str) -> list[tuple[float, float]]:
 class NavMapView(Widget):
   def __init__(self, store: TileStore | None = None, textures: TileTextures | None = None):
     super().__init__()
-    self._source_setting = c3xl_settings.nav_map_source()
+    self._source_setting = effective_source(c3xl_settings.nav_map_source())  # the choice, or OpenStreetMap at Mapbox's monthly limit
     self._source = self._source_setting  # the map source on screen (the setting, once the new one's tiles are in: see _update_theme)
     self._store = store or TileStore(style=tile_style(NIGHT, source=self._source))
     self._theme = NIGHT  # the look on screen (follows the store's style: see _update_theme)
@@ -259,7 +259,7 @@ class NavMapView(Widget):
     if now - self._enabled_checked > 0.5:
       self._enabled_checked = now
       self._enabled = c3xl_settings.nav_fullscreen_enabled()
-      self._source_setting = c3xl_settings.nav_map_source()
+      self._source_setting = effective_source(c3xl_settings.nav_map_source())
     if not self._enabled:
       return False
     if not ui_state.nav_destination_set:

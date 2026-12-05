@@ -9,16 +9,30 @@ snjvirtual/sp: where the full-screen navigation map's tiles come from (Settings 
   this app (1024 px of Mapbox) is four 256 px OSM tiles one zoom in, stitched into one 512 px picture, kept whole in the cache.
   The picture is the same by day and night: the night look is made when it is drawn (night_filter), the cache holds one copy.
 
+At Mapbox's monthly tile limit the map falls back to OpenStreetMap until the next month (effective_source).
+
 Both write to the same cache (/data/map_tiles, one folder per source/style) and the UI reads it the same way.
 """
 import io
 
 import numpy as np
 
+from openpilot.sunnypilot.navd import mapbox_usage
 from openpilot.sunnypilot.navd.tile_cache import DENIED_PAUSE_S, RATE_LIMIT_PAUSE_S, Tile, TileFetcher, TileStore
 
 MAPBOX, OSM = "mapbox", "osm"
 OSM_STYLE = "osm"  # the folder of its tiles in the cache
+
+
+def effective_source(chosen: str, meter=None) -> str:
+  """The source the map shows and maptiled fetches: the one chosen in Settings, except that once Mapbox's monthly tile limit is reached
+  (mapbox_usage.py) the map is OpenStreetMap's until the next month, and then Mapbox's again. `meter`: the caller's own counter, asked
+  as well as the saved counts."""
+  if chosen == MAPBOX and (mapbox_usage.file_blocked("static_tiles") or (meter is not None and meter.blocked("static_tiles"))):
+    return OSM
+  return chosen
+
+
 OSM_HOST = "https://tile.openstreetmap.org"
 OSM_USER_AGENT = "c3xl-navmap/1.0 (openpilot fork; low-volume personal use)"  # says what the app is, not who uses it
 OSM_REQUESTS_PER_MINUTE = 60

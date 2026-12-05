@@ -106,7 +106,8 @@ class DisplayLayout(Widget):
         description=lambda: tr("Mapbox: sharper navigation map, needs your Mapbox token; the tiles along the route are saved ahead " +
                                "of the car. OpenStreetMap: no token, standard map, only the tiles on screen are loaded (as its tile " +
                                "policy asks) and it is dark after sunset. Either way tiles are kept on the device (they survive " +
-                               "software updates and are used first, so the map also shows without a connection)."),
+                               "software updates and are used first, so the map also shows without a connection). If your Mapbox " +
+                               "monthly limit is reached, the map uses OpenStreetMap until the next month."),
         buttons=[lambda: tr("Mapbox"), lambda: tr("OpenStreetMap")],
         selected_index=c3xl_settings.NAV_MAP_SOURCES.index(c3xl_settings.nav_map_source()),
         button_width=330,

@@ -20,7 +20,7 @@ from openpilot.sunnypilot.navd import map_view, mapbox_usage
 from openpilot.sunnypilot.navd.map_view import Route, Tile
 from openpilot.sunnypilot.navd.nav_theme import pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.tile_cache import FREE_FLOOR_BYTES, MAX_CACHE_BYTES, TILE_ROOT, TOUCH_EVERY_S, TileFetcher, TileStore
-from openpilot.sunnypilot.navd.tile_sources import MAPBOX, MAPBOX_TTL_S, OSM, OsmTileFetcher
+from openpilot.sunnypilot.navd.tile_sources import MAPBOX, MAPBOX_TTL_S, OSM, OsmTileFetcher, effective_source
 
 SCREEN_W, SCREEN_H = 2160.0, 1080.0  # the map as big as it can be: a smaller map (sidebar open) needs a subset
 AHEAD_M = 5000.0
@@ -73,9 +73,9 @@ def main():
 
   params = Params()
   sm = messaging.SubMaster(['navRoute', 'gpsLocation', 'gpsLocationExternal'])
-  map_source = settings.nav_map_source()
-  store = TileStore(TILE_ROOT, style_for(None, Route(), time.time(), False, map_source))  # noqa: TID251  (the sun's position: wall clock)
   usage = mapbox_usage.shared()  # Mapbox tiles are counted and stop at the month's limit; OpenStreetMap's are not Mapbox's
+  map_source = effective_source(settings.nav_map_source(), usage)
+  store = TileStore(TILE_ROOT, style_for(None, Route(), time.time(), False, map_source))  # noqa: TID251  (the sun's position: wall clock)
   fetchers = {MAPBOX: TileFetcher(store, lambda: get_mapbox_token(params), ttl_s=MAPBOX_TTL_S, meter=usage), OSM: OsmTileFetcher(store)}
   status_path = EXTRA_PARAMS_DIR / STATUS_FILE_NAME
   route = Route()
@@ -84,6 +84,7 @@ def main():
   zoom: int | None = None
   last_plan = last_prune = last_status = 0.0
   last_touch = -TOUCH_EVERY_S  # the first plan marks its tiles as in use right away
+  last_choice: tuple[str, str] | None = None
   fetched = 0
 
   while True:
@@ -108,7 +109,12 @@ def main():
         bearing = gps.bearingDeg
     if now - last_plan >= PLAN_EVERY_S:
       last_plan = now
-      map_source = settings.nav_map_source()
+      chosen = settings.nav_map_source()
+      map_source = effective_source(chosen, usage)  # at Mapbox's monthly tile limit: OpenStreetMap until the next month
+      if (chosen, map_source) != last_choice:
+        if map_source != chosen:
+          cloudlog.warning(f"maptiled: {usage.reason('static_tiles')}: using OpenStreetMap until then")
+        last_choice = (chosen, map_source)
       store.style = style_for(car, route, time.time(), system_time_trusted(), map_source)  # noqa: TID251  (the sun's position: wall clock)
       tiles, zoom = plan_tiles(car, bearing, speed, route, zoom, ahead=map_source == MAPBOX)
     fetcher = fetchers[map_source]
@@ -137,14 +143,14 @@ def main():
       missing = sum(1 for t in tiles if not store.has(t))
       if map_source == MAPBOX and not get_mapbox_token(params):
         state, detail = "no_token", ""
-      elif map_source == MAPBOX and missing and usage.blocked("static_tiles"):
-        state, detail = "limit", usage.reason("static_tiles") + "; stored tiles still show"
       elif low_disk and missing:
         state, detail = "disk_low", "little free space left on the device"
       elif fetcher.last_error and missing:
         state, detail = "tile_error", f"{map_source}: {fetcher.last_error}"
       else:
         state, detail = "ok", f"{len(tiles) - missing}/{len(tiles)} tiles ready ({map_source}), {fetched} fetched this run"
+        if last_choice is not None and last_choice[1] != last_choice[0]:
+          detail += "; Mapbox's monthly tile limit is reached, OpenStreetMap until the next month"
       write_status(state, detail, status_path)
 
 

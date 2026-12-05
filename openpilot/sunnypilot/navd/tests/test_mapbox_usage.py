@@ -208,6 +208,62 @@ def test_months_and_names():
   assert mu.month_name("2026-12") == "December" and mu.month_name("2027-01") == "January"
 
 
+# ---------------------------------------------------------------------------------- reading the saved counts
+
+def test_the_saved_counts_say_whether_a_service_is_at_its_limit(tmp_path, monkeypatch):
+  monkeypatch.setattr(mu, "EXTRA_PARAMS_DIR", tmp_path)
+  clock, mono = Time(DEC), Time(1000)
+  usage, limits = tmp_path / "MapboxUsage.json", tmp_path / "MapboxLimits.json"
+
+  def blocked():
+    mono.t += 10  # (past the few seconds an answer is kept)
+    return mu.file_blocked("static_tiles", clock=clock, mono=mono)
+  assert not blocked()  # no file: nothing counted
+  usage.write_text(json.dumps({"month": "2026-12", "counts": {"static_tiles": 179_999}}))
+  assert not blocked()
+  usage.write_text(json.dumps({"month": "2026-12", "counts": {"static_tiles": 180_000}}))
+  assert blocked()
+  limits.write_text(json.dumps({"static_tiles": None}))
+  assert not blocked()  # no limit
+  limits.write_text(json.dumps({"static_tiles": 100}))
+  assert blocked()
+  clock.t = JAN
+  assert not blocked()  # last month's counts
+  clock.t = 0.0
+  assert blocked()  # a clock that is not set yet: the saved month is taken as it is
+
+
+def test_the_saved_counts_are_read_only_every_few_seconds(tmp_path, monkeypatch):
+  monkeypatch.setattr(mu, "EXTRA_PARAMS_DIR", tmp_path)
+  clock, mono = Time(DEC), Time(1000)
+  (tmp_path / "MapboxUsage.json").write_text(json.dumps({"month": "2026-12", "counts": {"static_tiles": 180_000}}))
+  assert mu.file_blocked("static_tiles", clock=clock, mono=mono)
+  (tmp_path / "MapboxUsage.json").write_text(json.dumps({"month": "2026-12", "counts": {}}))
+  assert mu.file_blocked("static_tiles", clock=clock, mono=mono)  # the screen asks every frame: the files are not read every time
+  mono.t += mu.BLOCKED_CACHE_S + 1
+  assert not mu.file_blocked("static_tiles", clock=clock, mono=mono)
+
+
+def test_the_map_falls_back_to_openstreetmap_only_for_mapbox_at_its_limit(tmp_path, monkeypatch):
+  import time
+
+  from openpilot.sunnypilot.navd import tile_sources as ts
+  monkeypatch.setattr(mu, "EXTRA_PARAMS_DIR", tmp_path)
+  month = mu.month_of(time.time())  # noqa: TID251  (the counts' month is the wall-clock month)
+  (tmp_path / "MapboxUsage.json").write_text(json.dumps({"month": month, "counts": {"static_tiles": 10}}))
+  assert ts.effective_source("mapbox") == "mapbox" and ts.effective_source("osm") == "osm"
+  (tmp_path / "MapboxLimits.json").write_text(json.dumps({"static_tiles": 10}))
+  mu._blocked_cache.clear()
+  assert ts.effective_source("mapbox") == "osm" and ts.effective_source("osm") == "osm"
+  (tmp_path / "MapboxUsage.json").write_text(json.dumps({"month": month, "counts": {"static_tiles": 3}}))
+  mu._blocked_cache.clear()
+  assert ts.effective_source("mapbox") == "mapbox"
+  # a process whose own counter says so, even when the file could not be written
+  meter = make(tmp_path, limits={"static_tiles": 1})
+  meter.reserve("static_tiles")
+  assert ts.effective_source("mapbox", meter) == "osm"
+
+
 # ---------------------------------------------------------------------------------- a bad file or disk
 
 def test_a_damaged_file_starts_again_from_zero_and_is_repaired(tmp_path):

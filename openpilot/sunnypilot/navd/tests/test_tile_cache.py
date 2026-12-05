@@ -303,17 +303,31 @@ def test_maptiled_without_a_token_asks_for_nothing_and_says_so(monkeypatch, tmp_
   assert json.loads((tmp_path / "extra" / "MapTiles.json").read_text())["state"] == "no_token"
 
 
-def test_maptiled_stops_at_the_months_limit_and_says_so(monkeypatch, tmp_path):
+def test_maptiled_switches_to_openstreetmap_at_the_months_limit_and_says_so(monkeypatch, tmp_path):
   import json
 
-  from openpilot.sunnypilot.navd.status import read_status
+  from openpilot.sunnypilot.navd import mapbox_usage
   (tmp_path / "MapboxLimits.json").write_text(json.dumps({"static_tiles": 2}))  # (the test's own meter reads this file)
-  asked = run_maptiled(monkeypatch, tmp_path, 14, destination=True, enabled=True)
-  assert len(asked) == 2 and len(list((tmp_path / "tiles").rglob("*.img"))) == 2  # two tiles, then nothing more is asked
+  monkeypatch.setattr(mapbox_usage, "BLOCKED_CACHE_S", 0.0)  # (on the device the saved counts are looked at every few seconds)
+  monkeypatch.setattr(maptiled, "STATUS_EVERY_S", 0.0)  # ...and the status written every few seconds
+  asked = run_maptiled(monkeypatch, tmp_path, 16, destination=True, enabled=True, content=osm_quarter())
+  mapbox = [u for u in asked if u.startswith("https://api.mapbox.com/")]
+  osm = [u for u in asked if u.startswith("https://tile.openstreetmap.org/")]
+  assert len(mapbox) == 2 and osm and len(osm) % 4 == 0 and len(mapbox) + len(osm) == len(asked)  # two Mapbox tiles, then only OSM
+  assert asked.index(osm[0]) > asked.index(mapbox[-1])  # and no going back
+  assert len(list((tmp_path / "tiles").rglob("*.img"))) == 2 + len(osm) // 4
+  assert not any(u.endswith(".json") for u in asked)
   status = json.loads((tmp_path / "extra" / "MapTiles.json").read_text())
-  assert status["state"] == "limit" and "Static Tiles API: 2 of 2 requests used" in status["detail"] and "stored tiles still show" in status["detail"]
+  assert status["state"] == "ok" and "(osm)" in status["detail"] and "monthly tile limit is reached" in status["detail"]
   assert TOKEN not in json.dumps(status)
-  assert read_status(tmp_path / "extra" / "MapTiles.json")[1].startswith("Mapbox monthly limit reached: Static Tiles API")
+
+
+def test_maptiled_stays_with_mapbox_below_the_limit(monkeypatch, tmp_path):
+  import json
+  (tmp_path / "MapboxLimits.json").write_text(json.dumps({"static_tiles": 1000}))
+  asked = run_maptiled(monkeypatch, tmp_path, 12, destination=True, enabled=True)
+  assert asked and all(u.startswith("https://api.mapbox.com/") for u in asked)
+  assert "limit" not in json.loads((tmp_path / "extra" / "MapTiles.json").read_text())["detail"]
 
 
 def test_the_mapbox_limit_does_not_stop_openstreetmap(monkeypatch, tmp_path):

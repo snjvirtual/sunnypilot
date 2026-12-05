@@ -12,6 +12,8 @@ own brake. The default limits are the upper alert thresholds set in the Mapbox c
   The request is counted before it is sent, so a crash can't lose it.
 - The month follows the clock in UTC and only ever moves forward: a clock that is wrong and behind never resets the counts, and a clock
   that is not set yet (before MIN_VALID_UNIX) is ignored.
+- At the Static Tiles limit the full-screen map switches to OpenStreetMap until the next month (tile_sources.effective_source: maptiled
+  fetches it and the screen shows it, both reading these counts); the other services just stop.
 - Limits can be changed in /data/params_extra/MapboxLimits.json, {"static_images": 50000, "geocoding": null}: a number is the limit (0 stops
   the service), null removes it. The counts already used this month can be set too: python -m openpilot.sunnypilot.navd.mapbox_usage
   This counts what THIS device sent. A token also used elsewhere (a phone, another app) adds to Mapbox's own count.
@@ -46,6 +48,7 @@ FLUSH_S = 30.0         # seconds
 NEAR_MARGIN = 400      # requests: this close to a limit every request is decided under the file lock, on everyone's counts
 LIMITS_RELOAD_S = 30.0
 MIN_VALID_UNIX = 1_767_225_600  # 2026-01-01: a clock before this has not been set yet
+BLOCKED_CACHE_S = 3.0
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
 
@@ -278,6 +281,28 @@ class UsageMeter:
       self._ensure_loaded()
       counts = {key: self.counts.get(key, 0) + self.pending.get(key, 0) for key in SERVICES}
     return summary(self.month, counts, {key: self.limit(key) for key in SERVICES})
+
+
+_blocked_cache: dict[str, tuple[float, bool]] = {}
+
+
+def file_blocked(service: str, clock: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic) -> bool:
+  """Whether the saved counts say `service` is at its limit this month. For a process that only looks (the map screen picks its source
+  with it): it reads the files at most every BLOCKED_CACHE_S seconds. Counts of an earlier month don't count."""
+  key = f"{EXTRA_PARAMS_DIR}/{service}"
+  now = mono()
+  hit = _blocked_cache.get(key)
+  if hit is not None and now - hit[0] < BLOCKED_CACHE_S:
+    return hit[1]
+  month, counts = read_usage()
+  limit = read_limits().get(service)
+  blocked = False
+  if limit is not None and month is not None:
+    today = clock()
+    old = today >= MIN_VALID_UNIX and month < month_of(today)
+    blocked = not old and counts.get(service, 0) >= limit
+  _blocked_cache[key] = (now, blocked)
+  return blocked
 
 
 _shared: UsageMeter | None = None

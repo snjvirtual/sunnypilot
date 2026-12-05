@@ -549,6 +549,37 @@ def test_with_no_tiles_at_all_the_chosen_source_is_taken_at_once(world, monkeypa
   assert world.view._source == "osm" and world.store.style == "osm"  # maptiled fetches it now
 
 
+def write_usage(tmp_path, static_tiles, limit=180_000):
+  """The saved Mapbox counts of this month (what maptiled writes) and the limit."""
+  import json
+  import time
+
+  from openpilot.sunnypilot.navd import mapbox_usage
+  month = mapbox_usage.month_of(time.time())  # noqa: TID251  (the counts' month is the wall-clock month)
+  (tmp_path / "MapboxUsage.json").write_text(json.dumps({"month": month, "counts": {"static_tiles": static_tiles}}))
+  (tmp_path / "MapboxLimits.json").write_text(json.dumps({"static_tiles": limit}))
+  mapbox_usage._blocked_cache.clear()
+
+
+def test_at_mapbox_monthly_tile_limit_the_screen_shows_openstreetmap_and_goes_back_with_the_month(world, monkeypatch, tmp_path):
+  record(monkeypatch)
+  monkeypatch.setattr(nmv, "pick_theme", lambda *a: "night")
+  assert world.view.show()
+  choose_source(world, "mapbox")
+  write_usage(tmp_path, static_tiles=180_000)  # the limit is reached
+  world.view._enabled_checked = -1e9
+  world.view.show()
+  assert world.view._source_setting == "osm"  # the choice is still Mapbox: Settings shows it
+  assert c3xl_settings.nav_map_source() == "mapbox"
+  world.view._style_checked = -1e9
+  world.view.render(RECT)
+  assert world.view._source == "osm" and world.store.style == "osm"  # maptiled fetches OpenStreetMap's now
+  write_usage(tmp_path, static_tiles=5)  # a new month, or a raised limit: back to what was chosen
+  world.view._enabled_checked = -1e9
+  world.view.show()
+  assert world.view._source_setting == "mapbox"
+
+
 def test_the_view_starts_with_the_source_that_is_set(tmp_path, monkeypatch, window):
   monkeypatch.setattr(c3xl_settings, "EXTRA", tmp_path)
   c3xl_settings.set_nav_map_source("osm")
