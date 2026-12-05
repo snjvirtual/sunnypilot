@@ -9,13 +9,14 @@ the car and the destination on a Mapbox static map and publishes it on the same 
 screen). Parked: the whole route fits the image. Moving: centred on the car, heading up.
 
 Requests are rate-limited (at most one every MIN_INTERVAL_S, refreshed on route change, every MOVING_REFRESH_S while
-moving or when the car moved > MOVED_M), well inside Mapbox's free static-image quota.
+moving or when the car moved > MOVED_M), and counted: at the month's limit (mapbox_usage.py) no picture is asked for until the next month.
 """
 import math
 import re
 import time
 import urllib.parse
 
+from openpilot.sunnypilot.navd import mapbox_usage
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
 
 STYLE = "mapbox/navigation-night-v1"
@@ -109,6 +110,7 @@ def main():
 
   params = Params()
   publisher = MapStreamPublisher()
+  usage = mapbox_usage.shared()  # counts every picture asked for; none at the month's limit
   sm = messaging.SubMaster(['navRoute', 'gpsLocationSP', 'gpsLocation', 'gpsLocationExternal'])
   car = None
   bearing, speed = 0.0, 0.0
@@ -142,6 +144,8 @@ def main():
     if url is None:
       continue
     last_request, last_key, last_car = now, key, car
+    if not usage.reserve("static_images"):
+      continue  # the month's limit: the panel keeps its last picture until the next month (said once in the log)
     try:
       response = requests.get(url, timeout=10)
       if response.status_code == 200 and response.content:

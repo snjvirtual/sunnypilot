@@ -42,6 +42,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from openpilot.sunnypilot.navd import mapbox_usage
 from openpilot.sunnypilot.navd.google_geocode import check_google_key, get_google_key, google_geocode, key_hint, put_google_key, \
   remove_google_key, valid_google_key
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR, get_mapbox_token, put_mapbox_token, remove_mapbox_token, \
@@ -200,10 +201,12 @@ GOOGLE_MAX_FROM_VIEW_M = 25_000.0  # Google resolves place names well, but the v
 MAPBOX_GEOCODE_URL = "https://api.mapbox.com/geocoding/v5/mapbox.places"
 
 
-def geocode_address(text: str, near: tuple[float, float] | None, token: str, get=None, timeout: float = 6.0):
+def geocode_address(text: str, near: tuple[float, float] | None, token: str, get=None, timeout: float = 6.0, usage=None):
   """Mapbox (temporary) Geocoding for an address, biased toward `near` (lat, lon): 'Zhongzheng Rd' alone is also a district of Taipei."""
   if not token or not text:
     return None
+  if not (usage or mapbox_usage.shared()).reserve("geocoding"):
+    return None  # the month's limit: the link's own view is used until the next month (the page's status line says so)
   if get is None:
     import requests
     get = requests.get
@@ -647,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
     google_text = f" Google key saved ({key_hint(google)})." if google else ""
     _, nav = read_status()
     return html.escape(describe(self.params.get(DESTINATION_PARAM)) + " " + token + google_text + " Navigation: " + nav + ". " +
-                       tailscale.describe() + ".")
+                       mapbox_usage.report() + " " + tailscale.describe() + ".")
 
   def _places(self) -> list[dict]:
     return [{"slug": slug, "name": p.get("name", slug), "summary": describe(p.get("destination"))}

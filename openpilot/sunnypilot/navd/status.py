@@ -21,6 +21,7 @@ MESSAGES = {
   "error": "Mapbox request failed",
   "tile_error": "Map tiles could not be fetched",
   "disk_low": "Map tiles paused",
+  "limit": "Mapbox monthly limit reached",
 }
 
 

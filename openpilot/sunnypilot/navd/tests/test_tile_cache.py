@@ -303,6 +303,27 @@ def test_maptiled_without_a_token_asks_for_nothing_and_says_so(monkeypatch, tmp_
   assert json.loads((tmp_path / "extra" / "MapTiles.json").read_text())["state"] == "no_token"
 
 
+def test_maptiled_stops_at_the_months_limit_and_says_so(monkeypatch, tmp_path):
+  import json
+
+  from openpilot.sunnypilot.navd.status import read_status
+  (tmp_path / "MapboxLimits.json").write_text(json.dumps({"static_tiles": 2}))  # (the test's own meter reads this file)
+  asked = run_maptiled(monkeypatch, tmp_path, 14, destination=True, enabled=True)
+  assert len(asked) == 2 and len(list((tmp_path / "tiles").rglob("*.img"))) == 2  # two tiles, then nothing more is asked
+  status = json.loads((tmp_path / "extra" / "MapTiles.json").read_text())
+  assert status["state"] == "limit" and "Static Tiles API: 2 of 2 requests used" in status["detail"] and "stored tiles still show" in status["detail"]
+  assert TOKEN not in json.dumps(status)
+  assert read_status(tmp_path / "extra" / "MapTiles.json")[1].startswith("Mapbox monthly limit reached: Static Tiles API")
+
+
+def test_the_mapbox_limit_does_not_stop_openstreetmap(monkeypatch, tmp_path):
+  import json
+  (tmp_path / "MapboxLimits.json").write_text(json.dumps({"static_tiles": 0}))
+  asked = run_maptiled(monkeypatch, tmp_path, 14, destination=True, enabled=True, token=None, map_source="osm", content=osm_quarter())
+  assert asked and all(u.startswith("https://tile.openstreetmap.org/") for u in asked)
+  assert json.loads((tmp_path / "extra" / "MapTiles.json").read_text())["state"] == "ok"
+
+
 def test_maptiled_warms_the_route_before_there_is_a_gps_fix(monkeypatch, tmp_path):
   asked = run_maptiled(monkeypatch, tmp_path, 8, destination=True, enabled=True, hasfix=False)
   assert asked  # a route set while parked: its start is fetched

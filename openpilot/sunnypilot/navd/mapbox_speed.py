@@ -6,13 +6,15 @@ snjvirtual/sunnypilot: the speed limit Mapbox has for the road the car is on, th
 While driving it keeps the last few hundred metres of GPS track and, every few seconds when the car has moved on, asks
 Mapbox Map Matching for it with annotations=maxspeed (the user's token, mapbox.py). The limit of the last matched
 segment is published on mapboxSpeedLimitSP; the resolver uses it only when OSM (mapd) has none (map_slot.py).
-Requests are capped (MAX_PER_HOUR) and back off after errors; nothing is asked without a token or while parked.
+Requests are capped (MAX_PER_HOUR, and the month's limit in mapbox_usage.py) and back off after errors; nothing is asked without a token
+or while parked.
 """
 import math
 import time
 
 import requests
 
+from openpilot.sunnypilot.navd import mapbox_usage
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
 
 POINT_SPACING_M = 25.0     # a track point every 25 m
@@ -53,8 +55,9 @@ def parse_maxspeed(body: dict) -> float | None:
 
 
 class MapboxSpeed:
-  def __init__(self, token_getter=get_mapbox_token, get=requests.get):
+  def __init__(self, token_getter=get_mapbox_token, get=requests.get, usage=None):
     self.token_getter, self.get = token_getter, get
+    self.usage = usage  # mapbox_usage.UsageMeter; this process's own when None
     self.track: list[tuple[float, float, float]] = []  # (lon, lat, unix time)
     self.last_query_at = -1e9
     self.last_query_pos: tuple[float, float] | None = None
@@ -86,6 +89,9 @@ class MapboxSpeed:
     token = self.token_getter()
     if not token:
       self.status, self.backoff_until = "no_token", now + 30
+      return
+    if not (self.usage or mapbox_usage.shared()).reserve("map_matching"):
+      self.status, self.backoff_until = "limit", now + 300  # the month's limit: other sources give the speed limit until the next month
       return
     self.last_query_at, self.last_query_pos = now, self.track[-1][:2]
     self.queries.append(now)

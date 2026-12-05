@@ -145,8 +145,11 @@ class TileFetcher:
   """Fetches missing tiles politely. `get(url, timeout=)` returns an object with status_code, content and headers (requests.get)."""
 
   def __init__(self, store: TileStore, token_fn: Callable[[], str | None] | None, get=None, clock=time.monotonic,
-               per_minute: int = REQUESTS_PER_MINUTE, host: str = MAPBOX_HOST, ttl_s: float | None = None):
+               per_minute: int = REQUESTS_PER_MINUTE, host: str = MAPBOX_HOST, ttl_s: float | None = None, meter=None,
+               service: str = "static_tiles"):
     self.store = store
+    self.meter = meter  # mapbox_usage.UsageMeter: counts each request and stops them at the month's limit (None: no counting)
+    self.service = service
     self.token_fn = token_fn
     self.ttl_s = ttl_s  # a stored tile older than this is fetched again (the old one stays until the new one is there)
     self._session = None
@@ -189,6 +192,8 @@ class TileFetcher:
     token = self.token_fn() if self.token_fn is not None else None
     if not token or tile in self.missing or not self.can_request():
       return False
+    if self.meter is not None and not self.meter.reserve(self.service):
+      return False  # the month's limit: no request until the next month
     self.sent.append(self.clock())
     try:
       response = self._http_get(tile_url(self.store.style, tile, token, self.host))

@@ -16,7 +16,7 @@ Status for diagnosis: /data/params_extra/MapTiles.json (state, detail, cache siz
 """
 import time
 
-from openpilot.sunnypilot.navd import map_view
+from openpilot.sunnypilot.navd import map_view, mapbox_usage
 from openpilot.sunnypilot.navd.map_view import Route, Tile
 from openpilot.sunnypilot.navd.nav_theme import pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.tile_cache import FREE_FLOOR_BYTES, MAX_CACHE_BYTES, TILE_ROOT, TOUCH_EVERY_S, TileFetcher, TileStore
@@ -75,7 +75,8 @@ def main():
   sm = messaging.SubMaster(['navRoute', 'gpsLocation', 'gpsLocationExternal'])
   map_source = settings.nav_map_source()
   store = TileStore(TILE_ROOT, style_for(None, Route(), time.time(), False, map_source))  # noqa: TID251  (the sun's position: wall clock)
-  fetchers = {MAPBOX: TileFetcher(store, lambda: get_mapbox_token(params), ttl_s=MAPBOX_TTL_S), OSM: OsmTileFetcher(store)}
+  usage = mapbox_usage.shared()  # Mapbox tiles are counted and stop at the month's limit; OpenStreetMap's are not Mapbox's
+  fetchers = {MAPBOX: TileFetcher(store, lambda: get_mapbox_token(params), ttl_s=MAPBOX_TTL_S, meter=usage), OSM: OsmTileFetcher(store)}
   status_path = EXTRA_PARAMS_DIR / STATUS_FILE_NAME
   route = Route()
   car, bearing, speed = None, 0.0, 0.0
@@ -136,6 +137,8 @@ def main():
       missing = sum(1 for t in tiles if not store.has(t))
       if map_source == MAPBOX and not get_mapbox_token(params):
         state, detail = "no_token", ""
+      elif map_source == MAPBOX and missing and usage.blocked("static_tiles"):
+        state, detail = "limit", usage.reason("static_tiles") + "; stored tiles still show"
       elif low_disk and missing:
         state, detail = "disk_low", "little free space left on the device"
       elif fetcher.last_error and missing:

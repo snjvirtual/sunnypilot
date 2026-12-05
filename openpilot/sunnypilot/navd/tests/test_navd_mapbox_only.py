@@ -182,3 +182,35 @@ def test_gps_wait_says_why(navd):
   assert m.gps_wait_detail(sm, now=10.).startswith("u-blox sees 4 satellites")
   sm.data["gpsLocationExternal"] = Msg(hasFix=False, satelliteCount=0)
   assert m.gps_wait_detail(sm, now=10.).startswith("u-blox has no fix yet")
+
+
+def test_no_route_is_asked_for_at_the_months_limit_and_the_screen_says_why(navd, monkeypatch):
+  m, tmp = navd
+  (tmp / "MapboxToken").write_text("pk.abc.def")
+  (tmp / "MapboxLimits.json").write_text(json.dumps({"directions": 1}))
+  sent = []
+  monkeypatch.setattr(m.requests, "get", lambda url, params, timeout: (sent.append(url), Resp(200, ROUTE))[1])
+  destination = {"NavDestination": {"latitude": 25.03, "longitude": 121.55}}
+  e, sm = engine(m, tmp, destination)
+  sm.fix("gpsLocation", 25.0, 121.5, now=m.time.monotonic())
+  e.update()
+  assert len(sent) == 1 and e.route is not None and status(tmp)["state"] == "routing"  # the one allowed request
+  e.calculate_route((121.56, 25.04))  # a re-route: over the limit
+  assert len(sent) == 1 and e.route is None
+  s = status(tmp)
+  assert s["state"] == "limit" and "Directions API" in s["detail"] and "resumes" in s["detail"] and "pk." not in s["detail"]
+  from openpilot.sunnypilot.navd import status as nav_status
+  assert nav_status.read_status(tmp / "NavStatus.json")[1].startswith("Mapbox monthly limit reached: Directions API: 1 of 1 requests used this month, resumes ")
+
+
+def test_the_language_retry_is_a_second_request_and_needs_room_for_it(navd, monkeypatch):
+  m, tmp = navd
+  (tmp / "MapboxToken").write_text("pk.abc.def")
+  (tmp / "MapboxLimits.json").write_text(json.dumps({"directions": 1}))
+  sent = []
+  monkeypatch.setattr(m.requests, "get", lambda url, params, timeout: (sent.append(dict(params)), Resp(422, {"message": "language invalid"}))[1])
+  e, sm = engine(m, tmp, {"NavDestination": {"latitude": 25.03, "longitude": 121.55}, "LanguageSetting": "main_xx"})
+  sm.fix("gpsLocation", 25.0, 121.5, now=m.time.monotonic())
+  e.update()
+  assert len(sent) == 1 and "language" in sent[0]  # the retry without it would be a second request: over the limit
+  assert e.route is None and status(tmp)["state"] == "error" and "422" in status(tmp)["detail"]

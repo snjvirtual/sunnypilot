@@ -30,6 +30,7 @@ from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.navigation.navd import RECOMPUTE_HOLD, REROUTE_COUNTER_MIN, REROUTE_DISTANCE, RouteEngine
 from openpilot.selfdrive.navigation.route import along_path, local_meters
+from openpilot.sunnypilot.navd import mapbox_usage
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
 from openpilot.sunnypilot.navd.status import write_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, param_with_waypoints, waypoints_from_param
@@ -251,9 +252,15 @@ class RouteEngineSP(RouteEngine):
 
     coords_str = ';'.join(f'{lon},{lat}' for lon, lat in coordinates)
     url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
+    usage = mapbox_usage.shared()
+    if not usage.reserve('directions'):  # the month's limit: no route or re-route until the next month (the screen says so)
+      self.set_status("limit", usage.reason('directions'))
+      self.clear_route()
+      self.nav_destination = destination
+      return
     try:
       resp = requests.get(url, params=params, timeout=10)
-      if resp.status_code == 422 and 'language' in params:  # a language Mapbox doesn't offer: English instead
+      if resp.status_code == 422 and 'language' in params and usage.reserve('directions'):  # a language Mapbox doesn't offer: English instead
         params.pop('language')
         resp = requests.get(url, params=params, timeout=10)
       if resp.status_code != 200:
