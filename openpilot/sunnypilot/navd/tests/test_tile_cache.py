@@ -209,8 +209,11 @@ class StopLoop(Exception):
   pass
 
 
-def run_maptiled(monkeypatch, tmp_path, rounds, destination, enabled, token=TOKEN, hasfix=True):
-  """maptiled.main() for real, with a scripted message bus and a fake Mapbox; stops after `rounds` passes. Returns what Mapbox was asked."""
+def run_maptiled(monkeypatch, tmp_path, rounds, destination, enabled, token=TOKEN, hasfix=True, map_source=None, content=PNG,
+                 free=10**12, headers=None):
+  """maptiled.main() for real, with a scripted message bus and a fake map server; stops after `rounds` passes. Returns what the server
+  was asked (the request headers go to the list `headers`, if given); `map_source` is the Settings > Display > Map Source choice and
+  `free` the free space on the device."""
   import sys
   import types
 
@@ -224,8 +227,12 @@ def run_maptiled(monkeypatch, tmp_path, rounds, destination, enabled, token=TOKE
   monkeypatch.setattr(tc, "TILE_ROOT", tmp_path / "tiles")
   monkeypatch.setattr(maptiled, "TILE_ROOT", tmp_path / "tiles")
   settings.set_nav_fullscreen_enabled(enabled)
+  if map_source is not None:
+    settings.set_nav_map_source(map_source)
+  monkeypatch.setattr(tc.TileStore, "free_bytes", lambda self: free)
   monkeypatch.setattr(mapbox, "get_mapbox_token", lambda params=None: token)
   asked = []
+  headers_log = headers
 
   class SM:
     def __init__(self, services):
@@ -259,10 +266,13 @@ def run_maptiled(monkeypatch, tmp_path, rounds, destination, enabled, token=TOKE
   helpers = importlib.import_module("openpilot.selfdrive.navigation.helpers")
   monkeypatch.setattr(helpers, "latest_gps_source", lambda sm: "gpsLocation" if hasfix else None)
 
-  def get(url, timeout=0):
+  def get(url, timeout=0, headers=None):
     asked.append(url)
-    return response()
+    if headers is not None and headers_log is not None:
+      headers_log.append(headers)
+    return response(content=content)
   monkeypatch.setattr("requests.get", get)
+  monkeypatch.setattr("requests.Session.get", lambda self, url, timeout=0, headers=None: get(url, timeout, headers))
   try:
     maptiled.main()
   except StopLoop:
@@ -296,3 +306,77 @@ def test_maptiled_without_a_token_asks_for_nothing_and_says_so(monkeypatch, tmp_
 def test_maptiled_warms_the_route_before_there_is_a_gps_fix(monkeypatch, tmp_path):
   asked = run_maptiled(monkeypatch, tmp_path, 8, destination=True, enabled=True, hasfix=False)
   assert asked  # a route set while parked: its start is fetched
+
+
+# ---------------------------------------------------------------------------------- the map source in the maptiled loop
+
+def osm_quarter() -> bytes:
+  import io
+
+  from PIL import Image
+  out = io.BytesIO()
+  Image.new("RGB", (256, 256), (230, 228, 220)).save(out, "PNG")
+  return out.getvalue()
+
+
+def test_maptiled_with_openstreetmap_needs_no_token_and_asks_only_for_the_screen(monkeypatch, tmp_path):
+  import json
+
+  from openpilot.sunnypilot.navd import tile_sources as ts
+  headers = []
+  asked = run_maptiled(monkeypatch, tmp_path, 14, destination=True, enabled=True, token=None, map_source="osm", content=osm_quarter(),
+                       headers=headers)
+  assert asked and len(asked) % 4 == 0  # four requests per tile
+  assert all(u.startswith("https://tile.openstreetmap.org/") and u.endswith(".png") for u in asked)
+  assert len(headers) == len(asked) and {h["User-Agent"] for h in headers} == {ts.OSM_USER_AGENT}
+  stored = list((tmp_path / "tiles" / "osm").rglob("*.img"))
+  assert len(stored) == len(asked) // 4 and not list((tmp_path / "tiles").glob("mapbox*"))
+  status = json.loads((tmp_path / "extra" / "MapTiles.json").read_text())
+  assert status["state"] == "ok" and "osm" in status["detail"]
+  # only tiles the screen shows: none of the route ahead (OpenStreetMap's policy is against fetching ahead)
+  route = mv.Route([25.0 + i * 1e-4 for i in range(200)], [121.5] * 200)
+  screen, _ = maptiled.plan_tiles((25.0, 121.5), 0.0, 14.0, route, None, ahead=False)
+  parts = [tuple(int(n) for n in u[len("https://tile.openstreetmap.org/"):-4].split("/")) for u in asked]
+  assert {(z - 1, x >> 1, y >> 1) for z, x, y in parts} <= set(screen)
+
+
+def test_the_route_ahead_is_planned_for_mapbox_and_not_for_openstreetmap():
+  route = mv.Route([25.0 + i * 1e-3 for i in range(200)], [121.5] * 200)
+  with_ahead, _ = maptiled.plan_tiles((25.0, 121.5), 0.0, 14.0, route, None, ahead=True)
+  screen_only, _ = maptiled.plan_tiles((25.0, 121.5), 0.0, 14.0, route, None, ahead=False)
+  assert set(screen_only) < set(with_ahead) and with_ahead[:len(screen_only)] == screen_only  # the screen first, then the road ahead
+  assert maptiled.plan_tiles((25.0, 121.5), 0.0, 14.0, route, None)[0] == with_ahead  # Mapbox is the default
+
+
+def test_maptiled_picks_the_folder_of_the_source(monkeypatch):
+  from openpilot.sunnypilot.navd import nav_theme
+  monkeypatch.setattr(maptiled, "theme_setting", lambda *a: "day")
+  monkeypatch.setattr(maptiled, "tile_style", lambda theme, source="mapbox": nav_theme.tile_style(theme, "/nonexistent/MapboxStyle", source))
+  assert maptiled.style_for((25.0, 121.5), mv.Route(), 1.7e9, True, "osm") == "osm"
+  assert maptiled.style_for((25.0, 121.5), mv.Route(), 1.7e9, True, "mapbox") == "mapbox/navigation-day-v1"
+  assert maptiled.style_for((25.0, 121.5), mv.Route(), 1.7e9, True) == "mapbox/navigation-day-v1"  # Mapbox is the default
+
+
+def test_maptiled_pauses_while_the_disk_is_nearly_full_and_says_so(monkeypatch, tmp_path):
+  import json
+  asked = run_maptiled(monkeypatch, tmp_path, 8, destination=True, enabled=True, map_source="osm", content=osm_quarter(), free=100 * 1024 ** 2)
+  assert asked == []
+  assert json.loads((tmp_path / "extra" / "MapTiles.json").read_text())["state"] == "disk_low"
+
+
+def test_maptiled_does_not_ask_again_for_tiles_it_has_and_marks_them_as_used(monkeypatch, tmp_path):
+  import os
+  import time
+
+  route = mv.Route([25.0 + i * 1e-4 for i in range(200)], [121.5] * 200)
+  screen, _ = maptiled.plan_tiles((25.0, 121.5), 0.0, 14.0, route, None, ahead=False)
+  store = tc.TileStore(tmp_path / "tiles", "osm")
+  now = time.time()  # noqa: TID251  (file times are wall-clock times)
+  for tile in screen:
+    store.write(tile, PNG)
+    os.utime(store.path(tile), (1.0, now))  # fetched just now, last used long ago
+  asked = run_maptiled(monkeypatch, tmp_path, 6, destination=True, enabled=True, token=None, map_source="osm", content=osm_quarter())
+  assert asked == []  # everything the screen needs is on the device
+  for tile in screen:
+    stat = store.path(tile).stat()
+    assert stat.st_atime > now - 120 and abs(stat.st_mtime - now) < 1  # used now; the fetch time is what it was

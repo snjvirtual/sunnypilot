@@ -11,7 +11,7 @@ from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller_tici import Scroller
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp
+from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp, multiple_button_item_sp
 from openpilot.sunnypilot.system.params_migration import ONROAD_BRIGHTNESS_TIMER_VALUES
 
 
@@ -89,6 +89,7 @@ class DisplayLayout(Widget):
     ]
     # snjvirtual C3XL: the route on a full-screen map instead of the camera (Navigation (Alpha) and a Mapbox token needed)
     self._nav_fullscreen = None
+    self._nav_source = None
     if C3XL:
       self._nav_fullscreen = toggle_item_sp(
         title=lambda: tr("Full-Screen Navigation Map"),
@@ -100,6 +101,19 @@ class DisplayLayout(Widget):
         callback=c3xl_settings.set_nav_fullscreen_enabled,
       )
       items.append(self._nav_fullscreen)
+      self._nav_source = multiple_button_item_sp(
+        title=lambda: tr("Map Source"),
+        description=lambda: tr("Mapbox: sharper navigation map, needs your Mapbox token; the tiles along the route are saved ahead " +
+                               "of the car. OpenStreetMap: no token, standard map, only the tiles on screen are loaded (as its tile " +
+                               "policy asks) and it is dark after sunset. Either way tiles are kept on the device (they survive " +
+                               "software updates and are used first, so the map also shows without a connection)."),
+        buttons=[lambda: tr("Mapbox"), lambda: tr("OpenStreetMap")],
+        selected_index=c3xl_settings.NAV_MAP_SOURCES.index(c3xl_settings.nav_map_source()),
+        button_width=330,
+        callback=lambda index: c3xl_settings.set_nav_map_source(c3xl_settings.NAV_MAP_SOURCES[index]),
+        inline=False,
+      )
+      items.append(self._nav_source)
     return items
 
   @staticmethod
@@ -124,6 +138,9 @@ class DisplayLayout(Widget):
     self._screensaver_timeout.set_visible(self._screensaver_toggle.action_item.get_state())
     if self._nav_fullscreen is not None:
       self._nav_fullscreen.action_item.set_state(c3xl_settings.nav_fullscreen_enabled())
+    if self._nav_source is not None:
+      self._nav_source.set_visible(c3xl_settings.nav_fullscreen_enabled())  # only matters with the map on
+      self._nav_source.action_item.set_selected_button(c3xl_settings.NAV_MAP_SOURCES.index(c3xl_settings.nav_map_source()))
 
   def _render(self, rect):
     self._scroller.render(rect)

@@ -62,7 +62,7 @@ def test_the_style_is_the_navigation_day_or_night_style_unless_the_user_has_thei
 def test_maptiled_fetches_the_style_the_ui_shows(monkeypatch):
   monkeypatch.setattr(nav_theme, "theme_setting", lambda *a: "auto")
   monkeypatch.setattr(maptiled, "theme_setting", lambda *a: "auto")
-  monkeypatch.setattr(maptiled, "tile_style", lambda theme: nav_theme.tile_style(theme, "/nonexistent/MapboxStyle"))
+  monkeypatch.setattr(maptiled, "tile_style", lambda theme, source="mapbox": nav_theme.tile_style(theme, "/nonexistent/MapboxStyle", source))
   noon, midnight = utc(2026, 12, 5, 4), utc(2026, 12, 5, 16)
   assert maptiled.style_for(TAIPEI, Route(), noon, True) == "mapbox/navigation-day-v1"
   assert maptiled.style_for(TAIPEI, Route(), midnight, True) == "mapbox/navigation-night-v1"

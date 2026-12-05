@@ -6,13 +6,15 @@ matter of where the sun is: computed from the position and the clock, no sensor 
 `pick_theme` with the same inputs, so the tiles `maptiled` fetches are the ones the UI shows.
 
 /data/params_extra/NavMapTheme can hold "day" or "night" to force one ("auto", or no file, is the sun). A style in
-/data/params_extra/MapboxStyle (your own Mapbox Studio style) is used for both looks.
+/data/params_extra/MapboxStyle (your own Mapbox Studio style) is used for both looks. OpenStreetMap tiles are one light picture; the
+night look is a filter on it (tile_sources.night_filter).
 """
 import math
 from pathlib import Path
 
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR
 from openpilot.sunnypilot.navd.mapbox_map import STYLE_FILE, style_override
+from openpilot.sunnypilot.navd.tile_sources import MAPBOX, OSM, OSM_STYLE
 
 DAY_STYLE = "mapbox/navigation-day-v1"
 NIGHT_STYLE = "mapbox/navigation-night-v1"
@@ -55,6 +57,9 @@ def pick_theme(setting: str, lat: float | None, lon: float | None, unix_s: float
   return NIGHT if solar_elevation_deg(lat, lon, unix_s) < NIGHT_BELOW_ELEVATION_DEG else DAY
 
 
-def tile_style(theme: str, style_file: str = STYLE_FILE) -> str:
-  """The Mapbox style whose tiles show this look: the user's own style if there is one, else the navigation day or night style."""
+def tile_style(theme: str, style_file: str = STYLE_FILE, source: str = MAPBOX) -> str:
+  """The cache folder whose tiles show this look. Mapbox: the user's own style if there is one, else the navigation day or night
+  style. OpenStreetMap: its one picture (the night look is made when it is drawn)."""
+  if source == OSM:
+    return OSM_STYLE
   return style_override(style_file) or (DAY_STYLE if theme == DAY else NIGHT_STYLE)

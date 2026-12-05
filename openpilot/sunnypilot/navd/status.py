@@ -19,6 +19,8 @@ MESSAGES = {
   "routing": "Route ready",
   "no_route": "Mapbox found no route",
   "error": "Mapbox request failed",
+  "tile_error": "Map tiles could not be fetched",
+  "disk_low": "Map tiles paused",
 }
 
 

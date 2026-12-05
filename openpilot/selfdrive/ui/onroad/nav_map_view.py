@@ -1,9 +1,11 @@
 """
 snjvirtual/sp: the full-screen navigation map (Settings > Display > Full-Screen Navigation Map).
 
-Replaces the camera picture while a route is active: Mapbox tiles from the cache `maptiled` fills, turned so the heading is up,
+Replaces the camera picture while a route is active: map tiles from the cache `maptiled` fills (Mapbox or OpenStreetMap, as chosen in
+Settings > Display > Map Source; stored on the device, so the map is there offline and after an update), turned so the heading is up,
 with the route, the car and the destination. With the switch off, or with no route, the normal camera view stays (AugmentedRoadView
-asks `show()` every frame). The HUD (speeds, alerts) is drawn over it as usual.
+asks `show()` every frame). The HUD (speeds, alerts) is drawn over it as usual: the alerts (emergency braking, take control, ...)
+and the coloured border are drawn after the map by AugmentedRoadView, so nothing on the map can hide them.
 
 Looks like Google Maps / Android Auto: a light "day" map by day and a dark "night" map after dark (nav_theme: the sun at the car), a
 green maneuver card (arrow, distance, street or exit, and "Then ..." when the next maneuver follows soon) on the left under the
@@ -35,6 +37,7 @@ from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR
 from openpilot.sunnypilot.navd.nav_theme import DAY, NIGHT, pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.status import read_status
 from openpilot.sunnypilot.navd.tile_cache import TileStore
+from openpilot.sunnypilot.navd.tile_sources import OSM, attribution, night_filter
 from openpilot.system.ui.lib.application import FontWeight, TextAlignmentVertical
 from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.widgets import Widget
@@ -80,6 +83,7 @@ MAX_COORD = 2600.0  # the route is cut this many pixels from the car (the screen
 ROUTE_AHEAD_M = 6000.0
 STATUS_CHECK_S = 2.0
 THEME_CHECK_S = 5.0
+SOURCE_SWITCH_WAIT_S = 10.0  # after another map source is chosen: the old map stays this long, until the new one's tiles are in
 THEN_GAP_M = 800.0  # "Then ..." is shown when the maneuver after the next one comes this soon after it, as Google does
 LEFT_MARGIN = 60.0  # the HUD's left edge (the set-speed box)
 CARD_WIDTH = 720.0
@@ -93,6 +97,11 @@ def should_show_map(enabled: bool, navigation_enabled: bool, destination_set: bo
   gap (a tunnel, a reroute) keeps the map; a long one gives the camera back."""
   return (enabled and navigation_enabled and destination_set and route_points >= 2
           and gps_age_s <= GPS_GRACE_S and nav_age_s <= NAV_GRACE_S)
+
+
+def night_after_dark(source: str, theme: str) -> bool:
+  """OpenStreetMap is one light picture: after dark it is darkened when decoded. Mapbox has its own night tiles."""
+  return source == OSM and theme == NIGHT
 
 
 def decode_tile(path) -> np.ndarray | None:
@@ -118,6 +127,7 @@ class TileTextures:
     self._requests: queue.Queue = queue.Queue()
     self._decoded: queue.SimpleQueue = queue.SimpleQueue()
     self._generation = 0  # raised by reset(): pictures decoded for the old style are thrown away
+    self._night = False  # decode with the night filter (OpenStreetMap after dark)
     self._threaded = threaded
     self._thread: threading.Thread | None = None
     if threaded:
@@ -130,7 +140,7 @@ class TileTextures:
       if item is None:
         return
       generation, tile, path = item
-      self._decoded.put((generation, tile, self._decode(path)))
+      self._decoded.put((generation, tile, self._decode_one(path)))
 
   def request(self, tile: Tile, now: float) -> None:
     if tile in self._textures or tile in self._pending:
@@ -145,7 +155,11 @@ class TileTextures:
     if self._threaded:
       self._requests.put((self._generation, tile, path))
     else:
-      self._decoded.put((self._generation, tile, self._decode(path)))
+      self._decoded.put((self._generation, tile, self._decode_one(path)))
+
+  def _decode_one(self, path) -> np.ndarray | None:
+    rgb = self._decode(path)
+    return night_filter(rgb) if rgb is not None and self._night else rgb
 
   def pump(self, now: float) -> None:
     """Move decoded tiles to the GPU (call once per frame)."""
@@ -182,8 +196,10 @@ class TileTextures:
       if tile not in keep:
         rl.unload_texture(self._textures.pop(tile)[0])
 
-  def reset(self) -> None:
-    """Forget every picture (the store now shows another style): the textures are freed, what is still being decoded is dropped."""
+  def reset(self, night: bool = False) -> None:
+    """Forget every picture (the store now shows another style, or the night filter changes): the textures are freed, what is still
+    being decoded is dropped."""
+    self._night = night  # before the generation: a picture decoded from now on is for the new look
     self._generation += 1
     for texture, _, _ in self._textures.values():
       rl.unload_texture(texture)
@@ -211,8 +227,12 @@ def arrow_shape(modifier: str) -> list[tuple[float, float]]:
 class NavMapView(Widget):
   def __init__(self, store: TileStore | None = None, textures: TileTextures | None = None):
     super().__init__()
-    self._store = store or TileStore(style=tile_style(NIGHT))
+    self._source_setting = c3xl_settings.nav_map_source()
+    self._source = self._source_setting  # the map source on screen (the setting, once the new one's tiles are in: see _update_theme)
+    self._store = store or TileStore(style=tile_style(NIGHT, source=self._source))
     self._theme = NIGHT  # the look on screen (follows the store's style: see _update_theme)
+    self._filtered = False  # the textures are made with the night filter (OpenStreetMap after dark)
+    self._source_change_since: float | None = None
     self._textures = textures or TileTextures(self._store)
     self._cjk = CjkText()
     self._route = Route()
@@ -239,6 +259,7 @@ class NavMapView(Widget):
     if now - self._enabled_checked > 0.5:
       self._enabled_checked = now
       self._enabled = c3xl_settings.nav_fullscreen_enabled()
+      self._source_setting = c3xl_settings.nav_map_source()
     if not self._enabled:
       return False
     if not ui_state.nav_destination_set:
@@ -293,21 +314,34 @@ class NavMapView(Widget):
     self._draw_banner(rect)
     self._draw_eta(rect, look)
     self._draw_compass(rect, look)
+    self._draw_attribution(rect, look)
 
   def _update_theme(self, now: float, rect, lat: float, lon: float) -> None:
-    """Day or night (nav_theme: the sun at the car). The other look comes only once the tiles for what is on screen are in the cache,
-    so the map never goes empty at dusk; the tiles are the other style's folder, so the pictures in memory are dropped at the switch."""
-    if now - self._style_checked < THEME_CHECK_S:
+    """Day or night (nav_theme: the sun at the car) and the map source (the setting). The other look, or the other source, comes only
+    once the tiles for what is on screen are in the cache, so the map never goes empty at dusk or at a switch (a switch of source
+    waits at most SOURCE_SWITCH_WAIT_S); the tiles are another folder, so the pictures in memory are dropped at the switch."""
+    source = self._source_setting
+    changing = source != self._source
+    if now - self._style_checked < (0.5 if changing else THEME_CHECK_S):
       return
     self._style_checked = now
     theme = pick_theme(theme_setting(), lat, lon, time.time(), system_time_trusted())  # noqa: TID251  (the sun's position: wall clock)
-    style = tile_style(theme)
-    if style != self._store.style:
-      if not self._tiles_ready(style, rect, lat, lon) and self._tiles_ready(self._store.style, rect, lat, lon):
-        return  # still coming: the look on screen stays
+    style = tile_style(theme, source=source)
+    if changing:
+      if self._source_change_since is None:
+        self._source_change_since = now
+      if (now - self._source_change_since < SOURCE_SWITCH_WAIT_S and not self._tiles_ready(style, rect, lat, lon)
+          and self._tiles_ready(self._store.style, rect, lat, lon)):
+        return  # still coming: the map on screen stays
+    elif style != self._store.style and not self._tiles_ready(style, rect, lat, lon) and self._tiles_ready(self._store.style, rect, lat, lon):
+      return
+    self._source_change_since = None
+    filtered = night_after_dark(source, theme)
+    if style != self._store.style or filtered != self._filtered or changing:
       self._store.style = style
-      self._textures.reset()
-    self._theme = theme
+      self._filtered = filtered
+      self._textures.reset(filtered)
+    self._source, self._theme = source, theme
 
   def _tiles_ready(self, style: str, rect, lat: float, lon: float) -> bool:
     store = TileStore(self._store.root, style)
@@ -483,6 +517,19 @@ class NavMapView(Widget):
     for sign, color in ((-1, COMPASS_SOUTH), (1, COMPASS_NORTH)):
       points = np.array([[cx + sign * ux * tip, cy + sign * uy * tip], [cx + px, cy + py], [cx - px, cy - py]], dtype=np.float32)
       draw_polygon(self._rect, points, color)
+
+  def _draw_attribution(self, rect, look: Look) -> None:
+    """Bottom right: where the map comes from (OpenStreetMap's licence asks for it, and so does Mapbox's)."""
+    text = attribution(self._source)
+    try:
+      from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
+      lift = get_bottom_dev_ui_offset()
+    except Exception:
+      lift = 0
+    width, height = 12.0 * len(text) + 28, 34.0
+    x, y = rect.x + rect.width - width - 14, rect.y + rect.height - height - 10 - lift
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.4, 8, rl.Color(look.card.r, look.card.g, look.card.b, 190))
+    self._text(text, x + 14, y + 5, width - 20, 21, look.card_muted)
 
   def _draw_loading(self, rect, now, look: Look) -> None:
     if now - self._status_checked > STATUS_CHECK_S:
