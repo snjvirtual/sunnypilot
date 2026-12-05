@@ -388,6 +388,33 @@ def test_a_directions_link_with_a_text_address_is_looked_up_near_the_map_view():
   assert "Zhongzheng" in __import__("urllib.parse").parse.unquote(geo[0]) and geo[1]["proximity"] == "121.27764,24.93317"  # biased to the view
 
 
+def test_the_mapbox_lookup_is_temporary_geocoding_never_permanent():
+  """Mapbox bills `mapbox.places` as Temporary Geocoding (free tier); `-permanent` or `permanent=true` would be Permanent (paid, sales-only)."""
+  import urllib.parse
+  from openpilot.sunnypilot.navd import local_server as ls
+  sent = []
+
+  def get(url, **kw):
+    sent.append((url, kw.get("params") or {}))
+    return _Resp(url, features=[{"center": [121.28, 24.93]}])
+  assert ls.geocode_address("Zhongzheng Rd 95, Taoyuan", (24.93, 121.27), "pk.t", get=get) == (24.93, 121.28)
+  (url, params), = sent
+  assert ls.MAPBOX_GEOCODE_URL == "https://api.mapbox.com/geocoding/v5/mapbox.places"
+  assert url.startswith("https://api.mapbox.com/geocoding/v5/mapbox.places/") and url.endswith(".json")
+  assert "permanent" not in url.lower() and not any("permanent" in str(k).lower() or "permanent" in str(v).lower() for k, v in params.items())
+  assert set(params) == {"access_token", "limit", "proximity"} and params["limit"] == "1"  # one result: one request, one billed lookup
+  assert "Zhongzheng" in urllib.parse.unquote(url)
+
+
+def test_no_geocoding_call_exists_outside_the_user_submitted_link():
+  """A lookup must follow user activity: the only caller is the link resolver, and no other module in navd names a geocoding endpoint."""
+  import re
+  from pathlib import Path
+  navd = Path(__file__).resolve().parents[1]
+  hits = {p.name for p in navd.glob("*.py") if re.search(r"geocoding/v|mapbox\.places|search/geocode|searchbox", p.read_text(encoding="utf-8"))}
+  assert hits == {"local_server.py"}
+
+
 def test_without_a_token_or_when_the_lookup_fails_or_is_far_away_the_view_centre_is_kept():
   from openpilot.sunnypilot.navd import local_server as ls
   view = (24.9331712, 121.2776448)

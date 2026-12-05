@@ -194,8 +194,14 @@ GEOCODE_MAX_FROM_VIEW_M = 3000.0  # an address match further than this from the 
 GOOGLE_MAX_FROM_VIEW_M = 25_000.0  # Google resolves place names well, but the view is not always the place: the same city, not the same street
 
 
+# Mapbox TEMPORARY Geocoding: the plain `mapbox.places` endpoint, which Mapbox bills as "Temporary Geocoding API" (100k free a month). Never
+# `mapbox.places-permanent` or `permanent=true`: Permanent has no free tier, needs Mapbox sales, and a failed call there is billed too.
+# Only a link the user submits on the page triggers a lookup (Mapbox requires temporary requests to follow user activity).
+MAPBOX_GEOCODE_URL = "https://api.mapbox.com/geocoding/v5/mapbox.places"
+
+
 def geocode_address(text: str, near: tuple[float, float] | None, token: str, get=None, timeout: float = 6.0):
-  """Mapbox Geocoding for an address, biased toward `near` (lat, lon): 'Zhongzheng Rd' alone is also a district of Taipei."""
+  """Mapbox (temporary) Geocoding for an address, biased toward `near` (lat, lon): 'Zhongzheng Rd' alone is also a district of Taipei."""
   if not token or not text:
     return None
   if get is None:
@@ -205,7 +211,7 @@ def geocode_address(text: str, near: tuple[float, float] | None, token: str, get
   if near is not None:
     params["proximity"] = f"{near[1]:.5f},{near[0]:.5f}"
   try:
-    response = get(f"https://api.mapbox.com/geocoding/v5/mapbox.places/{urllib.parse.quote(text, safe='')}.json", params=params, timeout=timeout)
+    response = get(f"{MAPBOX_GEOCODE_URL}/{urllib.parse.quote(text, safe='')}.json", params=params, timeout=timeout)
     center = response.json()["features"][0]["center"]
     point = (float(center[1]), float(center[0]))
   except Exception:  # any failure: the caller keeps what it had; the error text could hold the token, so none is logged
