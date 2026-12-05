@@ -140,3 +140,10 @@ def test_process_is_registered_for_c3xl_only():
   from pathlib import Path
   src = (Path(__file__).resolve().parents[3] / "system/manager/process_config.py").read_text()
   assert 'PythonProcess("powerlogd", "openpilot.sunnypilot.c3xl.powerdiary", always_run, enabled=C3XL)' in src
+
+
+def test_stock_uploader_is_off_on_c3xl_and_the_unreliable_power_column_is_named_as_such():
+  from pathlib import Path
+  src = (Path(__file__).resolve().parents[3] / "system/manager/process_config.py").read_text()
+  assert 'uploader_ready, enabled=not C3XL)' in src  # comma's own cloud uploader (needs a comma account)
+  assert "ina231_w" in COLUMNS and "power_w" not in COLUMNS

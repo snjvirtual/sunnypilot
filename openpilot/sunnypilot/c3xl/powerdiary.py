@@ -14,6 +14,8 @@ Files in /data/media/0/realdata/power/ (uploaded to the PC by the drive upload l
   events.csv              start / clean_end / power_lost_or_reset / clock_synced / ignition / voltage_low / panda_lost ...
 No wall clock is trusted at boot (no RTC): every row has 'clock' (1 = synced) and 'mono_s' (seconds since boot) so a gap
 can be worked out afterwards. Not part of loggerd: nothing here needs the logger to be rebuilt.
+Trust volt_mv / volt_min_mv / cur_ma (the panda's own measurement). 'ina231_w' is the device's power-sensor reading and is
+NOT reliable on the C3XL (it showed 136 W parked, and the same chip's voltage read 0.00 V): kept only for comparison.
 """
 import csv
 import datetime
@@ -25,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 COLUMNS = ["utc", "clock", "mono_s", "started", "panda", "ign_line", "ign_can", "volt_mv", "volt_min_mv", "cur_ma",
-           "panda_uptime_s", "fault", "harness", "max_temp_c", "power_w"]
+           "panda_uptime_s", "fault", "harness", "max_temp_c", "ina231_w"]
 EVENT_COLUMNS = ["utc", "clock", "mono_s", "boot", "event", "detail"]
 LOW_MV = 11000          # a car battery with the engine off sits near 12.4 V: below this is a dip (engine start, weak battery)
 PANDA_LOST_ROWS = 3     # rows without panda data before panda_lost is recorded
