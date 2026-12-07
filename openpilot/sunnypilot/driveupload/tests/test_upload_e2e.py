@@ -304,13 +304,20 @@ def test_recent_partials_and_empty_inventories_are_not_touched(env):
 
 
 def test_files_still_being_written_are_left_alone(env):
-  seg = env.dev / "00000001--abc--0"
-  make_file(seg / "qlog.zst", 100)
-  make_file(seg / "rlog.zst", 100)
-  (seg / "rlog.zst.lock").write_text("")  # loggerd is writing it
-  make_file(seg / "fcamera.hevc", 100, age=0.0)  # touched just now
-  names = [p.name for _, p in env.uploader().pending(["00000001--abc--0"])]
-  assert names == ["qlog.zst"]
+  done = env.dev / "00000001--abc--0"
+  make_file(done / "qlog.zst", 100)
+  make_file(done / "rlog.zst", 100)
+  make_file(done / "fcamera.hevc", 100, age=0.0)  # touched just now
+  live = env.dev / "00000001--abc--1"
+  make_file(live / "qlog.zst", 100)
+  make_file(live / "rlog.zst", 100)
+  (live / "rlog.lock").write_text("")  # loggerd's lock (logger.cc): rlog.zst and qlog.zst are still being written
+  video = env.dev / "00000001--abc--2"
+  make_file(video / "qlog.zst", 100)
+  make_file(video / "fcamera.hevc", 100)
+  (video / "fcamera.hevc.lock").write_text("")  # a video writer's lock
+  pending = [(seg, p.name) for seg, p in env.uploader().pending(["00000001--abc--0", "00000001--abc--1", "00000001--abc--2"])]
+  assert pending == [("00000001--abc--0", "qlog.zst"), ("00000001--abc--0", "rlog.zst")]
 
 
 def test_file_deleted_while_waiting_is_skipped(env):

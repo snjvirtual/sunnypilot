@@ -90,9 +90,13 @@ class DriveUploader:
         names = sorted(os.listdir(d))
       except OSError:
         continue
+      # a segment still being recorded is left alone as a whole, as upstream's uploader does: loggerd marks it with
+      # rlog.lock (for rlog.zst and qlog.zst) and each video writer with <name>.lock
+      if any(name.endswith(".lock") for name in names):
+        continue
       for name in names:
         p = d / name
-        if name.endswith((".lock", ".tmp", ".part")) or (d / (name + ".lock")).exists() or not p.is_file():
+        if name.endswith((".tmp", ".part")) or not p.is_file():
           continue
         try:
           if now - p.stat().st_mtime < MIN_AGE_S or self.failures.get(f"{seg}/{name}", 0) >= MAX_FILE_FAILURES:

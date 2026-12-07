@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import tarfile
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -70,10 +71,13 @@ class FakeTailscale:
           "TailscaleIPs": ["100.101.102.103"], "DNSName": "comma-7ad90eb8.tail1234.ts.net.", "Online": True}}), stderr="")
       return NS(returncode=0, stdout=json.dumps({"BackendState": "NeedsLogin"}), stderr="")
     if args[:1] == ["up"]:
-      if f"--auth-key={self.good_key}" in args:
+      value = next((a.split("=", 1)[1] for a in args if a.startswith("--auth-key=")), "")
+      assert value == "" or value.startswith("file:"), "the key itself must never be on the command line"
+      # like tailscale: "file:<path>" is read, whitespace trimmed
+      key = Path(value[len("file:"):]).read_text().strip() if value else ""
+      if key == self.good_key:
         self.logged_in = True
         return NS(returncode=0, stdout="", stderr="")
-      key = next((a.split("=", 1)[1] for a in args if a.startswith("--auth-key=")), "")
       return NS(returncode=1, stdout="", stderr=f"backend error: invalid key: {key} not valid")
     return NS(returncode=0, stdout="", stderr="")
 

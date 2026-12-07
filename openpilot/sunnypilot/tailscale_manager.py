@@ -234,7 +234,8 @@ class Manager:
         key = ""
       args = ["up", f"--hostname={hostname()}", "--accept-dns=false", "--timeout=60s"]
       if key:
-        args.append(f"--auth-key={key}")
+        # tailscale reads the key from the file: never on the command line, which proclogd records into every rlog
+        args.append(f"--auth-key=file:{AUTHKEY_FILE}")
       elif status["state"] == "needs_login":
         write_status("needs_login", **({"refused_key_sha": refused, "error": "the saved key was refused: save a new one"}
                                        if refused and AUTHKEY_FILE.exists() else {}))
