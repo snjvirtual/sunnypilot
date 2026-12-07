@@ -11,6 +11,7 @@ from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
+from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.curve_learning import CurveLearner
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
@@ -44,6 +45,7 @@ class LongitudinalPlannerSP:
 
     self.output_v_target = 0.
     self.output_a_target = 0.
+    self.curve_learner = CurveLearner()  # snjvirtual C3XL: the curve speed this car's steering holds (curve_learning.py)
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']
@@ -84,8 +86,25 @@ class LongitudinalPlannerSP:
     if scc_curves != isinstance(self.curve_speed, NoCurveSpeed):
       self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
 
+  def _update_curve_learning(self, sm: messaging.SubMaster) -> None:
+    """snjvirtual C3XL: judge each curve openpilot steers through (gyro vs request, torque limit, driver), and hand the learned
+    sideways acceleration to the vision curve speed (navd reads it from its file for the route's curves)."""
+    try:
+      cs, cc, ctrl = sm['carState'], sm['carControl'], sm['controlsState']
+      v = float(cs.vEgo)
+      gyro = sm['livePose'].angularVelocityDevice if 'livePose' in sm.data else None
+      measured = -float(gyro.z) * v if gyro is not None and gyro.valid and sm.alive['livePose'] else None  # z points down
+      lcs = ctrl.lateralControlState
+      saturated = bool(getattr(getattr(lcs, lcs.which()), 'saturated', False))
+      self.curve_learner.update(sm.logMonoTime['modelV2'] * 1e-9, bool(cc.latActive), v, float(ctrl.desiredCurvature) * v * v, measured,
+                                saturated, bool(cs.steeringPressed))
+    except Exception:
+      return
+    self.scc.vision.a_lat_max = self.curve_learner.a_lat
+
   def update(self, sm: messaging.SubMaster) -> None:
     self._update_curve_speed()
+    self._update_curve_learning(sm)
 
     self.events_sp.clear()
     self.e2e_alerts_helper.update(sm, self.events_sp)

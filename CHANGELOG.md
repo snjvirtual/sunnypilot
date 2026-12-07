@@ -1,3 +1,16 @@
+snjvirtual C3XL update (2026-12-07, curves)
+========================
+* Curve speed learned from your car: each curve openpilot steers through is judged by the gyro against what was asked
+  * Turned tighter or wider than asked, steering at its torque limit, or you took over: the allowed curve speed drops at once to just below that curve
+  * Taken cleanly near the limit: it rises a little (1.6 to 2.8 m/s^2 sideways; 2.0 was the fixed value)
+  * Used by Smart Cruise Control's vision curves and the route's curves and ramps (ramps at 0.8x); kept in /data/params_extra/CurveLatAccel.json (delete it to start over)
+  * Speed only: steering is not changed
+* Curve report for a drive, to see why the car is off in a curve: on the device run
+  cd /data/openpilot && PYTHONPATH=/data/openpilot /usr/local/venv/bin/python3 tools/c3xl_curve_report.py latest
+  * For each curve: what was asked, what the steering wheel gave, what the car really did (gyro), the torque, and whether the steering controller, the vehicle model (steer ratio) or the driving model's path is off
+* Kia Sportage NQ5 (KIA_SPORTAGE_5TH_GEN): sunnypilot has a trained NNLC steering model for it (Settings > Steering > Neural Network Lateral Control); try it if the car oversteers into curves
+* Not yet tested on the road
+
 snjvirtual C3XL update (2026-12-07, route-aware driving 2)
 ========================
 * Speed changes on the route without a button press: when the navigation route gives the speed limit (motorway, exit ramp, town road), Speed Limit Assist applies a new limit straight away, even one below 80 km/h; limits from other sources still ask as before

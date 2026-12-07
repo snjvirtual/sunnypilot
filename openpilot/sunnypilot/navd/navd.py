@@ -412,6 +412,14 @@ class RouteEngineSP(RouteEngine):
         self.params.remove(DESTINATION_PARAM)
         self.clear_route()
 
+  def curve_a_lat(self) -> float:
+    """snjvirtual C3XL: the curve speed limit plannerd has learned for this car (curve_learning.py), read every 30 s."""
+    now = time.monotonic()
+    if now - getattr(self, '_a_lat_read', -1e9) > 30.0:
+      from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.curve_learning import load_a_lat
+      self._a_lat, self._a_lat_read = load_a_lat(), now
+    return self._a_lat
+
   def send_route_sp(self) -> None:
     """snjvirtual C3XL: navRouteSP: the matched position and what the route says lies ahead."""
     msg = messaging.new_message('navRouteSP', valid=True)
@@ -433,7 +441,7 @@ class RouteEngineSP(RouteEngine):
       if match.on_route:
         out.speedLimit = model.limit_at(match.progress)
         out.speedLimitAhead, out.speedLimitAheadDistance = model.next_limit(match.progress)
-        targets = model.curve_targets(match.progress)
+        targets = model.curve_targets(match.progress, a_lat=self.curve_a_lat())
         out.curveDistances = [d for d, _ in targets]
         out.curveSpeeds = [v for _, v in targets]
       none = NONE_DISTANCE

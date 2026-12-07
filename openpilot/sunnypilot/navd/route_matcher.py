@@ -420,7 +420,7 @@ class RouteModel:
       for step in self.steps:
         if step.maneuver_type in RAMP_STEP_TYPES:
           on_ramp |= (at >= step.start) & (at <= step.end)
-      v = np.sqrt(np.where(on_ramp, min(a_lat, RAMP_A_LAT), a_lat) / np.maximum(curvature, 1e-6))
+      v = np.sqrt(np.where(on_ramp, a_lat * RAMP_A_LAT / CURVE_A_LAT, a_lat) / np.maximum(curvature, 1e-6))  # ramps: 0.8x
       v = np.maximum(v, CURVE_MIN_V)
       for k in range(len(v)):
         if v[k] >= CURVE_MAX_V or at[k] < s:
