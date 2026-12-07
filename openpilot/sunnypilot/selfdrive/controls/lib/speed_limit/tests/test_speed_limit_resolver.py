@@ -145,3 +145,51 @@ class TestSpeedLimitResolverValidation(OpenpilotTestCase):
     resolver._get_from_map_data(sm_mock)
     assert resolver.limit_solutions[SpeedLimitSource.map] == 0.
     assert resolver.distance_solutions[SpeedLimitSource.map] == 0.
+
+
+class TestRouteSpeedLimit(OpenpilotTestCase):
+  """snjvirtual C3XL: on a navigation route its limit comes first (navRouteSP); off it, OSM / Mapbox as before."""
+
+  @staticmethod
+  def bus(mocker, route=None, osm=30.0, route_age=0.5):
+    sm = setup_sm_mock(mocker)
+    base = sm.__getitem__.side_effect
+    now = time.monotonic()
+    data = {}
+    if route is not None:
+      data['navRouteSP'] = create_mock(route, mocker)
+    sm.data = data
+    sm.recv_time = {'navRouteSP': now - route_age} if route is not None else {}
+    sm.__getitem__.side_effect = lambda key: data[key] if key in data else base(key)
+    base('liveMapDataSP').speedLimit = osm
+    return sm
+
+  @staticmethod
+  def route(limit, ahead=0., ahead_distance=0., on_route=True):
+    return {'active': True, 'onRoute': on_route, 'speedLimit': limit, 'speedLimitAhead': ahead, 'speedLimitAheadDistance': ahead_distance}
+
+  def test_the_route_limit_wins_over_osm(self, mocker):
+    resolver = SpeedLimitResolver()
+    resolver.policy = Policy.map_data_only
+    resolver.update(20., self.bus(mocker, self.route(100 / 3.6), osm=50 / 3.6))
+    assert resolver.speed_limit == 100 / 3.6 and resolver.map_source == "route"
+
+  def test_the_exit_ramp_limit_is_taken_on_the_approach(self, mocker):
+    resolver = SpeedLimitResolver()
+    resolver.policy = Policy.map_data_only
+    sm = self.bus(mocker, self.route(100 / 3.6, 50 / 3.6, 800.))
+    resolver.update(27., sm)
+    assert resolver.speed_limit == 100 / 3.6  # 800 m out: too early
+    sm = self.bus(mocker, self.route(100 / 3.6, 50 / 3.6, 150.))
+    resolver.update(27., sm)
+    assert resolver.speed_limit == 50 / 3.6 and abs(resolver.distance - (150. - 27. * 0.5)) < 1.  # moved on by its age
+
+  def test_off_the_route_or_unknown_there_falls_back_to_osm(self, mocker):
+    resolver = SpeedLimitResolver()
+    resolver.policy = Policy.map_data_only
+    resolver.update(20., self.bus(mocker, self.route(100 / 3.6, on_route=False), osm=50 / 3.6))
+    assert resolver.speed_limit == 50 / 3.6 and resolver.map_source == "osm"
+    resolver.update(20., self.bus(mocker, self.route(0.), osm=50 / 3.6))
+    assert resolver.speed_limit == 50 / 3.6
+    resolver.update(20., self.bus(mocker, self.route(100 / 3.6), osm=50 / 3.6, route_age=10.))  # navd stopped
+    assert resolver.speed_limit == 50 / 3.6

@@ -1,4 +1,4 @@
-no
+yes
 # Set to "yes" in a release that needs a new loggerd (services.py gained services or logger sources changed):
 # the device then rebuilds once per update, offroad (openpilot/sunnypilot/native_rebuild.py).
 # After a rebuild, commit the device-built binary (tools/build_native_on_device.sh) and set this back to "no".

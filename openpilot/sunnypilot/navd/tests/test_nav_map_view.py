@@ -1,5 +1,6 @@
 """The full-screen navigation map widget, run for real (its own show/render code, the real HUD-facing hook in AugmentedRoadView and the
 real settings row) against the PC stand-ins for raylib and the message bus: when it shows, what it draws, and what it never does."""
+import json
 import math
 import time
 from types import SimpleNamespace as NS
@@ -40,17 +41,22 @@ class FakeSM:
 
   def __init__(self):
     now = time.monotonic()
-    names = ["gpsLocation", "gpsLocationExternal", "navInstruction", "navRoute"]
+    names = ["gpsLocation", "gpsLocationExternal", "navInstruction", "navRoute", "carState", "modelV2", "radarState"]
+    self.seen = dict.fromkeys(names, True)
     self.valid = dict.fromkeys(names, True)
     self.alive = dict.fromkeys(names, True)
     self.updated = dict.fromkeys(names, False)
     self.recv_time = dict.fromkeys(names, now)
     self.logMonoTime = dict.fromkeys(names, 1)
     self.data = {
-      "gpsLocation": NS(hasFix=False, latitude=0.0, longitude=0.0, speed=0.0, bearingDeg=0.0),
-      "gpsLocationExternal": NS(hasFix=True, latitude=CAR[0], longitude=CAR[1], speed=14.0, bearingDeg=90.0),
+      "gpsLocation": NS(hasFix=False, latitude=0.0, longitude=0.0, speed=0.0, bearingDeg=0.0, horizontalAccuracy=0.0, satelliteCount=0),
+      "gpsLocationExternal": NS(hasFix=True, latitude=CAR[0], longitude=CAR[1], speed=14.0, bearingDeg=90.0, horizontalAccuracy=4.0,
+                                satelliteCount=11),
       "navRoute": NS(coordinates=[NS(latitude=CAR[0], longitude=CAR[1] + i * 10 / 101_000.0) for i in range(300)]),
       "navInstruction": make_instruction(),
+      "carState": NS(vEgo=14.0, gearShifter="drive"),
+      "modelV2": NS(velocity=NS(x=[14.0] * 33), position=NS(x=[14.0 * i * 0.3 for i in range(33)])),
+      "radarState": NS(leadOne=NS(status=False, dRel=0.0), leadTwo=NS(status=False, dRel=0.0)),
     }
 
   def __getitem__(self, key):
@@ -68,6 +74,7 @@ def world(tmp_path, monkeypatch):
   monkeypatch.setattr(ui_state, "nav_destination_set", True, raising=False)
   monkeypatch.setattr(ui_state, "is_metric", True, raising=False)
   monkeypatch.setattr(nmv, "EXTRA_PARAMS_DIR", tmp_path / "extra")
+  monkeypatch.setattr(nmv.nav_view_choice, "mode", nmv.nav_view_choice.mode.AUTO)  # no swipe yet
   store = tc.TileStore(tmp_path / "tiles", "mapbox/navigation-night-v1")
   textures = nmv.TileTextures(store, decode=lambda path: np.zeros((8, 8, 3), np.uint8), threaded=False)
   view = nmv.NavMapView(store, textures)
@@ -731,3 +738,178 @@ def test_no_alert_leaves_the_map_clear(world, window, monkeypatch):
   view._render(RECT)
   colours = list(alert_renderer.ALERT_COLORS.values())
   assert not any(name == "draw_rectangle_rounded" and a[3] in colours for name, a in log)
+
+
+# ---------------------------------------------------------------------------------------------------- snjvirtual C3XL: swipe-opened map
+
+def forced(world, monkeypatch, online=True, destination=False):
+  from openpilot.sunnypilot.navd import nav_screen
+  monkeypatch.setattr(nmv.nav_view_choice, "mode", nav_screen.NavView.MAP)
+  monkeypatch.setattr(ui_state, "nav_destination_set", destination, raising=False)
+  world.view._internet = NS(online=online)
+  return nav_screen
+
+
+def save_places(world, tmp_path):
+  (tmp_path / "extra").mkdir(exist_ok=True)
+  (tmp_path / "extra" / "NavLocal.json").write_text(json.dumps({"places": {
+    "work": {"name": "Work", "destination": {"latitude": 25.05, "longitude": 121.57}},
+    "gym": {"name": "Gym", "destination": {"latitude": 25.02, "longitude": 121.54}},
+  }}))
+  world.view._places_checked = -1e9
+
+
+def test_a_swipe_left_shows_the_map_with_the_switch_off_and_no_route(world, monkeypatch):
+  c3xl_settings.set_nav_fullscreen_enabled(False)
+  world.view._enabled_checked = -1e9
+  assert not world.view.show()
+  forced(world, monkeypatch)
+  assert world.view.show()  # the switch is off and there is no destination: the swipe wins
+  nav_screen = __import__("openpilot.sunnypilot.navd.nav_screen", fromlist=["x"])
+  monkeypatch.setattr(nmv.nav_view_choice, "mode", nav_screen.NavView.NORMAL)
+  c3xl_settings.set_nav_fullscreen_enabled(True)
+  world.view._enabled_checked = -1e9
+  monkeypatch.setattr(ui_state, "nav_destination_set", True, raising=False)
+  world.sm.updated["navRoute"] = True
+  assert not world.view.show()  # swiped right: the camera, even with the switch on and a route
+
+
+def test_no_destination_and_online_lists_the_saved_places_and_a_tap_navigates(world, monkeypatch, tmp_path):
+  forced(world, monkeypatch)
+  save_places(world, tmp_path)
+  log, texts = record(monkeypatch)
+  world.view.show()
+  world.view._render(RECT)
+  assert "Where to?" in texts and "Gym" in texts and "Work" in texts
+  assert any("km away" in t for t in texts)
+  rects = world.view._tile_rects
+  assert len(rects) == 2
+
+  chosen = []
+  monkeypatch.setattr(nmv, "choose_place", lambda place, params: chosen.append(place.name))
+  x, y = rects[1][0] + 20, rects[1][1] + 20
+  world.view._handle_mouse_press(NS(x=x, y=y))
+  world.view._handle_mouse_release(NS(x=x + 5, y=y + 3))
+  assert chosen == ["Work"] and world.view.consumed_tap  # sorted by name: Gym, Work
+  assert ui_state.nav_destination_set
+
+  chosen.clear()
+  world.view._handle_mouse_press(NS(x=x, y=y))
+  world.view._handle_mouse_release(NS(x=x - 400, y=y))  # the end of a swipe, not a tap
+  assert chosen == []
+
+
+def test_offline_says_no_internet_and_the_gps(world, monkeypatch, tmp_path):
+  forced(world, monkeypatch, online=False)
+  save_places(world, tmp_path)
+  log, texts = record(monkeypatch)
+  world.view.show()
+  world.view._render(RECT)
+  assert "No Internet" in texts and any(t.startswith("GPS: ") for t in texts) and "Gym" not in texts
+  assert world.view._tile_rects == []
+
+
+def test_offline_with_a_destination_keeps_the_map_and_adds_a_no_internet_pill(world, monkeypatch):
+  forced(world, monkeypatch, online=False, destination=True)
+  log, texts = record(monkeypatch)
+  world.sm.updated["navRoute"] = True
+  world.view.show()
+  world.view._render(RECT)
+  assert "No Internet" in texts and "Where to?" not in texts
+  assert any(name == "draw_texture_pro" or name == "polygon" for name, _ in log)  # the map is still drawn under it
+
+
+def test_swiped_open_with_no_gps_fix_shows_the_places_and_the_gps_state(world, monkeypatch, tmp_path):
+  forced(world, monkeypatch)
+  save_places(world, tmp_path)
+  world.sm.data["gpsLocationExternal"].hasFix = False
+  world.view._fix = None
+  log, texts = record(monkeypatch)
+  world.view.show()
+  world.view._render(RECT)
+  assert "Gym" in texts and any("GPS:" in t for t in texts) and any("Tap to navigate" in t for t in texts)
+
+
+def test_the_road_view_draws_an_amber_glow_when_stopping_for_a_light(world, window, monkeypatch):
+  from openpilot.sunnypilot.c3xl.traffic_stop import StopGlow
+  view, calls = road_view(world, monkeypatch)
+  lines = []
+  monkeypatch.setattr(rl, "draw_rectangle_rounded_lines_ex", lambda rect, r, s, width, color: lines.append((width, color)))
+  view.traffic_stop.update = lambda *a, **k: StopGlow.AMBER
+  view._render(RECT)
+  assert len(lines) >= 4 and lines[0][1].r == 255 and lines[0][1].g == 176  # the border, then the glow layers
+  lines.clear()
+  view.traffic_stop.update = lambda *a, **k: StopGlow.NONE
+  view._render(RECT)
+  assert len(lines) == 1  # the normal border only
+
+
+def test_the_road_view_toggles_the_sidebar_on_a_tap_but_not_on_a_swipe_or_a_tile(world, window, monkeypatch):
+  from openpilot.selfdrive.ui.onroad import augmented_road_view as arv
+  monkeypatch.setattr(arv, "C3XL", True)
+  view, _ = road_view(world, monkeypatch)
+  toggles = []
+  view.set_click_callback(lambda: toggles.append(1))
+  view._handle_mouse_press(NS(x=500, y=500))
+  view._handle_mouse_release(NS(x=505, y=502))
+  assert toggles == [1]
+  view._handle_mouse_press(NS(x=1500, y=500))
+  view._handle_mouse_release(NS(x=700, y=520))  # a swipe
+  assert toggles == [1]
+  world.view.consumed_tap = True
+  view._handle_mouse_press(NS(x=500, y=500))
+  view._handle_mouse_release(NS(x=500, y=500))  # a saved-place tile took it
+  assert toggles == [1]
+
+
+def test_the_main_layout_turns_swipes_into_the_choice_and_shows_the_map_offroad(world, window, monkeypatch):
+  from openpilot.selfdrive.ui.layouts import main as main_layout
+  from openpilot.sunnypilot.navd import nav_screen
+  from openpilot.system.ui.lib.application import MouseEvent, MousePos, gui_app
+  monkeypatch.setattr(main_layout, "C3XL", True)
+  layout = main_layout.MainLayout.__new__(main_layout.MainLayout)
+  rendered = []
+  layout._layouts = {main_layout.MainState.ONROAD: NS(nav_map_view=world.view),
+                     main_layout.MainState.HOME: NS(render=lambda rect: rendered.append("home"))}
+  layout._current_mode = main_layout.MainState.HOME
+  layout._sidebar = NS(is_visible=True)
+  layout._sidebar_rect = rl.Rectangle(0, 0, 300, 1080)
+  layout._content_rect = rl.Rectangle(300, 0, 1860, 1080)
+  layout._rect = RECT
+  layout._swipe = nav_screen.SwipeDetector()
+  layout._swipe_start_ok = False
+  layout._enabled = True
+  monkeypatch.setattr(ui_state, "is_body", False, raising=False)
+
+  def flick(x0, x1):
+    events = [MouseEvent(MousePos(x0, 500), 0, True, False, True, 0.0), MouseEvent(MousePos(x1, 510), 0, False, True, False, 0.2)]
+    monkeypatch.setattr(type(gui_app), "mouse_events", property(lambda self: events))
+    layout._handle_swipes()
+
+  flick(1800, 1000)
+  assert nmv.nav_view_choice.forced
+  drawn = []
+  monkeypatch.setattr(world.view, "render", lambda rect: drawn.append(rect))
+  layout._render_main_content = main_layout.MainLayout._render_main_content.__get__(layout)
+  monkeypatch.setattr(main_layout.MainLayout, "_render_main_content", main_layout.MainLayout._render_main_content)
+  layout._sidebar = NS(is_visible=True, render=lambda rect: None)
+  layout._render_main_content()
+  assert drawn and rendered == []  # offroad: the map instead of home
+
+  flick(500, 1400)
+  assert not nmv.nav_view_choice.forced
+  layout._render_main_content()
+  assert rendered == ["home"]
+
+  flick(200, 1200)  # starts on the sidebar: the sidebar's, not a swipe (it would be a swipe right: nothing to tell apart)
+  assert not nmv.nav_view_choice.forced
+  layout._sidebar = NS(is_visible=True, render=lambda rect: None)
+  flick(250, 1250)
+  flick(1250, 250)  # starts on the content, ends over the sidebar: a swipe left
+  assert nmv.nav_view_choice.forced
+  flick(500, 1400)
+  assert not nmv.nav_view_choice.forced
+
+  layout._current_mode = main_layout.MainState.SETTINGS
+  flick(1800, 1000)
+  assert not nmv.nav_view_choice.forced  # never in Settings

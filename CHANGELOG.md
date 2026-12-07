@@ -1,3 +1,24 @@
+snjvirtual C3XL update (2026-12-07, navigation and driving)
+========================
+* Navigation sounds: exit and turn chimes are off (touch /data/params_extra/NavBeepEnabled to bring them back); speed-camera and engage beeps stay
+* Stopping for a light: when the driving model plans to stop ahead with no car in front, the screen border glows amber while slowing and red while waiting; on the camera view and the full-screen map
+  * The model does not see the light's colour: amber means "slowing for a stop ahead", red means "stopped at it". A stop sign shows the same way
+* Full-screen map by swiping: swipe left (right to left) for the navigation map, swipe right to go back; offroad, parked and driving, even with Full-Screen Navigation Map off
+  * Tapping the driving screen still shows or hides the sidebar; a swipe no longer does
+  * No destination and online: your saved places (from the phone page) appear as tiles; tap one to navigate (this also turns Navigation on)
+  * No internet: "No Internet" and the GPS state (fix quality, satellites)
+* Following the route: the car is now tracked along the route with wheel speed and the gyro, and GPS fixes only correct it
+  * GPS drift beside the road, a poor fix or a parallel road no longer re-routes; leaving the route has to be real (seconds and tens of metres off it, heading away)
+  * On a motorway the car is only taken off the route near an exit or a fork
+  * Tunnels: the route is followed without GPS, the distance to the next turn keeps counting down, and nothing re-routes; fixes inside a tunnel the route marks are ignored
+* Using the route ahead (with openpilot longitudinal, and the toggles named below turned on)
+  * Map cruise control (Smart Cruise Control - Map) also slows for the curves and the exit ramp on the route, not only the road the car is on
+  * Speed limit: on the route, the route's limit comes first; an exit ramp with no limit of its own takes the limit of the road it leads to, applied as the car reaches the ramp
+  * Speed cameras: on the route, a camera is matched along the route (round bends too) and must face the route's direction there
+  * Turn desire (Lane Turn Desire on): a blinker that matches the route's next turn within 60 m counts as a turn up to 20 mph, and the turn is held for up to 2 s if the blinker drops out mid-turn. The route never starts a turn without the blinker
+* Not yet tested on the road: please report how the route following, the ramp slowdown and the glow behave
+* After this update the device rebuilds its logger once while offroad (up to about 45 minutes) so drives also record the new route data
+
 snjvirtual C3XL update (2026-12-07)
 ========================
 * Navigation: a Google Maps place shared by name now sets the destination

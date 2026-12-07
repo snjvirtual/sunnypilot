@@ -13,6 +13,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD, get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE, LIMIT_ADAPT_ACC
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy, OffsetType
+from openpilot.sunnypilot.navd.route_slot import route_speed_limit
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.map_slot import map_data_age, osm_or_mapbox
 
 SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
@@ -35,6 +36,7 @@ class SpeedLimitResolver:
   def __init__(self):
     self.params = Params()
     self.frame = -1
+    self.v_ego = 0.  # snjvirtual C3XL: set by update(); the route's limit ahead is moved on with it
 
     self._gps_location_service = get_gps_location_service(self.params)
     self.limit_solutions = {}  # Store for speed limit solutions from different sources
@@ -55,7 +57,7 @@ class SpeedLimitResolver:
       Policy.combined: [SpeedLimitSource.car, SpeedLimitSource.map],
     }
     self.source = SpeedLimitSource.none
-    self.map_source = ""  # snjvirtual C3XL: "osm" or "mapbox" while the map source has a limit
+    self.map_source = ""  # snjvirtual C3XL: "route", "osm" or "mapbox" while the map source has a limit
     for source in ALL_SOURCES:
       self._reset_limit_sources(source)
 
@@ -120,6 +122,15 @@ class SpeedLimitResolver:
     self._process_map_data(sm)
 
   def _process_map_data(self, sm: messaging.SubMaster) -> None:
+    # snjvirtual C3XL: on a navigation route, its limit first (navRouteSP): it follows the road the route takes, so an exit ramp
+    # gets the limit of the road ahead as the car reaches it, and a GPS jump onto the road beside the motorway changes nothing.
+    # Off the route, or where the route doesn't know the limit: OSM, then Mapbox, as before.
+    route = route_speed_limit(sm, self.v_ego)
+    if route is not None:
+      self.map_source = "route"
+      self._calculate_map_data_limits(sm, route[0], route[1], route[2])
+      return
+
     map_data = sm['liveMapDataSP']
 
     # snjvirtual C3XL: the age of the map data on one clock (map_slot.map_data_age), else the OSM limit is dropped
@@ -137,11 +148,14 @@ class SpeedLimitResolver:
 
     self._calculate_map_data_limits(sm, speed_limit, next_speed_limit)
 
-  def _calculate_map_data_limits(self, sm: messaging.SubMaster, speed_limit: float, next_speed_limit: float) -> None:
-    map_data = sm['liveMapDataSP']
-
-    distance_since_fix = self.v_ego * max(0., map_data_age(sm, self._gps_location_service))
-    distance_to_speed_limit_ahead = max(0., map_data.speedLimitAheadDistance - distance_since_fix)
+  def _calculate_map_data_limits(self, sm: messaging.SubMaster, speed_limit: float, next_speed_limit: float,
+                                 distance_ahead: float | None = None) -> None:
+    if distance_ahead is None:
+      map_data = sm['liveMapDataSP']
+      distance_since_fix = self.v_ego * max(0., map_data_age(sm, self._gps_location_service))
+      distance_to_speed_limit_ahead = max(0., map_data.speedLimitAheadDistance - distance_since_fix)
+    else:
+      distance_to_speed_limit_ahead = distance_ahead  # snjvirtual C3XL: the route's, already moved on by its age
 
     self.limit_solutions[SpeedLimitSource.map] = speed_limit
     self.distance_solutions[SpeedLimitSource.map] = 0.

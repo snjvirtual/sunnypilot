@@ -520,7 +520,30 @@ struct MapboxSpeedLimitSP @0xcd96dafb67a082d0 {
   requests @4 :UInt32;      # Map Matching requests made since start
 }
 
-struct CustomReserved14 @0xb057204d7deadf3f {
+# snjvirtual/sunnypilot: where navd's route matcher (sunnypilot/navd/route_matcher.py) holds the car on the route, and what the
+# route says lies ahead: for the map cruise control (curves, exit ramps), the speed limit, speedcamd and the turn desire.
+struct NavRouteSP @0xb057204d7deadf3f {
+  active @0 :Bool;                 # a route is being followed
+  onRoute @1 :Bool;                # matched to it (false once the car has really left it: navd re-routes)
+  deadReckoning @2 :Bool;          # no usable GPS (a tunnel): carried along the route by the wheel speed
+  progress @3 :Float32;            # m along the route
+  distanceRemaining @4 :Float32;   # m
+  latitude @5 :Float64;            # the matched spot on the route
+  longitude @6 :Float64;
+  bearingDeg @7 :Float32;          # the route's bearing there
+  lateralOffset @8 :Float32;       # m, the last GPS fix from the route
+  offRouteConfidence @9 :Float32;  # 0..1
+  motorway @10 :Bool;
+  tunnel @11 :Bool;                # a tunnel on the route here (Mapbox's intersection classes)
+  speedLimit @12 :Float32;         # m/s, the route's limit here (Mapbox maxspeed; an exit ramp takes the road it leads to), 0 unknown
+  speedLimitAhead @13 :Float32;    # m/s, the next different limit along the route, 0 none within 3 km
+  speedLimitAheadDistance @14 :Float32;  # m to where it starts
+  curveDistances @15 :List(Float32);     # m ahead of `progress`: the low points of the speed the route allows (curves, exit ramps)
+  curveSpeeds @16 :List(Float32);        # m/s, one per distance
+  maneuverDistance @17 :Float32;   # m to the next maneuver
+  maneuverType @18 :Text;          # Mapbox's: "turn", "off ramp", "fork", ...
+  maneuverModifier @19 :Text;      # "left", "slight right", ...
+  routeId @20 :UInt32;             # a new number with each new route
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {

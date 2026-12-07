@@ -13,6 +13,10 @@ set-speed box, an arrival card (arrival time, minutes and distance left) bottom 
 blue car arrow. The tiles are flat (raster): no tilt, no 3D buildings, no traffic lights or road shields.
 
 Drawing is done here; the maths is in sunnypilot/navd/map_view.py and the files in sunnypilot/navd/tile_cache.py.
+
+snjvirtual C3XL: a swipe left opens this map anywhere (offroad, parked, driving), even with the switch off or no route; a swipe right
+closes it (sunnypilot/navd/nav_screen.py). Opened with no destination it lists the places saved on the phone page as tiles to tap;
+with no internet it says "No Internet" and what the GPS is doing.
 """
 import math
 import queue
@@ -34,6 +38,8 @@ from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.sunnypilot.navd import map_view
 from openpilot.sunnypilot.navd.map_view import Route, Tile
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR
+from openpilot.sunnypilot.navd.nav_screen import (InternetStatus, Place, choose_place, gps_status_text, hit_tile, is_tap,
+                                                  load_places, nav_view_choice, tile_grid)
 from openpilot.sunnypilot.navd.nav_theme import DAY, NIGHT, pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.status import read_status
 from openpilot.sunnypilot.navd.tile_cache import TileStore
@@ -89,6 +95,13 @@ LEFT_MARGIN = 60.0  # the HUD's left edge (the set-speed box)
 CARD_WIDTH = 720.0
 CARD_HEIGHT = 176.0
 CAMERA_BADGE_SPACE = 220.0  # the speed-camera badge sits where the maneuver card does: the card moves down below it
+PLACES_CHECK_S = 5.0
+CHOSEN_SHOW_S = 8.0  # "Routing to ..." after a tile is tapped
+TILE = rl.Color(32, 33, 36, 235)
+TILE_PRESSED = rl.Color(11, 106, 82, 245)
+TILE_MUTED = rl.Color(176, 182, 190, 255)
+NO_INTERNET = rl.Color(234, 67, 53, 255)
+SCRIM = rl.Color(0, 0, 0, 150)
 
 
 def should_show_map(enabled: bool, navigation_enabled: bool, destination_set: bool, route_points: int, gps_age_s: float,
@@ -97,6 +110,13 @@ def should_show_map(enabled: bool, navigation_enabled: bool, destination_set: bo
   gap (a tunnel, a reroute) keeps the map; a long one gives the camera back."""
   return (enabled and navigation_enabled and destination_set and route_points >= 2
           and gps_age_s <= GPS_GRACE_S and nav_age_s <= NAV_GRACE_S)
+
+
+def map_view_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+  """Great-circle distance (m), for the "12 km away" on a place tile."""
+  p1, p2 = math.radians(lat1), math.radians(lat2)
+  a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+  return 2 * 6_371_000.0 * math.asin(min(1.0, math.sqrt(a)))
 
 
 def night_after_dark(source: str, theme: str) -> bool:
@@ -249,18 +269,29 @@ class NavMapView(Widget):
     self._status_checked = -1e9
     self._status_text = ""
     self._last_draw = time.monotonic()
+    # snjvirtual C3XL: the swipe-opened screen (saved places, internet and GPS status)
+    self._forced = False
+    self._internet: InternetStatus | None = None
+    self._places: list[Place] = []
+    self._places_checked = -1e9
+    self._tile_rects: list[tuple[float, float, float, float]] = []
+    self._press: tuple[float, float] | None = None
+    self._chosen: tuple[str, float] | None = None
+    self.consumed_tap = False  # a tile took this tap: the onroad view must not also toggle the sidebar
 
   # ------------------------------------------------------------------ state, once per frame (also while the camera shows)
 
   def show(self) -> bool:
-    """Update from the messages and say whether the map should be on screen now."""
+    """Update from the messages and say whether the map should be on screen now: the last swipe (left = map, right = camera), else
+    the switch and the route."""
     now = time.monotonic()
     sm = ui_state.sm
     if now - self._enabled_checked > 0.5:
       self._enabled_checked = now
       self._enabled = c3xl_settings.nav_fullscreen_enabled()
       self._source_setting = effective_source(c3xl_settings.nav_map_source())
-    if not self._enabled:
+    self._forced = nav_view_choice.forced
+    if not self._enabled and not self._forced:
       return False
     if not ui_state.nav_destination_set:
       self._route = Route()
@@ -275,8 +306,9 @@ class NavMapView(Widget):
       bearing = gps.bearingDeg if gps.speed > 2.0 else (self._fix[3] if self._fix else gps.bearingDeg)
       self._fix = (float(gps.latitude), float(gps.longitude), float(gps.speed), float(bearing))
       self._fix_time = now
-    return should_show_map(True, ui_state.navigation_enabled, ui_state.nav_destination_set, len(self._route),
-                           now - self._fix_time, now - self._nav_time)
+    auto = self._enabled and should_show_map(True, ui_state.navigation_enabled, ui_state.nav_destination_set, len(self._route),
+                                             now - self._fix_time, now - self._nav_time)
+    return nav_view_choice.show_map(auto)
 
   def _position(self, now: float) -> tuple[float, float, float, float]:
     """(lat, lon, speed, bearing) now: the last fix moved on by the speed since it (a fix comes every 0.1 s, a frame every 0.05 s)."""
@@ -293,7 +325,12 @@ class NavMapView(Widget):
     now = time.monotonic()
     dt = min(max(now - self._last_draw, 0.001), 0.25)
     self._last_draw = now
+    self.consumed_tap = False
+    self._tile_rects = []
     if self._fix is None:
+      if self._forced:  # swiped open with no GPS fix yet: no map to draw, but the places and the status
+        rl.draw_rectangle_rec(rect, LOOKS[self._theme].background if self._theme in LOOKS else NIGHT_LOOK.background)
+        self._draw_screen_overlay(rect, now, LOOKS.get(self._theme, NIGHT_LOOK))
       return
     lat, lon, speed, bearing = self._position(now)
     self._bearing = map_view.smooth_angle(self._bearing, bearing, dt, BEARING_TAU_S)
@@ -315,6 +352,109 @@ class NavMapView(Widget):
     self._draw_eta(rect, look)
     self._draw_compass(rect, look)
     self._draw_attribution(rect, look)
+    if self._forced:
+      self._draw_screen_overlay(rect, now, look)
+
+  # ------------------------------------------------------------------ snjvirtual C3XL: the swipe-opened screen
+
+  def _gps_text(self, now: float) -> str:
+    sm = ui_state.sm
+    best = None
+    for service in ('gpsLocationExternal', 'gpsLocation'):
+      if sm.seen[service] and (best is None or sm.recv_time[service] > sm.recv_time[best]):
+        best = service
+    if best is None:
+      return gps_status_text(False, 0.0, 0, None)
+    gps = sm[best]
+    return gps_status_text(bool(gps.hasFix), float(gps.horizontalAccuracy), int(gps.satelliteCount), now - sm.recv_time[best])
+
+  def _online(self) -> bool | None:
+    if self._internet is None:
+      self._internet = InternetStatus()
+    return self._internet.online
+
+  def _draw_screen_overlay(self, rect, now: float, look: Look) -> None:
+    """With no destination: the saved places as tiles (online), or "No Internet" and the GPS (offline). With one: a "No Internet"
+    pill while offline, and "Waiting for GPS" until there is a position."""
+    online = self._online()
+    gps = self._gps_text(now)
+    destination = ui_state.nav_destination_set
+    if self._chosen is not None and now - self._chosen[1] > CHOSEN_SHOW_S:
+      self._chosen = None
+    if destination or self._chosen is not None:
+      lines = []
+      if online is False:
+        lines.append(("No Internet", NO_INTERNET))
+      if self._fix is None:
+        lines.append(("Waiting for GPS", rl.WHITE))
+      if self._chosen is not None and not self._routing():
+        lines.append((f"Routing to {self._chosen[0]}...", rl.WHITE))
+      if not ui_state.navigation_enabled:
+        lines.append(("Navigation is off (Settings > Developer > Navigation)", rl.WHITE))
+      if lines:
+        self._draw_pill(rect, [text for text, _ in lines] + [gps], [color for _, color in lines] + [TILE_MUTED])
+      return
+
+    rl.draw_rectangle_rec(rect, SCRIM)
+    x, top = rect.x + LEFT_MARGIN, rect.y + 45 + UI_CONFIG.set_speed_height + 40  # under the set-speed box
+    width = rect.width - 2 * LEFT_MARGIN
+    if online is False:
+      self._text("No Internet", x, rect.y + rect.height * 0.36, width, 96, NO_INTERNET, FontWeight.BOLD)
+      self._text(gps, x, rect.y + rect.height * 0.36 + 120, width, 44, rl.WHITE)
+      self._text("Routing needs the internet: connect Wi-Fi or a hotspot.", x, rect.y + rect.height * 0.36 + 180, width, 34, TILE_MUTED)
+      return
+    if now - self._places_checked > PLACES_CHECK_S:
+      self._places_checked = now
+      self._places = load_places(EXTRA_PARAMS_DIR / "NavLocal.json")
+    self._text("Where to?", x, top, width * 0.6, 64, rl.WHITE, FontWeight.BOLD)
+    self._text(gps if online else f"Checking the internet... {gps}", x + width * 0.45, top + 20, width * 0.55, 32, TILE_MUTED)
+    if not self._places:
+      self._text("No saved places yet: save some on the phone page (http://<device>:8099).", x, top + 110, width, 38, rl.WHITE)
+      return
+    self._tile_rects = tile_grid(len(self._places), x, top + 100, width, rect.y + rect.height - (top + 100) - 40)
+    pressed = self._press
+    for (tx, ty, tw, th), place in zip(self._tile_rects, self._places, strict=False):
+      down = pressed is not None and tx <= pressed[0] <= tx + tw and ty <= pressed[1] <= ty + th and self.is_pressed
+      rl.draw_rectangle_rounded(rl.Rectangle(tx, ty, tw, th), 0.18, 10, TILE_PRESSED if down else TILE)
+      self._text(place.name, tx + 28, ty + 26, tw - 56, 44, rl.WHITE, FontWeight.BOLD)
+      self._text(self._place_detail(place), tx + 28, ty + 90, tw - 56, 30, TILE_MUTED)
+
+  def _place_detail(self, place: Place) -> str:
+    stops = len(place.destination.get("waypoints") or [])
+    via = f" · via {stops} stop{'s' if stops > 1 else ''}" if stops else ""
+    if self._fix is None:
+      return f"Tap to navigate{via}"
+    km = map_view_distance_m(self._fix[0], self._fix[1], place.destination["latitude"], place.destination["longitude"]) / 1000
+    return f"{km:.1f} km away{via}" if km < 100 else f"{km:.0f} km away{via}"
+
+  def _draw_pill(self, rect, lines: list[str], colors) -> None:
+    width = min(rect.width - 2 * LEFT_MARGIN, 900.0)
+    height = 30.0 + 48.0 * len(lines)
+    x, y = rect.x + (rect.width - width) / 2, rect.y + rect.height * 0.30
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.2, 12, rl.Color(20, 20, 22, 225))
+    for i, (line, color) in enumerate(zip(lines, colors, strict=True)):
+      self._text(line, x + 30, y + 18 + 48 * i, width - 60, 36, color, FontWeight.BOLD if i == 0 else FontWeight.MEDIUM)
+
+  def _handle_mouse_press(self, pos) -> None:
+    self._press = (pos.x, pos.y)
+
+  def _handle_mouse_release(self, pos) -> None:
+    press, self._press = self._press, None
+    if not self._tile_rects or not is_tap(press, (pos.x, pos.y)):
+      return
+    i = hit_tile(self._tile_rects, pos.x, pos.y)
+    if i is None or i >= len(self._places) or hit_tile(self._tile_rects, *press) != i:
+      return
+    place = self._places[i]
+    self.consumed_tap = True
+    try:
+      choose_place(place, ui_state.params)
+      self._chosen = (place.name, time.monotonic())
+      ui_state.nav_destination_set = True  # at once: the params are read again only every few seconds
+      ui_state.navigation_enabled = True
+    except Exception:
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.exception("nav map: could not set the saved place")
 
   def _update_theme(self, now: float, rect, lat: float, lon: float) -> None:
     """Day or night (nav_theme: the sun at the car) and the map source (the setting). The other look, or the other source, comes only

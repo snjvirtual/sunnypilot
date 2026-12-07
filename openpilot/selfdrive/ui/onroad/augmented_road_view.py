@@ -16,6 +16,8 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+from openpilot.sunnypilot.c3xl.traffic_stop import StopGlow, TrafficStopDetector, glow_alpha
+from openpilot.sunnypilot.navd.nav_screen import is_tap
 
 C3XL = os.environ.get("C3XL") == "1"
 
@@ -41,6 +43,9 @@ BORDER_COLORS = {
 
 WIDE_CAM_MAX_SPEED = 5.0  # m/s (11 mph)
 ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
+# snjvirtual C3XL: the glow when the model has decided to stop at a light ahead (amber) or is waiting at it (red)
+STOP_GLOW_COLORS = {StopGlow.AMBER: (255, 176, 0), StopGlow.RED: (235, 30, 30)}
+STOP_GLOW_LAYERS = ((14, 0.55), (30, 0.30), (52, 0.14))  # (width px inside the border, alpha)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
 
 
@@ -64,6 +69,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.driver_state_renderer = DriverStateRenderer()
     self.navigation_panel = NavigationPanel()  # snjvirtual C3XL: Navigation (Alpha) turn panel and map
     self.nav_map_view = NavMapView() if C3XL else None  # snjvirtual C3XL: full-screen navigation map (Settings > Display)
+    self.traffic_stop = TrafficStopDetector()  # snjvirtual C3XL: red/amber glow when stopping for a light
+    self.stop_glow = StopGlow.NONE
+    self._stop_glow_t = 0.0
+    self._press_pos: tuple[float, float] | None = None
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -74,6 +83,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # Update calibration before rendering
     self._update_calibration()
+    self._update_stop_glow()
 
     # Create inner content area with border padding
     self._content_rect = rl.Rectangle(
@@ -125,13 +135,37 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # Draw colored border based on driving state
     self._draw_border(rect)
 
-  def _handle_mouse_press(self, _):
-    if self._click_callback is not None:
+  def _handle_mouse_press(self, pos):
+    if not C3XL:
+      if self._click_callback is not None:
+        self._click_callback()
+      return
+    self._press_pos = (pos.x, pos.y)
+
+  def _handle_mouse_release(self, pos):
+    # snjvirtual C3XL: the sidebar toggles on a tap's release, so a swipe (to or from the map, layouts/main.py) or a tap on a saved
+    # place tile does not also toggle it. Upstream toggles on press.
+    if not C3XL:
+      return
+    press, self._press_pos = self._press_pos, None
+    if self.nav_map_view is not None and self.nav_map_view.consumed_tap:
+      return
+    if is_tap(press, (pos.x, pos.y)) and self._click_callback is not None:
       self._click_callback()
 
-  def _handle_mouse_release(self, _):
-    # We only call click callback on press
-    pass
+  def _update_stop_glow(self):
+    """snjvirtual C3XL: feed the model's plan, speed and radar leads to the traffic-light stop detector."""
+    sm = ui_state.sm
+    dt = 1.0 / max(gui_app.target_fps, 1)
+    self._stop_glow_t += dt
+    cs = sm['carState']
+    active = ui_state.started and str(cs.gearShifter) != 'park'
+    model = sm['modelV2'] if sm.updated['modelV2'] else None
+    leads = []
+    if sm.alive['radarState']:
+      leads = [lead.dRel for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.status]
+    self.stop_glow = self.traffic_stop.update(dt, cs.vEgo, model.velocity.x if model else None,
+                                              model.position.x if model else None, leads, active)
 
   def _draw_border(self, rect: rl.Rectangle):
     rl.draw_rectangle_lines_ex(rect, UI_BORDER_SIZE, rl.BLACK)
@@ -139,7 +173,18 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     border_color = BORDER_COLORS.get(ui_state.status, BORDER_COLORS[UIStatus.DISENGAGED])
     border_rect = rl.Rectangle(rect.x + UI_BORDER_SIZE, rect.y + UI_BORDER_SIZE,
                                rect.width - 2 * UI_BORDER_SIZE, rect.height - 2 * UI_BORDER_SIZE)
-    rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
+    glow = STOP_GLOW_COLORS.get(self.stop_glow)
+    if glow is None:
+      rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
+      return
+    # snjvirtual C3XL: stopping for a light: the border turns amber / red and glows into the picture (camera or map)
+    a = glow_alpha(self.stop_glow, self._stop_glow_t)
+    rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE,
+                                       rl.Color(glow[0], glow[1], glow[2], int(255 * a)))
+    c = self._content_rect
+    for width, alpha in STOP_GLOW_LAYERS:  # raylib draws rounded lines outward, so inset each layer by its width
+      inner = rl.Rectangle(c.x + width, c.y + width, c.width - 2 * width, c.height - 2 * width)
+      rl.draw_rectangle_rounded_lines_ex(inner, border_roundness, 10, width, rl.Color(glow[0], glow[1], glow[2], int(255 * alpha * a)))
 
   def _switch_stream_if_needed(self, sm):
     # snjvirtual (Mr-One): Settings > Visuals > Road Camera View picks Auto (upstream's switch), Wide or Standard
