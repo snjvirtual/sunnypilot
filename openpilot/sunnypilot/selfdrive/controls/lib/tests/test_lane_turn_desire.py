@@ -225,17 +225,85 @@ def test_a_blinker_dropping_out_mid_turn_is_bridged_briefly():
 
 def test_route_turn_reads_navroutesp():
   from types import SimpleNamespace as NS
-  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import RouteTurn, TurnDirection, route_turn
+  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import NONE_DISTANCE, RouteTurn, TurnDirection, route_turn
+
+  def bus(**msg):
+    fields = {"active": True, "onRoute": True, "turnDistance": NONE_DISTANCE, "turnModifier": "", "turnAngle": 0.0,
+              "branchLeftDistance": NONE_DISTANCE,
+              "branchRightDistance": NONE_DISTANCE, "exitDistance": NONE_DISTANCE, "exitModifier": ""}
+    fields.update(msg)
+    return NS(data={"navRouteSP": NS(**fields)}, recv_time={"navRouteSP": 100.0}, __getitem__=None)
 
   class Bus:
     def __init__(self, **msg):
-      self.data = {"navRouteSP": NS(active=True, onRoute=True, **msg)}
-      self.recv_time = {"navRouteSP": 100.0}
+      b = bus(**msg)
+      self.data, self.recv_time = b.data, b.recv_time
 
     def __getitem__(self, key):
       return self.data[key]
-  assert route_turn(Bus(maneuverType="turn", maneuverModifier="left", maneuverDistance=50.0), 10.0, now=100.5) == \
-    RouteTurn(TurnDirection.turnLeft, 45.0)
-  assert route_turn(Bus(maneuverType="turn", maneuverModifier="slight left", maneuverDistance=50.0), 10.0, now=100.5) is None
-  assert route_turn(Bus(maneuverType="off ramp", maneuverModifier="right", maneuverDistance=50.0), 10.0, now=100.5) is None
-  assert route_turn(Bus(maneuverType="turn", maneuverModifier="right", maneuverDistance=50.0), 10.0, now=110.0) is None  # stale
+  turn = route_turn(Bus(turnDistance=50.0, turnModifier="left", turnAngle=-90.0, branchLeftDistance=50.0), 10.0, now=100.5)
+  assert turn == RouteTurn(TurnDirection.turnLeft, 45.0, -90.0, 45.0, NONE_DISTANCE, TurnDirection.none, NONE_DISTANCE)
+  assert route_turn(Bus(), 10.0, now=100.5).direction == TurnDirection.none  # on the route, no turn near: still says so
+  exit_ = route_turn(Bus(exitDistance=300.0, exitModifier="slight right"), 25.0, now=100.0)
+  assert exit_.exit_direction == TurnDirection.turnRight and exit_.exit_distance == 300.0
+  assert route_turn(Bus(turnDistance=50.0, turnModifier="right"), 10.0, now=110.0) is None  # stale
+
+
+def test_a_blinker_with_no_road_on_that_side_is_not_a_turn():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import NONE_DISTANCE, RouteTurn, TurnDirection
+  c = make_controller()
+  no_road = RouteTurn(TurnDirection.none, NONE_DISTANCE, branch_left=NONE_DISTANCE, branch_right=NONE_DISTANCE)
+  c.update_lane_turn(False, False, False, True, 3.0, no_road)
+  assert c.get_turn_direction() == TurnDirection.none  # nothing to turn into: a low-speed lane change or a misfire
+  side_road = RouteTurn(TurnDirection.none, NONE_DISTANCE, branch_left=NONE_DISTANCE, branch_right=25.0)
+  c.update_lane_turn(False, False, False, True, 3.0, side_road)
+  assert c.get_turn_direction() == TurnDirection.turnRight  # a side road 25 m ahead: a turn
+  c.update_lane_turn(False, False, True, False, 3.0, side_road)
+  assert c.get_turn_direction() == TurnDirection.none  # but nothing on the left
+  c.update_lane_turn(False, False, True, False, 3.0, None)
+  assert c.get_turn_direction() == TurnDirection.turnLeft  # off the route: as before
+
+
+def test_the_turn_ends_when_the_gyro_says_the_car_has_turned():
+  import math
+  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import RouteTurn, TurnDirection
+  c = make_controller()
+  rate = math.radians(30.0)  # 30 deg/s to the right
+  frames = 0
+  distance = 10.0
+  while c.get_turn_direction() == TurnDirection.turnRight or frames == 0:
+    c.update_lane_turn(False, False, False, True, 4.0, RouteTurn(TurnDirection.turnRight, distance, 90.0), bearing_rate=rate)
+    distance -= 4.0 * 0.05
+    frames += 1
+    assert frames < 200
+  assert 2.4 <= frames * 0.05 <= 2.7  # 75 of the route's 90 degrees, at 30 deg/s
+  for _ in range(20):  # the blinker still on: no new turn
+    c.update_lane_turn(False, False, False, True, 4.0, RouteTurn(TurnDirection.turnRight, distance, 90.0), bearing_rate=0.0)
+    assert c.get_turn_direction() == TurnDirection.none
+  c.update_lane_turn(False, False, False, False, 4.0, None)
+  c.update_lane_turn(False, False, False, True, 4.0, RouteTurn(TurnDirection.turnRight, 30.0, 90.0), bearing_rate=0.0)
+  assert c.get_turn_direction() == TurnDirection.turnRight  # a new blinker: a new turn
+
+
+def test_the_route_exit_asks_the_model_to_keep_to_that_side():
+  from types import SimpleNamespace as NS
+  from openpilot.cereal import log
+  from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import NONE_DISTANCE, RouteTurn, TurnDirection
+  dh = DesireHelper()
+
+  def cs(right=False, left=False, v=25.0):
+    return NS(vEgo=v, leftBlinker=left, rightBlinker=right, leftBlindspot=False, rightBlindspot=False, steeringPressed=False,
+              steeringTorque=0.0, brakePressed=False)
+  exit_right = RouteTurn(TurnDirection.none, NONE_DISTANCE, exit_direction=TurnDirection.turnRight, exit_distance=250.0)
+  dh.update(cs(right=True), True, 0.0, route_turn=exit_right)
+  assert dh.desire == log.Desire.keepRight
+  dh.update(cs(), True, 0.0, route_turn=exit_right)
+  assert dh.desire == log.Desire.none  # no blinker: the driver hasn't asked
+  dh.update(cs(left=True), True, 0.0, route_turn=exit_right)
+  assert dh.desire != log.Desire.keepRight  # the other way
+  far = RouteTurn(TurnDirection.none, NONE_DISTANCE, exit_direction=TurnDirection.turnRight, exit_distance=900.0)
+  dh.update(cs(right=True), True, 0.0, route_turn=far)
+  assert dh.desire == log.Desire.none
+  dh.update(cs(right=True), True, 0.0, route_turn=None)
+  assert dh.desire == log.Desire.none  # no route: as before

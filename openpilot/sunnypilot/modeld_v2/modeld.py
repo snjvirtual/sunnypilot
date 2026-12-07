@@ -344,7 +344,7 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry", "modelDataV2SP"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "navRouteSP"])  # snjvirtual C3XL: the route's next turn
+                  "carControl", "controlsState", "lateralDelay", "navRouteSP", "livePose"])  # snjvirtual C3XL: route, gyro
 
   publish_state = PublishState()
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
@@ -519,8 +519,9 @@ def main(demo=False):
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
       left_edge, right_edge = RELC.update_and_fill(modelv2_send.modelV2, mdv2sp_send.modelDataV2SP, v_ego)
+      gyro = sm['livePose'].angularVelocityDevice  # z points down: a right turn is positive (snjvirtual C3XL: the turn's progress)
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob, left_edge, right_edge,
-                route_turn=route_turn(sm, v_ego))
+                route_turn=route_turn(sm, v_ego), bearing_rate=float(gyro.z) if sm.alive['livePose'] and gyro.valid else None)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       mdv2sp_send.valid = modelv2_send.valid

@@ -130,3 +130,31 @@ def test_the_route_matcher_failing_falls_back_to_upstream_following(engine, monk
   assert sent(e, "navInstruction")[-1].valid
   assert not sent(e, "navRouteSP")[-1].navRouteSP.active
   assert time.monotonic() > 0
+
+
+def test_banner_lanes_become_navinstruction_lanes():
+  banners = [{"distanceAlongGeometry": 500, "primary": {"text": "Exit", "type": "off ramp", "modifier": "right"},
+              "sub": {"components": [{"type": "lane", "directions": ["straight"], "active": False},
+                                     {"type": "lane", "directions": ["straight", "slight right"], "active": True,
+                                      "active_direction": "slight right"},
+                                     {"type": "lane", "directions": ["sharp right"], "active": True},
+                                     {"type": "text", "text": "ignored"}]}}]
+  lanes = m.banner_lanes(banners, 300.0)
+  assert lanes == [{"directions": ["straight"], "active": False, "activeDirection": "none"},
+                   {"directions": ["straight", "slightRight"], "active": True, "activeDirection": "slightRight"},
+                   {"directions": ["right"], "active": True, "activeDirection": "right"}]
+  assert m.banner_lanes([], 100.0) == [] and m.banner_lanes([{"distanceAlongGeometry": 10, "primary": {}}], 5.0) == []
+  from openpilot.cereal import log
+  msg = log.Event.new_message().init("navInstruction")
+  msg.lanes = lanes  # the schema takes them as they are
+  assert str(msg.lanes[1].activeDirection) == "slightRight"
+
+
+def test_the_route_message_carries_junctions_and_exits(engine):
+  e, now = engine, 1000.0
+  for t in range(110):
+    drive_step(e, now + t, 0, 25.0 * t)
+  sp = sent(e, "navRouteSP")[-1].navRouteSP
+  assert sp.exitModifier == "slight right" and 0 < sp.exitDistance < 400  # the exit ramp ahead
+  assert sp.branchLeftDistance == 10000.0 and sp.branchRightDistance == 10000.0  # a 20 degree exit ramp is not a side road to turn into
+  assert sp.signalDistance == 10000.0 and sp.stopSignDistance == 10000.0  # none on this motorway

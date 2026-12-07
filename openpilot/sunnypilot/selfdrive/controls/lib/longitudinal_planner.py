@@ -61,6 +61,9 @@ class LongitudinalPlannerSP:
 
     # Speed Limit Assist
     has_speed_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
+    # snjvirtual C3XL: a limit the navigation route gives (on the route) changes the speed without a confirmation press
+    self.sla.route_confirmed = self.resolver.source == custom.LongitudinalPlanSP.SpeedLimit.Source.map and \
+                               self.resolver.map_source == "route"
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
                     self.resolver.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp)
 

@@ -37,7 +37,8 @@ from openpilot.selfdrive.navigation.navd import RECOMPUTE_HOLD, REROUTE_COUNTER_
 from openpilot.selfdrive.navigation.route import along_path, local_meters
 from openpilot.sunnypilot.navd import mapbox_usage
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
-from openpilot.sunnypilot.navd.route_matcher import GpsFix, RouteMatcher, RouteModel, bearing_rate_estimate, leg_steps
+from openpilot.sunnypilot.navd.route_matcher import (NONE_DISTANCE, GpsFix, RouteMatcher, RouteModel, bearing_rate_estimate,
+                                                     leg_steps)
 from openpilot.sunnypilot.navd.status import write_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, param_with_waypoints, waypoints_from_param
 
@@ -99,6 +100,27 @@ def mapbox_error(resp) -> str:
   except ValueError:
     message = ""
   return f"{resp.status_code} {message}".strip()
+
+
+# snjvirtual C3XL: Mapbox lane directions -> navInstruction.lanes (log.capnp NavInstruction.Direction)
+LANE_DIRECTIONS = {"straight": "straight", "left": "left", "sharp left": "left", "right": "right", "sharp right": "right",
+                   "slight left": "slightLeft", "slight right": "slightRight"}
+
+
+def banner_lanes(banners, distance_to_maneuver: float) -> list[dict]:
+  """The lanes of the banner shown now (its "sub" lane components): directions, and whether the route uses the lane."""
+  if not banners:
+    return []
+  banner = next((b for b in reversed(banners) if distance_to_maneuver < b.get('distanceAlongGeometry', 0)), banners[0])
+  lanes = []
+  for component in ((banner.get('sub') or {}).get('components') or []):
+    if component.get('type') != 'lane':
+      continue
+    directions = [LANE_DIRECTIONS[d] for d in component.get('directions') or [] if d in LANE_DIRECTIONS]
+    active = bool(component.get('active'))
+    active_direction = LANE_DIRECTIONS.get(component.get('active_direction') or '', directions[0] if directions else 'none')
+    lanes.append({'directions': directions or ['none'], 'active': active, 'activeDirection': active_direction if active else 'none'})
+  return lanes
 
 
 CAR_SERVICES = ('carState', 'livePose')  # snjvirtual C3XL: wheel speed and gyro for the route matcher (onroad only)
@@ -374,6 +396,7 @@ class RouteEngineSP(RouteEngine):
       banner_step = self.route[max(self.step_idx - 1, 0)]
     msg.navInstruction.maneuverDistance = distance_to_maneuver
     set_banner(msg.navInstruction, banner_step.get('bannerInstructions') or [], distance_to_maneuver)
+    msg.navInstruction.lanes = banner_lanes(banner_step.get('bannerInstructions') or [], distance_to_maneuver)
     set_all_maneuvers(msg.navInstruction, self.route, self.step_idx, distance_to_maneuver)
 
     remaining = max(0.0, distance_to_maneuver) / max(info.end - info.start, 1.0)
@@ -394,6 +417,8 @@ class RouteEngineSP(RouteEngine):
     msg = messaging.new_message('navRouteSP', valid=True)
     out = msg.navRouteSP
     out.routeId = getattr(self, 'route_id', 0)
+    out.branchLeftDistance = out.branchRightDistance = out.signalDistance = out.stopSignDistance = NONE_DISTANCE
+    out.turnDistance = out.exitDistance = NONE_DISTANCE
     match, model = getattr(self, 'match', None), getattr(self, 'route_model', None)
     if match is not None and model is not None and self.route is not None:
       out.active = True
@@ -411,6 +436,15 @@ class RouteEngineSP(RouteEngine):
         targets = model.curve_targets(match.progress)
         out.curveDistances = [d for d, _ in targets]
         out.curveSpeeds = [v for _, v in targets]
+      none = NONE_DISTANCE
+      out.branchLeftDistance = model.branch_distance(match.progress, "left") if match.on_route else none
+      out.branchRightDistance = model.branch_distance(match.progress, "right") if match.on_route else none
+      out.signalDistance = model.signal_distance(match.progress) if match.on_route else none
+      out.stopSignDistance = model.stop_sign_distance(match.progress) if match.on_route else none
+      turn = model.nearest_turn(match.progress) if match.on_route else None
+      out.turnDistance, out.turnModifier, out.turnAngle = turn if turn is not None else (none, "", 0.0)
+      exit_ = model.nearest_exit(match.progress) if match.on_route else None
+      out.exitDistance, out.exitModifier = exit_ if exit_ is not None else (none, "")
       if self.step_idx is not None and self.step_idx + 1 < len(model.steps):
         nxt = model.steps[self.step_idx + 1]
         out.maneuverDistance = max(0.0, model.steps[self.step_idx].end - match.progress)

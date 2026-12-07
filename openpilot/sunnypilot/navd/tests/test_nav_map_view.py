@@ -913,3 +913,19 @@ def test_the_main_layout_turns_swipes_into_the_choice_and_shows_the_map_offroad(
   layout._current_mode = main_layout.MainState.SETTINGS
   flick(1800, 1000)
   assert not nmv.nav_view_choice.forced  # never in Settings
+
+
+def test_lane_guidance_is_drawn_under_the_card(world, monkeypatch):
+  instruction = make_instruction()
+  instruction.lanes = [{"directions": ["straight"], "active": False}, {"directions": ["straight", "right"], "active": True,
+                                                                        "activeDirection": "right"}, {"directions": ["right"], "active": True}]
+  world.sm.data["navInstruction"] = instruction
+  log, _ = record(monkeypatch)
+  world.view.show()
+  world.view._render(RECT)
+  boxes = [a[0] for name, a in log if name == "draw_rectangle_rounded" and a[3] == nmv.LANE_BOX]
+  assert len(boxes) == 2 and boxes[0].height == 92 and boxes[1].y > boxes[0].y + boxes[0].height  # the lanes, then "Then ..." below
+  colors = [a[3] for name, a in log if name == "draw_line_ex"]  # (start, end, width, colour)
+  assert any(c == nmv.LANE_OFF for c in colors)  # the lane the route doesn't use, dimmed
+  assert world.view._lanes(instruction) == [("straight", False), ("right", True), ("right", True)]
+  assert world.view._lanes(make_instruction()) == []  # Mapbox gave none: no row

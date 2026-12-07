@@ -37,7 +37,11 @@ OSM_HOST = "https://tile.openstreetmap.org"
 OSM_USER_AGENT = "c3xl-navmap/1.0 (openpilot fork; low-volume personal use)"  # says what the app is, not who uses it
 OSM_REQUESTS_PER_MINUTE = 60
 OSM_TTL_S = 7 * 24 * 3600.0  # the cache-control time OSM tiles are served with
-MAPBOX_TTL_S = 30 * 24 * 3600.0
+# snjvirtual C3XL: Mapbox tiles are kept 180 days before a refresh (was 30). Mapbox allows caching tiles on the end user's own
+# device for performance and that user's offline use; it forbids passing them on to others, proxying, scraping or bulk downloads.
+# This cache stays on the one device, and maptiled only fetches what the screen shows plus a short strip along the route ahead.
+# Roads change slowly; a long refresh saves most of the tile requests on roads driven again.
+MAPBOX_TTL_S = 180 * 24 * 3600.0
 OSM_MAX_ZOOM = 19
 PART_PX = 256
 MAX_PARTS_KEPT = 64  # quarters of tiles waiting for their other quarters (a failed request in between)

@@ -62,6 +62,15 @@ CURVE_MAX_V = 40.0  # m/s: faster than this is no target at all
 RAMP_ENTRY_V = 70 * KPH  # at the start of an exit ramp, unless its own limit is lower
 RAMP_TYPES = ("off ramp",)
 LIMIT_FILL_MAX = 3000.0  # m: how far past an exit ramp to look for the limit of the road it leads to
+RAMP_STEP_TYPES = ("off ramp", "on ramp")  # spiral ramps: a gentler curve speed
+RAMP_A_LAT = 1.6  # m/s^2
+END_OF_ROAD_V = 20 * KPH  # a T-junction or dead end on the route: down to this (the planner's floor); a full stop is the model's
+SIGHT_MAX = 150.0  # m: a junction this far along a straight approach is in view
+SIGHT_TURN_DEG = 30.0  # the road turning this much before a junction hides it
+SIGHT_DECEL = 2.5  # m/s^2: slow enough to stop from where it comes into view (a queue or a red light just round the corner)
+TURN_TYPES = ("turn", "end of road")
+TURN_MODIFIERS = ("left", "right", "sharp left", "sharp right")
+NONE_DISTANCE = 10000.0  # "none" in navRouteSP's distances
 
 
 def maxspeed_ms(entry) -> float:
@@ -75,6 +84,27 @@ def maxspeed_ms(entry) -> float:
 def angle_diff(a: float, b: float) -> float:
   """|a - b| in degrees, 0..180."""
   return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def _float(value) -> float:
+  return float(value) if isinstance(value, (int, float)) else math.nan
+
+
+def branch_sides(inter: dict) -> tuple[bool, bool]:
+  """(a road the car may take leaves to the left, ... to the right) at a Mapbox intersection, relative to the direction the route
+  arrives from (its `in` bearing, reversed). The departure point (no `in`) has none."""
+  bearings, entries, came_in = inter.get('bearings') or [], inter.get('entry') or [], inter.get('in')
+  if not isinstance(came_in, int) or not 0 <= came_in < len(bearings) or len(entries) != len(bearings):
+    return False, False
+  travel = (bearings[came_in] + 180.0) % 360.0
+  left = right = False
+  for i, (b, enterable) in enumerate(zip(bearings, entries, strict=True)):
+    if i == came_in or not enterable:
+      continue
+    rel = (b - travel + 540.0) % 360.0 - 180.0
+    left |= -150.0 <= rel <= -30.0
+    right |= 30.0 <= rel <= 150.0
+  return left, right
 
 
 def leg_steps(legs) -> list:
@@ -97,6 +127,8 @@ class StepInfo:
   motorway: bool
   name: str
   duration: float
+  bearing_before: float = math.nan  # Mapbox's maneuver bearings (deg)
+  bearing_after: float = math.nan
 
 
 @dataclass
@@ -140,6 +172,9 @@ class RouteModel:
     self.steps = steps or [StepInfo(0.0, self.length, "", "", False, "", 0.0)]
     self.junctions = np.sort(np.asarray(list(junctions), dtype=np.float64))
     self.tunnels = list(tunnels)
+    self.branches: list[tuple[float, bool, bool]] = []  # (s, a road leaves to the left, ... to the right)
+    self.signals = np.empty(0)
+    self.stop_signs = np.empty(0)
     self._fill_ramp_limits()
 
   # ------------------------------------------------------------------ building from Mapbox
@@ -155,6 +190,9 @@ class RouteModel:
     junction_locations: list[tuple[int, int, tuple[float, float]]] = []
     tunnel_locations: list[tuple[int, int, tuple[float, float]]] = []
     all_locations: list[tuple[int, int, tuple[float, float]]] = []  # every intersection: where a tunnel stretch ends
+    branch_locations: list[tuple[int, int, tuple[float, float], bool, bool]] = []
+    signal_locations: list[tuple[int, int, tuple[float, float]]] = []
+    stop_locations: list[tuple[int, int, tuple[float, float]]] = []
 
     for leg_index, leg in enumerate(legs):
       leg_start = max(len(points) - 1, 0)
@@ -182,9 +220,17 @@ class RouteModel:
             junction_locations.append((start, end, tuple(location)))
           if 'tunnel' in classes:
             tunnel_locations.append((start, end, tuple(location)))
+          left, right = branch_sides(inter)
+          if left or right:
+            branch_locations.append((start, end, tuple(location), left, right))
+          if inter.get('traffic_signal'):
+            signal_locations.append((start, end, tuple(location)))
+          if inter.get('stop_sign'):
+            stop_locations.append((start, end, tuple(location)))
         maneuver = step.get('maneuver') or {}
         infos.append(StepInfo(0.0, 0.0, maneuver.get('type') or '', maneuver.get('modifier') or '', motorway, step.get('name') or '',
-                              float(step.get('duration') or 0.0)))
+                              float(step.get('duration') or 0.0), _float(maneuver.get('bearing_before')),
+                              _float(maneuver.get('bearing_after'))))
       leg_end = len(points) - 1
       annotation = (leg.get('annotation') or {}).get('maxspeed') or []
       segments = leg_end - leg_start
@@ -217,6 +263,9 @@ class RouteModel:
       later = [s for s in (s_of(a, b, loc) for a, b, loc in all_locations if a == start) if s > s0 + 1]
       tunnels.append((s0, min(later) if later else float(model.s[end])))
     model.tunnels = tunnels
+    model.branches = sorted((s_of(a, b, loc), left, right) for a, b, loc, left, right in branch_locations)
+    model.signals = np.sort(np.array([s_of(*x) for x in signal_locations], dtype=np.float64))
+    model.stop_signs = np.sort(np.array([s_of(*x) for x in stop_locations], dtype=np.float64))
     model._fill_ramp_limits()
     return model
 
@@ -295,6 +344,62 @@ class RouteModel:
         return float(v), float(start - s)
     return 0.0, 0.0
 
+  def branch_distance(self, s: float, side: str, behind: float = 20.0, ahead: float = 300.0) -> float:
+    """Metres to the nearest junction with a road off to `side` ("left"/"right") from `behind` m back to `ahead` m on; NONE_DISTANCE
+    when there is none."""
+    best = NONE_DISTANCE
+    for at, left, right in self.branches:
+      if (left if side == "left" else right) and -behind <= at - s <= ahead and abs(at - s) < abs(best):
+        best = at - s
+    return best
+
+  @staticmethod
+  def _next(points: np.ndarray, s: float, behind: float = 10.0) -> float:
+    ahead = points[points >= s - behind] - s if len(points) else points
+    return float(ahead.min()) if len(ahead) else NONE_DISTANCE
+
+  def signal_distance(self, s: float) -> float:
+    """Metres to the next traffic light on the route (Mapbox's traffic_signal), NONE_DISTANCE when it has none ahead."""
+    return self._next(self.signals, s)
+
+  def stop_sign_distance(self, s: float) -> float:
+    return self._next(self.stop_signs, s)
+
+  def nearest_turn(self, s: float, behind: float = 50.0, ahead: float = 80.0) -> tuple[float, str, float] | None:
+    """(signed metres to it, modifier, angle turned in deg, right positive) of the route's left/right turn nearest to s, None."""
+    best = None
+    for step in self.steps:
+      if step.maneuver_type in TURN_TYPES and step.modifier in TURN_MODIFIERS and -behind <= step.start - s <= ahead:
+        if best is None or abs(step.start - s) < abs(best[0]):
+          angle = (step.bearing_after - step.bearing_before + 540.0) % 360.0 - 180.0 if not (
+            math.isnan(step.bearing_after) or math.isnan(step.bearing_before)) else (90.0 if 'right' in step.modifier else -90.0)
+          best = (step.start - s, step.modifier, angle)
+    return best
+
+  def nearest_exit(self, s: float, behind: float = 150.0, ahead: float = 600.0) -> tuple[float, str] | None:
+    """(signed metres to it, modifier) of the route's next exit ramp or fork (from `behind` m after it), None."""
+    for step in self.steps:
+      if step.maneuver_type in ("off ramp", "fork") and ("left" in step.modifier or "right" in step.modifier) and \
+         -behind <= step.start - s <= ahead:
+        return step.start - s, step.modifier
+    return None
+
+  def sight_distance(self, at: float) -> float:
+    """How far before `at` the road runs straight enough to see it (up to SIGHT_MAX): the road turning more than SIGHT_TURN_DEG
+    before a junction means it is round a bend."""
+    start = max(0.0, at - SIGHT_MAX)
+    if at - start < 2 * CURVE_STEP:
+      return at - start
+    samples = np.arange(at, start - 1e-6, -CURVE_STEP)[::-1]
+    x = np.interp(samples, self.s, self.xy[:, 0])
+    y = np.interp(samples, self.s, self.xy[:, 1])
+    heading = np.degrees(np.arctan2(np.diff(x), np.diff(y)))
+    ref = heading[-1]
+    for k in range(len(heading) - 1, -1, -1):
+      if angle_diff(heading[k], ref) > SIGHT_TURN_DEG:
+        return float(at - samples[k + 1])
+    return float(at - samples[0])
+
   def curve_targets(self, s: float, horizon: float = 2000.0, a_lat: float = CURVE_A_LAT) -> list[tuple[float, float]]:
     """(metres ahead, speed m/s) the route's curves allow, and the entry of each exit ramp: the low points only, nearest first."""
     end = min(self.length, s + horizon)
@@ -311,7 +416,11 @@ class RouteModel:
       turn = np.abs(heading[2 * w:] - heading[:-2 * w])  # over 2w chords centred on each sample
       curvature = turn / (2 * w * CURVE_STEP)
       at = samples[w:w + len(curvature)] + CURVE_STEP / 2
-      v = np.sqrt(a_lat / np.maximum(curvature, 1e-6))
+      on_ramp = np.zeros(len(at), dtype=bool)
+      for step in self.steps:
+        if step.maneuver_type in RAMP_STEP_TYPES:
+          on_ramp |= (at >= step.start) & (at <= step.end)
+      v = np.sqrt(np.where(on_ramp, min(a_lat, RAMP_A_LAT), a_lat) / np.maximum(curvature, 1e-6))
       v = np.maximum(v, CURVE_MIN_V)
       for k in range(len(v)):
         if v[k] >= CURVE_MAX_V or at[k] < s:
@@ -324,6 +433,19 @@ class RouteModel:
         ramp_limit = self.limit_at(step.start + 1.0)
         v_ramp = min(RAMP_ENTRY_V, ramp_limit) if ramp_limit > 0 else RAMP_ENTRY_V
         targets.append((max(0.0, step.start - s), v_ramp))
+      if step.maneuver_type == "end of road" and s <= step.start <= end:
+        targets.append((step.start - s, END_OF_ROAD_V))  # a T-junction: the route turns where the road ends
+    # a traffic light, a stop sign or a T-junction round a bend: slow enough to stop from where it comes into view
+    blind = list(self.signals) + list(self.stop_signs) + [st.start for st in self.steps if st.maneuver_type == "end of road"]
+    for at in blind:
+      if not s < at <= end:
+        continue
+      sight = self.sight_distance(at)
+      if sight >= SIGHT_MAX:
+        continue
+      v_sight = max(CURVE_MIN_V, math.sqrt(2.0 * SIGHT_DECEL * sight))
+      if v_sight < CURVE_MAX_V:
+        targets.append((max(0.0, at - sight - s), v_sight))
     targets.sort()
     return targets[:32]
 

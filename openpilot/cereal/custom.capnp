@@ -544,6 +544,16 @@ struct NavRouteSP @0xb057204d7deadf3f {
   maneuverType @18 :Text;          # Mapbox's: "turn", "off ramp", "fork", ...
   maneuverModifier @19 :Text;      # "left", "slight right", ...
   routeId @20 :UInt32;             # a new number with each new route
+  # distances below: 10000 = none
+  branchLeftDistance @21 :Float32;   # m to the nearest junction (from 20 m behind) with a road off to the left
+  branchRightDistance @22 :Float32;  # ... to the right
+  signalDistance @23 :Float32;       # m to the next traffic light on the route (Mapbox traffic_signal)
+  stopSignDistance @24 :Float32;     # m to the next stop sign on the route
+  turnDistance @25 :Float32;         # signed m to the route's nearest left/right turn (negative once passed, from 50 m back)
+  turnModifier @26 :Text;            # "left", "sharp right", ...
+  turnAngle @27 :Float32;            # deg the route turns there, right positive
+  exitDistance @28 :Float32;         # signed m to the route's next exit ramp or fork (from 150 m after it)
+  exitModifier @29 :Text;            # "slight right", "left", ...
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {

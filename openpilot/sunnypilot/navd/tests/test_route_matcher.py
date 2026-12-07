@@ -43,7 +43,8 @@ def motorway_with_exit():
   a = line(0, 0, 0, 3000)
   ramp = [ll(0, 3000)] + [ll(150 * (1 - math.cos(t)), 3000 + 150 * math.sin(t)) for t in np.linspace(0.1, math.pi / 2, 12)]
   road = line(150, 3150, 2150, 3150)
-  exit_junction = {"location": ll(0, 3000), "bearings": [0, 20, 180], "entry": [True, True, False], "classes": ["motorway"]}
+  exit_junction = {"location": ll(0, 3000), "bearings": [0, 20, 180], "entry": [True, True, False], "in": 2, "out": 1,
+                   "classes": ["motorway"]}
   steps = [step(a, "depart", motorway=True),
            step(ramp, "off ramp", "slight right", motorway=True, intersections=[exit_junction]),
            step(road, "turn", "right", name="Road"),
@@ -266,3 +267,74 @@ def test_fixes_inside_a_tunnel_the_route_marks_are_ignored():
   assert all(r.on_route for r in results)
   assert any(r.dead_reckoning and r.tunnel for r in results)
   assert results[-1].progress == pytest.approx(20.0 * 109, abs=30)
+
+
+# ---------------------------------------------------------------------------------------------------- junctions, lights, blind corners
+
+def corner_then_light():
+  """North 600 m, a right-angle corner east (radius ~30 m), a traffic light 40 m after the corner, then east 600 m to a T-junction
+  where the route turns left (end of road). A straight-ahead light at 300 m on the first street, with a side road to the right."""
+  a = line(0, 0, 0, 600, step=10)
+  corner = [ll(30 - 30 * math.cos(t), 600 + 30 * math.sin(t)) for t in np.linspace(0.1, math.pi / 2, 8)]
+  b = line(30, 630, 630, 630, step=10)
+  c = line(630, 630, 630, 1000, step=10)
+  straight_light = {"location": ll(0, 300), "bearings": [0, 90, 180], "entry": [True, True, False], "in": 2, "out": 0,
+                    "traffic_signal": True}
+  blind_light = {"location": ll(70, 630), "bearings": [90, 180, 270], "entry": [True, True, False], "in": 2, "out": 0,
+                 "traffic_signal": True}
+  steps = [step(a + corner[1:], "depart", intersections=[{"location": a[0], "bearings": [0], "entry": [True], "out": 0}, straight_light]),
+           step(b, "turn", "right", intersections=[{"location": b[0], "bearings": [90, 180], "entry": [True, False], "in": 1, "out": 0},
+                                                   blind_light]),
+           step(c, "end of road", "left", intersections=[{"location": c[0], "bearings": [0, 180, 270], "entry": [True, True, False],
+                                                          "in": 2, "out": 0}]),
+           step([c[-1], c[-1]], "arrive", intersections=[])]
+  for st, (before, after) in zip(steps, [(0, 0), (0, 90), (90, 0), (0, 0)], strict=True):
+    st["maneuver"]["bearing_before"], st["maneuver"]["bearing_after"] = before, after
+  return [{"steps": steps}]
+
+
+def test_branch_sides_relative_to_the_way_the_route_arrives():
+  assert rm.branch_sides({"bearings": [0, 90, 180], "entry": [True, True, False], "in": 2}) == (False, True)  # northbound: east = right
+  assert rm.branch_sides({"bearings": [0, 270, 180], "entry": [True, True, False], "in": 2}) == (True, False)
+  assert rm.branch_sides({"bearings": [0, 90, 180], "entry": [True, False, False], "in": 2}) == (False, False)  # one-way: not enterable
+  assert rm.branch_sides({"bearings": [0], "entry": [True]}) == (False, False)  # the departure point
+
+
+def test_lights_branches_and_turns_along_the_route():
+  model = rm.RouteModel.from_legs(corner_then_light())
+  assert len(model.signals) == 2
+  assert model.signal_distance(100) == pytest.approx(200, abs=15)
+  assert model.branch_distance(250, "right") == pytest.approx(50, abs=15) and model.branch_distance(250, "left") == rm.NONE_DISTANCE
+  turn = model.nearest_turn(model.steps[1].start - 30)
+  assert turn is not None and turn[1] == "right" and turn[2] == pytest.approx(90) and turn[0] == pytest.approx(30, abs=1)
+  t_junction = model.nearest_turn(model.steps[2].start + 10)
+  assert t_junction[1] == "left" and t_junction[2] == pytest.approx(-90)
+  assert model.nearest_turn(100) is None
+
+
+def test_a_light_round_a_corner_slows_the_approach_a_straight_one_does_not():
+  model = rm.RouteModel.from_legs(corner_then_light())
+  blind_at = model.signals[1]
+  assert model.sight_distance(model.signals[0]) >= rm.SIGHT_MAX  # 300 m up a straight street: in view
+  assert model.sight_distance(blind_at) < 80  # 40 m past a right-angle corner: hidden until the corner
+  sight = model.sight_distance(blind_at)
+  targets = model.curve_targets(blind_at - 400, horizon=600)
+  v_sight = math.sqrt(2 * rm.SIGHT_DECEL * sight)
+  assert any(v == pytest.approx(v_sight) and d == pytest.approx(400 - sight, abs=1) for d, v in targets)  # stoppable from where it shows
+  straight = model.curve_targets(20, horizon=400)
+  assert all(d > 400 for d, _ in straight) or straight == []  # no slowdown for the light in plain view
+
+
+def test_a_t_junction_on_the_route_is_a_slow_point():
+  model = rm.RouteModel.from_legs(corner_then_light())
+  end_of_road = model.steps[2].start
+  targets = model.curve_targets(end_of_road - 300, horizon=400)
+  assert any(abs(d - 300) < 5 and v == pytest.approx(rm.END_OF_ROAD_V) for d, v in targets)
+
+
+def test_spiral_ramps_get_a_gentler_curve_speed():
+  model = rm.RouteModel.from_legs(motorway_with_exit())
+  ramp = model.steps[1]
+  targets = model.curve_targets(ramp.start - 100, horizon=600)
+  ramp_curve = [v for d, v in targets if 100 < d < 100 + (ramp.end - ramp.start)]
+  assert min(ramp_curve) <= math.sqrt(rm.RAMP_A_LAT * 150) + 0.5  # 150 m radius at 1.6 m/s^2 instead of 2.0

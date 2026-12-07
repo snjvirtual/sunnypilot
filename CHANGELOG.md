@@ -1,3 +1,25 @@
+snjvirtual C3XL update (2026-12-07, route-aware driving 2)
+========================
+* Speed changes on the route without a button press: when the navigation route gives the speed limit (motorway, exit ramp, town road), Speed Limit Assist applies a new limit straight away, even one below 80 km/h; limits from other sources still ask as before
+* Exits: with the blinker on toward the route's exit ramp or fork (from 400 m before to 150 m after it), the driving model is asked to keep to that side, so after the nudged lane change it follows the ramp instead of drifting back to the main road
+* Turns on the route
+  * A blinker toward a side where the map shows no road to turn into (no junction with a road off that side within 50 m) no longer starts a turn: fewer misfired turn nudges in slow traffic
+  * The turn desire ends when the gyro shows the car has turned through the route's angle (less 15 degrees), even with the blinker still on: the wheel comes back to straight sooner after a 90 degree turn
+* Slowing for what the route knows ahead (Smart Cruise Control - Map)
+  * Spiral and exit/entry ramps: a gentler curve speed (1.6 m/s^2 sideways instead of 2.0)
+  * A T-junction (end of road) on the route: slows to 20 km/h; the full stop is the driving model's, as before
+  * A traffic light, stop sign or T-junction just round a bend: slows enough to stop from where it comes into view, for a red light or a queue hidden by the corner
+* Stop-light glow: with a traffic light on the route ahead (Mapbox marks them), a planned stop counts sooner and from further out (up to 200 m)
+* Lane guidance: the full-screen map shows the lanes under the turn card when Mapbox has them, the ones the route uses bright and the others dim
+* Map tiles: Mapbox tiles are kept 180 days before a refresh (was 30) and the cache holds 2 GB (was 1), so roads driven again cost no tile requests
+* Not changed, and why
+  * Light colour, amber and red phases, blinking amber, daytime light detection, lights above the lead car: the driving model does not output traffic lights or their colour, and this can't be added without a new vision model; the car's stopping for lights is still the model's own
+  * Steering from the map (anticipating torque on ramps and corners) and the return speed of the wheel: the map and GPS are metres off, too coarse to steer by safely; ramps and corners are handled by slowing down, and the turn desire now ends on time
+  * Moving into the right lane by itself: lane changes still need your blinker; the lane guidance shows which lanes to use
+  * Without a route (GPS only, offline maps): there is no junction, light or exit data, so these features stay off and everything works as before
+  * A closer map view would cost more tile requests, not fewer: sharp tiles at a closer zoom cover less road (measured about 40% more per km), so the zoom is unchanged
+* Not yet tested on the road
+
 snjvirtual C3XL update (2026-12-07, navigation and driving)
 ========================
 * Navigation sounds: exit and turn chimes are off (touch /data/params_extra/NavBeepEnabled to bring them back); speed-camera and engage beeps stay

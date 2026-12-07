@@ -101,6 +101,11 @@ TILE = rl.Color(32, 33, 36, 235)
 TILE_PRESSED = rl.Color(11, 106, 82, 245)
 TILE_MUTED = rl.Color(176, 182, 190, 255)
 NO_INTERNET = rl.Color(234, 67, 53, 255)
+LANE_BOX = rl.Color(7, 78, 60, 245)
+LANE_OFF = rl.Color(120, 150, 140, 255)
+LANE_MODIFIERS = {"left": "left", "right": "right", "straight": "straight", "slightLeft": "slight left", "slightRight": "slight right",
+                  "none": "straight"}
+MAX_LANES = 8
 SCRIM = rl.Color(0, 0, 0, 150)
 
 
@@ -583,17 +588,39 @@ class NavMapView(Widget):
     except (AttributeError, KeyError):
       return []
 
-  def _glyph(self, cx: float, cy: float, k: float, modifier: str, kind: str = '') -> None:
-    """The maneuver symbol in white: the turn arrow, or a pin for the arrival."""
+  def _glyph(self, cx: float, cy: float, k: float, modifier: str, kind: str = '', color=rl.WHITE) -> None:
+    """The maneuver symbol: the turn arrow, or a pin for the arrival."""
     if kind == 'arrive':
       rl.draw_circle_v(rl.Vector2(cx, cy), 15 * k, PIN_RED)
       rl.draw_circle_v(rl.Vector2(cx, cy), 6 * k, rl.WHITE)
       return
     points = [rl.Vector2(cx + k * px, cy + k * py) for px, py in arrow_shape(modifier)]
     for a, b in zip(points[:-1], points[1:], strict=True):
-      rl.draw_line_ex(a, b, 4.8 * k, rl.WHITE)
+      rl.draw_line_ex(a, b, 4.8 * k, color)
     for point in points:
-      rl.draw_circle_v(point, 2.4 * k, rl.WHITE)
+      rl.draw_circle_v(point, 2.4 * k, color)
+
+  @staticmethod
+  def _lanes(instruction) -> list[tuple[str, bool]]:
+    """(direction, the route uses this lane) of each lane, left to right, from navd's banner lanes; [] when Mapbox gives none."""
+    try:
+      lanes = []
+      for lane in instruction.lanes:
+        direction = str(lane.activeDirection) if lane.active and str(lane.activeDirection) != 'none' else \
+          (str(lane.directions[0]) if len(lane.directions) else 'none')
+        lanes.append((direction, bool(lane.active)))
+      return lanes[:MAX_LANES]
+    except (AttributeError, KeyError, IndexError):
+      return []
+
+  def _draw_lanes(self, x: float, y: float, lanes: list[tuple[str, bool]]) -> None:
+    """snjvirtual C3XL: lane guidance under the card, as Google Maps shows it: the lanes the route uses bright, the others dim."""
+    box_w, box_h, gap = 70.0, 76.0, 8.0
+    width = len(lanes) * (box_w + gap) + gap
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, box_h + 2 * gap), 0.25, 10, LANE_BOX)
+    for i, (direction, active) in enumerate(lanes):
+      cx = x + gap + i * (box_w + gap) + box_w / 2
+      self._glyph(cx, y + gap + box_h / 2, 1.6, LANE_MODIFIERS.get(direction, "straight"), color=rl.WHITE if active else LANE_OFF)
 
   def _draw_banner(self, rect) -> None:
     """Google-style, left under the set-speed box: a green card with the arrow, the distance and the street or exit; under it, when
@@ -613,9 +640,14 @@ class NavMapView(Widget):
     self._text(instruction.maneuverSecondaryText or '', text_x, y + 128, text_w, 30, MUTED)
 
     maneuvers = self._maneuvers(instruction)
+    below = y + CARD_HEIGHT + 10
+    lanes = self._lanes(instruction)
+    if len(lanes) >= 2 and any(active for _, active in lanes):
+      self._draw_lanes(x, below, lanes)
+      below += 76.0 + 16.0 + 10
     if len(maneuvers) >= 2 and 0 <= maneuvers[1][0] - maneuvers[0][0] < THEN_GAP_M:
       gap, kind, modifier = maneuvers[1][0] - maneuvers[0][0], maneuvers[1][1], maneuvers[1][2]
-      pill = rl.Rectangle(x, y + CARD_HEIGHT + 10, min(width, 380.0), 70)
+      pill = rl.Rectangle(x, below, min(width, 380.0), 70)
       rl.draw_rectangle_rounded(pill, 0.5, 12, BANNER_THEN)
       self._text("Then", pill.x + 28, pill.y + 17, 90, 34, rl.WHITE, FontWeight.BOLD)
       self._glyph(pill.x + 156, pill.y + pill.height / 2, 1.3, modifier, kind)

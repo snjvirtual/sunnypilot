@@ -18,6 +18,7 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.sunnypilot.c3xl.traffic_stop import StopGlow, TrafficStopDetector, glow_alpha
 from openpilot.sunnypilot.navd.nav_screen import is_tap
+from openpilot.sunnypilot.navd.route_slot import route_message
 
 C3XL = os.environ.get("C3XL") == "1"
 
@@ -164,8 +165,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     leads = []
     if sm.alive['radarState']:
       leads = [lead.dRel for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.status]
+    route = route_message(sm) if C3XL else None
+    signal = float(route.signalDistance) if route is not None and route.signalDistance < 10000.0 else None
     self.stop_glow = self.traffic_stop.update(dt, cs.vEgo, model.velocity.x if model else None,
-                                              model.position.x if model else None, leads, active)
+                                              model.position.x if model else None, leads, active, signal_ahead=signal)
 
   def _draw_border(self, rect: rl.Rectangle):
     rl.draw_rectangle_lines_ex(rect, UI_BORDER_SIZE, rl.BLACK)

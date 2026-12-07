@@ -4,48 +4,70 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
 from dataclasses import dataclass
 
 from openpilot.cereal import custom
 
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
+from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.navd.route_slot import route_message
 
 TurnDirection = custom.ModelDataV2SP.TurnDirection
 
 LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 
-# snjvirtual C3XL: the navigation route confirms a turn the driver signals. Never a turn without the blinker: the route only
-# (1) lets a blinker that matches the route's next turn, this close to it, mean "turn" up to LANE_CHANGE_SPEED_MIN even when
-# Lane Turn Value is set lower, and (2) keeps the turn desire through a blinker that drops out in the intersection (the stalk
-# self-cancelling as the wheel turns back) while the route's turn point is not yet passed, for at most ROUTE_TURN_HOLD_FRAMES.
+# snjvirtual C3XL: the navigation route (navRouteSP) and the turn desire. Never a turn without the blinker; on the route:
+# (1) a blinker that matches the route's next turn, this close to it, means "turn" up to LANE_CHANGE_SPEED_MIN even when Lane Turn
+#     Value is set lower;
+# (2) a blinker toward a side where the map has no road to turn into nearby (no junction with a road off that side) is not a turn
+#     (it was a lane change at low speed, or a misfire): no turn desire;
+# (3) the turn ends when the gyro says the car has turned through the route's angle (less TURN_DONE_MARGIN_DEG), even with the
+#     blinker still on: the model stops being told to turn and straightens out; it doesn't restart until the blinker goes off;
+# (4) a blinker that drops out mid-turn (the stalk self-cancelling) is bridged for at most ROUTE_TURN_HOLD_FRAMES while the turn
+#     isn't done and its point isn't passed.
 ROUTE_TURN_AHEAD = 60.0  # m before the turn point
 ROUTE_TURN_PASSED = 15.0  # m after it
 ROUTE_TURN_HOLD_FRAMES = 40  # 2 s at the model's 20 Hz
-ROUTE_TURN_TYPES = ("turn", "end of road")
+BRANCH_BEHIND, BRANCH_AHEAD = 20.0, 50.0  # m: a road to turn into must be this close
+TURN_DONE_MARGIN_DEG = 15.0
+TURN_DONE_MIN_DEG = 45.0
 ROUTE_TURN_MODIFIERS = {"left": TurnDirection.turnLeft, "sharp left": TurnDirection.turnLeft,
                         "right": TurnDirection.turnRight, "sharp right": TurnDirection.turnRight}
+NONE_DISTANCE = 10000.0
 
 
 @dataclass(frozen=True)
 class RouteTurn:
-  direction: int  # TurnDirection
-  distance: float  # m to the turn point (negative once passed)
+  direction: int  # TurnDirection of the route's nearest left/right turn (none: no turn near)
+  distance: float  # m to its point (negative once passed)
+  angle: float = 90.0  # deg it turns, right positive
+  branch_left: float | None = None  # m to the nearest junction with a road off to the left; None: not known (no suppression)
+  branch_right: float | None = None
+  exit_direction: int = TurnDirection.none  # the route's next exit ramp or fork, for the keep desire
+  exit_distance: float = NONE_DISTANCE
+
+
+def _side(modifier: str) -> int:
+  return TurnDirection.turnLeft if "left" in modifier else (TurnDirection.turnRight if "right" in modifier else TurnDirection.none)
 
 
 def route_turn(sm, v_ego: float, now: float | None = None) -> RouteTurn | None:
-  """The route's next turn at an intersection (navRouteSP, on the route and fresh), or None."""
+  """What the route says about turning here (navRouteSP, on the route and fresh), or None off the route."""
   import time
   now = time.monotonic() if now is None else now
   msg = route_message(sm, now)
-  if msg is None or msg.maneuverType not in ROUTE_TURN_TYPES:
+  if msg is None:
     return None
-  direction = ROUTE_TURN_MODIFIERS.get(msg.maneuverModifier)
-  if direction is None:
-    return None
-  age = max(0.0, now - sm.recv_time["navRouteSP"])
-  return RouteTurn(direction, float(msg.maneuverDistance) - max(0.0, v_ego) * age)
+  moved = max(0.0, v_ego) * max(0.0, now - sm.recv_time["navRouteSP"])
+
+  def dist(value):
+    return float(value) - moved if float(value) < NONE_DISTANCE else NONE_DISTANCE
+  direction = ROUTE_TURN_MODIFIERS.get(msg.turnModifier, TurnDirection.none) if float(msg.turnDistance) < NONE_DISTANCE else TurnDirection.none
+  return RouteTurn(direction, dist(msg.turnDistance), float(msg.turnAngle) or 90.0, dist(msg.branchLeftDistance),
+                   dist(msg.branchRightDistance), _side(msg.exitModifier) if float(msg.exitDistance) < NONE_DISTANCE else TurnDirection.none,
+                   dist(msg.exitDistance))
 
 
 class LaneTurnController:
@@ -58,6 +80,8 @@ class LaneTurnController:
     self.enabled = self.params.get_bool("LaneTurnDesire")
     self.route_confirmed = False  # snjvirtual C3XL: the current turn desire matches the route's turn
     self.hold_frames = 0
+    self.turned_deg = 0.0  # heading change since the route-confirmed turn began (gyro), right positive
+    self.done_direction = TurnDirection.none  # a finished turn: no turn desire that way until its blinker goes off
 
   def read_params(self):
     self.enabled = self.params.get_bool("LaneTurnDesire")
@@ -69,25 +93,57 @@ class LaneTurnController:
       self.read_params()
     self.param_read_counter += 1
 
+  @staticmethod
+  def _road_that_way(route: RouteTurn | None, direction: int, route_dir: int) -> bool:
+    """The map has a road to turn into on that side nearby (or doesn't say: off the route)."""
+    if route is None or direction == route_dir:
+      return True
+    branch = route.branch_left if direction == TurnDirection.turnLeft else route.branch_right
+    return branch is None or -BRANCH_BEHIND <= branch <= BRANCH_AHEAD
+
   def update_lane_turn(self, blindspot_left: bool, blindspot_right: bool, left_blinker: bool, right_blinker: bool, v_ego: float,
-                       route: RouteTurn | None = None) -> None:
+                       route: RouteTurn | None = None, bearing_rate: float | None = None) -> None:
     near = route is not None and -ROUTE_TURN_PASSED <= route.distance <= ROUTE_TURN_AHEAD
     route_dir = route.direction if near else TurnDirection.none
     left_limit = max(self.lane_turn_value, LANE_CHANGE_SPEED_MIN) if route_dir == TurnDirection.turnLeft else self.lane_turn_value
     right_limit = max(self.lane_turn_value, LANE_CHANGE_SPEED_MIN) if route_dir == TurnDirection.turnRight else self.lane_turn_value
+    if (self.done_direction == TurnDirection.turnLeft and not left_blinker) or \
+       (self.done_direction == TurnDirection.turnRight and not right_blinker):
+      self.done_direction = TurnDirection.none
     previous = self.turn_direction
-    if left_blinker and not right_blinker and v_ego < left_limit and not blindspot_left:
+    if left_blinker and not right_blinker and v_ego < left_limit and not blindspot_left and \
+       self._road_that_way(route, TurnDirection.turnLeft, route_dir) and self.done_direction != TurnDirection.turnLeft:
       self.turn_direction = TurnDirection.turnLeft
-    elif right_blinker and not left_blinker and v_ego < right_limit and not blindspot_right:
+    elif right_blinker and not left_blinker and v_ego < right_limit and not blindspot_right and \
+         self._road_that_way(route, TurnDirection.turnRight, route_dir) and self.done_direction != TurnDirection.turnRight:
       self.turn_direction = TurnDirection.turnRight
     elif (not left_blinker and not right_blinker and self.route_confirmed and previous == route_dir != TurnDirection.none
           and self.hold_frames < ROUTE_TURN_HOLD_FRAMES):
       self.hold_frames += 1  # the blinker dropped out mid-turn: the route says the turn isn't done
+      self._track_turn(route, bearing_rate)
       return
     else:
       self.turn_direction = TurnDirection.none
-    self.route_confirmed = self.turn_direction != TurnDirection.none and self.turn_direction == route_dir
+    # still in the route's turn: up to 50 m past its point (a right angle is finished some way past the junction's centre)
+    in_turn = route is not None and route.direction == self.turn_direction and -50.0 <= route.distance <= ROUTE_TURN_AHEAD
+    self.route_confirmed = self.turn_direction != TurnDirection.none and (
+      self.turn_direction == route_dir or (self.route_confirmed and in_turn))
     self.hold_frames = 0
+    self._track_turn(route, bearing_rate)
+
+  def _track_turn(self, route: RouteTurn | None, bearing_rate: float | None) -> None:
+    """The heading change of a route-confirmed turn; once it reaches the route's angle the turn is done."""
+    if not self.route_confirmed or route is None or bearing_rate is None:
+      self.turned_deg = 0.0
+      return
+    self.turned_deg += math.degrees(bearing_rate) * DT_MDL
+    target = max(TURN_DONE_MIN_DEG, abs(route.angle) - TURN_DONE_MARGIN_DEG)
+    sign = 1.0 if self.turn_direction == TurnDirection.turnRight else -1.0
+    if sign * self.turned_deg >= target:
+      self.done_direction = self.turn_direction
+      self.turn_direction = TurnDirection.none
+      self.route_confirmed = False
+      self.turned_deg = 0.0
 
   def get_turn_direction(self):
     if not self.enabled:

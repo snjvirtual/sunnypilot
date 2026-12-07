@@ -17,6 +17,9 @@ TILE_ZOOM_BIAS = 0.25  # tiles a little finer than the view: scaled down they st
 TILE_ZOOM_HYSTERESIS = 0.65  # the view zoom must be this far from the tile zoom before the tile zoom changes
 EARTH_CIRCUMFERENCE_M = 40_075_016.686
 # view zoom by speed (m/s -> zoom): town streets close in, a motorway shows about a kilometre ahead
+# snjvirtual C3XL note: a closer view does not save Mapbox tiles. To stay sharp it needs finer tiles, and those cover less road, so
+# more are fetched per km (measured: +0.6 closer = ~40% more per km for ~5% fewer on screen). Coarser tiles would save requests
+# but stretch the 1024 px pictures and blur them; the cache (tile_cache.py) is what saves requests on roads driven again.
 ZOOM_BY_SPEED = ((0.0, 16.4), (8.0, 16.2), (14.0, 15.8), (22.0, 15.3), (30.0, 14.9))
 MAX_LAT = 85.0511
 

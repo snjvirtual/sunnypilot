@@ -26,7 +26,7 @@ from pathlib import Path
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST
 
 TILE_ROOT = Path(os.environ.get("MAP_TILE_DIR", "/data/map_tiles"))
-MAX_CACHE_BYTES = 1024 * 1024 * 1024
+MAX_CACHE_BYTES = 2 * 1024 * 1024 * 1024  # snjvirtual C3XL: 2 GB (was 1): tiles are now kept far longer (tile_sources.MAPBOX_TTL_S)
 FREE_FLOOR_BYTES = 3 * 1024 ** 3  # no new tiles while less than this is free on /data: logs and video come first
 TOUCH_EVERY_S = 3600.0
 MIN_TILE_BYTES, MAX_TILE_BYTES = 200, 4 * 1024 * 1024

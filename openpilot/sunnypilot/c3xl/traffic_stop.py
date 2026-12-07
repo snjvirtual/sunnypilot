@@ -17,6 +17,8 @@ STOP_SPEED = 1.0  # m/s, planned speed that counts as stopping
 RADAR_TO_CAMERA = 1.52  # m, selfdrive/controls/radard.py
 STOP_LEAD_MARGIN = 15.0  # m, a lead this close past the stop is what the car is stopping for
 APPROACH_RANGE = (3.0, 150.0)  # m, where a planned stop ahead counts as one being approached
+SIGNAL_RANGE = 200.0  # snjvirtual C3XL: a traffic light the navigation route knows is this close ahead...
+SIGNAL_ON = 0.45  # ...so a planned stop counts sooner (the light is expected there), and further out
 MOVING_SPEED = 2.0  # m/s
 STANDSTILL_SPEED = 0.5  # m/s
 RELEASE_SPEED = 3.0  # m/s, moving off again ends the red hold
@@ -64,9 +66,10 @@ class TrafficStopDetector:
     return value + alpha * (x - value)
 
   def update(self, dt: float, v_ego: float, model_velocity_x=None, model_position_x=None,
-             lead_distances: tuple[float, ...] | list[float] = (), active: bool = True) -> StopGlow:
+             lead_distances: tuple[float, ...] | list[float] = (), active: bool = True, signal_ahead: float | None = None) -> StopGlow:
     """dt: s since the last call. model_*: the new modelV2 plan, or None when no new model frame arrived.
-    lead_distances: dRel of the radar leads that have status. active: onroad and in drive (not parked)."""
+    lead_distances: dRel of the radar leads that have status. active: onroad and in drive (not parked). signal_ahead: metres to the
+    next traffic light on the navigation route, None without one."""
     if not active:
       self.__init__()
       return self.state
@@ -77,8 +80,9 @@ class TrafficStopDetector:
       if self.planned_d is not None:
         self.d = self.d + 0.3 * (self.planned_d - self.d) if self.state != StopGlow.NONE else self.planned_d
 
+    signal_near = signal_ahead is not None and -20.0 <= signal_ahead <= SIGNAL_RANGE
     self._planning_f = self._filter(self._planning_f, float(self.planned_d is not None), dt)
-    self.planning = hysteresis(self._planning_f, self.planning, ON, OFF)
+    self.planning = hysteresis(self._planning_f, self.planning, SIGNAL_ON if signal_near else ON, OFF)
     behind = any(d < self.d + RADAR_TO_CAMERA + STOP_LEAD_MARGIN for d in lead_distances)
     self._lead_f = self._filter(self._lead_f, float(behind), dt)
     self.behind_lead = hysteresis(self._lead_f, self.behind_lead, ON, 0.1)
@@ -87,7 +91,7 @@ class TrafficStopDetector:
     if not stop_ahead:
       self.state = StopGlow.NONE
     elif self.state == StopGlow.NONE:
-      if v_ego > MOVING_SPEED and APPROACH_RANGE[0] < self.d < APPROACH_RANGE[1]:
+      if v_ego > MOVING_SPEED and APPROACH_RANGE[0] < self.d < (SIGNAL_RANGE if signal_near else APPROACH_RANGE[1]):
         self.state = StopGlow.AMBER
     elif self.state == StopGlow.AMBER:
       if v_ego < STANDSTILL_SPEED:

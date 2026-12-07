@@ -83,6 +83,7 @@ class UIState(UIStateSP):
         "testJoystick",
         "rawAudioData",
         "speedCameraSP",  # snjvirtual C3XL: speed-camera badge
+        "navRouteSP",  # snjvirtual C3XL: the route's traffic lights for the stop glow
       ] + self.sm_services_ext
     )
 

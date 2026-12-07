@@ -84,3 +84,24 @@ def test_glow_pulses_within_range():
     values = [glow_alpha(state, t / 10) for t in range(40)]
     assert 0.5 <= min(values) < max(values) <= 1.0
   assert glow_alpha(StopGlow.NONE, 1.0) == 0.0
+
+
+def test_a_traffic_light_on_the_route_makes_the_stop_count_sooner_and_further_out():
+  plan = plan_stopping_at(170.0, 36.0)  # a stop 170 m out at 130 km/h (inside the 10 s plan): beyond the usual range
+  det = TrafficStopDetector()
+  assert run(det, 3.0, 36.0, plan) == StopGlow.NONE
+  det = TrafficStopDetector()
+  state = StopGlow.NONE
+  for _ in range(int(3.0 / DT)):
+    state = det.update(DT, 36.0, plan[0], plan[1], (), True, signal_ahead=175.0)
+  assert state == StopGlow.AMBER  # the route has a traffic light there: expected
+  det = TrafficStopDetector()
+  frames = 0
+  near = plan_stopping_at(60.0, 12.0)
+  while det.update(DT, 12.0, near[0], near[1], (), True, signal_ahead=62.0) != StopGlow.AMBER:
+    frames += 1
+  det2 = TrafficStopDetector()
+  frames2 = 0
+  while det2.update(DT, 12.0, near[0], near[1], (), True) != StopGlow.AMBER:
+    frames2 += 1
+  assert frames < frames2  # sooner with the light expected
