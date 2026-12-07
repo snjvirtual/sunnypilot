@@ -29,11 +29,11 @@ def test_destination_beats_viewport():
 
 def test_short_link_uses_resolver():
   calls = []
-  def fake(url):
-    calls.append(url)
+  def fake(url, hint=""):
+    calls.append((url, hint))
     return TPE101
   assert ls.parse_location("Taipei 101\nhttps://maps.app.goo.gl/AbCdEf", resolver=fake) == TPE101
-  assert calls == ["https://maps.app.goo.gl/AbCdEf"]
+  assert calls == [("https://maps.app.goo.gl/AbCdEf", "Taipei 101")]  # the shared name goes along: the link may have only the place's id
 
 
 def test_unknown_link_and_garbage():
@@ -441,3 +441,131 @@ def test_address_text_is_only_taken_when_it_is_not_a_coordinate_pair():
   assert ls.address_text([GOOGLE_DIRECTIONS]).startswith("2 之 8, No. 95, Zhongzheng Rd")
   assert ls.address_text(["https://maps.google.com/?daddr=25.03,121.52"]) is None
   assert ls.address_text([]) is None
+
+
+# ---- a place shared by NAME (a restaurant, a hotel): Google's "Name\nAddress\nlink" share, and pages that carry the place only as text
+
+HOTEL = "Taoyuan Yuehua Hotel"
+HOTEL_ADDRESS = "No. 95, Zhongzheng Rd, Bade District, Taoyuan City, 334"
+HOTEL_POINT = (24.9427, 121.2931)
+PLACE_ID_ONLY = "https://www.google.com/maps/place/Taoyuan+Yuehua+Hotel/data=!4m2!3m1!1s0x3468:0x1b2c?utm_source=mstt_1&entry=gps"
+
+
+def _place_world(url=PLACE_ID_ONLY, page="", features=None, geocode_only=None):
+  """A short link that lands on a place page with NO coordinates anywhere (only the feature id), and Mapbox answering by query text."""
+  chain = [_Hop(url)]
+  geocoded = []
+
+  def get(u, **kw):
+    if "geocoding" in u:
+      import urllib.parse
+      text = urllib.parse.unquote(u.rsplit("/", 1)[1][:-5])
+      geocoded.append((text, kw.get("params", {}).get("proximity")))
+      hit = geocode_only(text) if geocode_only else features
+      return _Resp(u, features=[{"center": [hit[1], hit[0]]}] if hit else [])
+    return _Resp(url, history=chain, text=page)
+  return get, geocoded
+
+
+def test_a_three_line_google_share_is_one_place_and_its_address_is_what_gets_looked_up():
+  """Android's share is "Name\\nAddress\\nlink". It used to fail on the first line ("Couldn't find coordinates in: <the name>")."""
+  seen = []
+
+  def resolver(url, hint=""):
+    seen.append((url, hint))
+    return HOTEL_POINT
+  dest, err = ls.parse_route(f"{HOTEL}\n{HOTEL_ADDRESS}\nhttps://maps.app.goo.gl/AbCdEf", resolver=resolver)
+  assert err == "" and (dest["latitude"], dest["longitude"]) == HOTEL_POINT and "waypoints" not in dest
+  assert seen == [("https://maps.app.goo.gl/AbCdEf", f"{HOTEL}\n{HOTEL_ADDRESS}")]
+
+
+def test_the_shared_address_is_geocoded_before_the_business_name():
+  get, geocoded = _place_world(geocode_only=lambda text: HOTEL_POINT if "Zhongzheng" in text else None)
+  point = ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get, google_key="", hint=f"{HOTEL}\n{HOTEL_ADDRESS}",
+                                log=lambda m: None)
+  assert point == HOTEL_POINT and geocoded[0][0] == HOTEL_ADDRESS  # Mapbox is good at addresses: it is asked that first
+
+
+def test_with_no_address_shared_the_name_from_the_url_is_looked_up():
+  get, geocoded = _place_world(features=HOTEL_POINT)
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get, google_key="", log=lambda m: None) == HOTEL_POINT
+  assert geocoded == [(HOTEL, None)]  # name from /maps/place/<name>/; no view on this page, so no proximity either
+
+
+def test_the_address_on_the_page_is_used_when_neither_the_share_nor_the_url_has_one():
+  page = f'<html><head><title>{HOTEL} - Google Maps</title><meta content="{HOTEL} · {HOTEL_ADDRESS}" itemprop="name"></head></html>'
+  get, geocoded = _place_world(url="https://www.google.com/maps/place//data=!4m2!3m1!1s0x3468:0x1b2c", page=page,
+                               geocode_only=lambda text: HOTEL_POINT if "Zhongzheng" in text else None)
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get, google_key="", log=lambda m: None) == HOTEL_POINT
+  assert geocoded[0][0] == HOTEL_ADDRESS
+
+
+def test_page_place_reads_the_title_forms_google_uses():
+  assert ls.page_place(f'<meta content="{HOTEL} &middot; x" itemprop="name">'.replace("&middot;", "·")) == (HOTEL, "x")
+  assert ls.page_place(f'<meta itemprop="name" content="A &amp; B Cafe · 1 Main St">') == ("A & B Cafe", "1 Main St")
+  assert ls.page_place(f'<meta property="og:title" content="{HOTEL}">') == (HOTEL, None)
+  assert ls.page_place(f"<title>{HOTEL} - Google Maps</title>") == (HOTEL, None)
+  assert ls.page_place("<title>Google Maps</title>") == (None, None)
+  assert ls.page_place("") == (None, None)
+
+
+def test_lookup_texts_order_dedupe_and_mapbox_limits():
+  texts = ls.lookup_texts([PLACE_ID_ONLY], hint=f"{HOTEL}\n{HOTEL_ADDRESS}")
+  assert [k for k, _ in texts] == ["address", "name and address", "name"]
+  assert ls.lookup_texts([PLACE_ID_ONLY], hint=HOTEL) == [("name", HOTEL)]
+  assert ls.lookup_texts([], hint="25.03, 121.56") == []  # a coordinate pair is not something to geocode
+  long = ls.lookup_texts([], hint="word " * 40)
+  assert len(long[0][1].split()) == 20  # Mapbox takes at most 20 words
+
+
+def test_a_google_maps_page_pasted_without_coordinates_goes_to_the_resolver():
+  seen = []
+  assert ls.is_maps_page(PLACE_ID_ONLY) and ls.is_maps_page("https://maps.google.com/?cid=123") and ls.is_maps_page("https://www.google.co.uk/maps/place/X")
+  assert not ls.is_maps_page("https://example.com/maps/place/X") and not ls.is_maps_page("https://www.google.com/search?q=x")
+  assert ls.parse_location(PLACE_ID_ONLY, resolver=lambda url, hint="": seen.append(url) or HOTEL_POINT) == HOTEL_POINT and seen == [PLACE_ID_ONLY]
+
+
+def test_a_consent_page_is_unwrapped_to_the_link_it_continues_to():
+  consent = "https://consent.google.com/m?continue=" + __import__("urllib.parse").parse.quote(PLACE_ID_ONLY, safe="") + "&gl=DE"
+  assert ls.consent_targets([consent, "https://example.com/?continue=x"]) == [PLACE_ID_ONLY]
+  get, geocoded = _place_world(url=consent, features=HOTEL_POINT)
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get, google_key="", log=lambda m: None) == HOTEL_POINT
+  assert geocoded[0][0] == HOTEL  # the name came out of the `continue` link
+
+
+def test_how_a_link_was_resolved_is_logged_without_the_link_or_the_place():
+  lines = []
+  get, _ = _place_world(features=HOTEL_POINT)
+  ls.resolve_short_link("https://maps.app.goo.gl/x", token="pk.t", get=get, google_key="", log=lines.append)
+  assert lines == ["matched by a Mapbox lookup of the name"]
+  lines.clear()
+  get, _ = _place_world(features=None)
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="", get=get, google_key="", log=lines.append) is None
+  assert "no position at all" in lines[0] and "Mapbox token no" in lines[0] and HOTEL not in lines[0] and "goo.gl" not in lines[0]
+
+
+def test_a_short_link_that_answers_with_a_page_is_followed_to_where_the_page_says_it_goes():
+  place = "https://www.google.com/maps/place/X/@24.9,121.2,17z/data=!3m1!4b1!8m2!3d24.93!4d121.28"
+  other = "https://www.google.com/maps/place/Some+Other+Cafe/data=!8m2!3d1.5!4d2.5"
+  for page in (f'<meta http-equiv="refresh" content="0; url={place}">',
+               f'<link rel="canonical" href="{place}">',
+               f'<meta property="og:url" content="{place.replace("&", "&amp;")}">',
+               f'<script>window.location.replace("{place.replace("/", chr(92) + "/")}");</script>'):
+    assert ls.page_redirects(page) == [place.replace("&amp;", "&")], page
+  assert ls.page_redirects(f'<a href="{other}">nearby</a> <link rel="canonical" href="https://example.com/x">') == []  # links to OTHER places don't count
+  get = lambda url, **kw: _Resp("https://maps.app.goo.gl/x", text=f'<meta http-equiv="refresh" content="0;url={place}">')  # noqa: E731
+  assert ls.resolve_short_link("https://maps.app.goo.gl/x", token="", get=get, log=lambda m: None) == (24.93, 121.28)
+
+
+def test_explain_shows_the_shape_of_a_link_and_what_would_be_looked_up_without_any_lookup():
+  page = f'<meta content="{HOTEL} · {HOTEL_ADDRESS}" itemprop="name">'
+  calls = []
+
+  def get(url, **kw):
+    calls.append(url)
+    return _Resp(PLACE_ID_ONLY, history=[_Hop(PLACE_ID_ONLY)], text=page)
+  text = "\n".join(ls.explain_link("https://maps.app.goo.gl/x", get=get))
+  assert "!3d!4d: no" in text and "place name yes, address yes" in text and f"address: {HOTEL_ADDRESS}" in text
+  assert calls == ["https://maps.app.goo.gl/x"]  # the link only: no geocoding, nothing billed
+  assert ls.explain_link("https://maps.app.goo.gl/x", get=lambda *a, **k: (_ for _ in ()).throw(__import__("requests").ConnectionError())) == \
+    ["not reachable (no internet on this network?)"]

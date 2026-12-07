@@ -185,6 +185,157 @@ def place_name(urls: list[str]) -> str | None:
   return max(found, key=len) if found else None
 
 
+_META_TAG = re.compile(r"<meta\b[^>]*>", re.I)
+_ATTRIBUTE = re.compile(r'([\w:-]+)\s*=\s*"([^"]*)"')
+_TITLE_TAG = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+_GOOGLE_SUFFIX = re.compile(r"\s+[-–]\s+Google\s+\S+\s*$", re.I)  # "Name - Google Maps" (and the translated "Google 地圖")
+
+
+def page_place(text: str) -> tuple[str | None, str | None]:
+  """(name, address) a Google Maps place page says about itself, for a link that has the place only as a feature id (no name in the URL,
+  no coordinates). Google titles such a page "Name · Address" (<meta itemprop="name">), and "Name - Google Maps" (og:title, <title>);
+  any of them may be missing, so each is tried and the first usable name / address wins. The address is what Mapbox geocodes well."""
+  raw = []
+  titles = []
+  for tag in _META_TAG.findall(text[:300_000]):
+    attrs = {k.lower(): v for k, v in _ATTRIBUTE.findall(tag)}
+    if attrs.get("content") and attrs.get("itemprop", "").lower() == "name":
+      raw.append(attrs["content"])
+    elif attrs.get("content") and attrs.get("property", "").lower() == "og:title":
+      titles.append(attrs["content"])
+  raw += titles
+  m = _TITLE_TAG.search(text[:300_000])
+  if m:
+    raw.append(m.group(1))
+  name = address = None
+  for value in raw:
+    value = _GOOGLE_SUFFIX.sub("", html.unescape(value)).strip()
+    head, _, tail = value.partition(" · ")
+    head, tail = head.strip(), tail.strip()
+    if len(head) < 3 or head.lower() in ("google maps", "google"):
+      continue
+    name = name or head[:200]
+    if tail and address is None:
+      address = tail[:200]
+  return name, address
+
+
+def lookup_texts(urls: list[str], page_text: str = "", hint: str = "") -> list[tuple[str, str]]:
+  """The texts a lookup can try to turn into a point, best first, as (kind, text). `hint` is what the user shared next to the link: Google's
+  share sheet gives "Name\\nAddress\\nhttps://maps.app.goo.gl/..." (the first line is the name, the others the address). A street address is
+  the text Mapbox geocodes reliably, a business name alone (a restaurant, a hotel) often doesn't match in its POI data, so the address goes
+  first, then "name, address" (a POI match, when Mapbox has it), then the name alone."""
+  lines = [line.strip() for line in hint.replace("\r", "").split("\n") if line.strip() and not _URL.search(line)]
+  page_name, page_address = page_place(page_text)
+  name = (lines[0] if lines else None) or place_name(urls) or page_name
+  address = (", ".join(lines[1:]) if len(lines) > 1 else None) or page_address
+  candidates = [("directions text", address_text(urls))]
+  if address:
+    candidates += [("address", address), ("name and address", f"{name}, {address}" if name else None)]
+  candidates.append(("name", name))
+  found: list[tuple[str, str]] = []
+  for kind, text in candidates:
+    text = " ".join((text or "").split()[:20])[:256]  # Mapbox takes at most 20 words / 256 characters
+    if len(text) >= 3 and _pair(text) is None and all(text != t for _, t in found):
+      found.append((kind, text))
+  return found
+
+
+def consent_targets(urls: list[str]) -> list[str]:
+  """Google sends a visitor from some countries to consent.google.com/m?continue=<the maps page>: that page has nothing, but its
+  `continue` is the link we wanted, with the place's name (and coordinates, when it has them)."""
+  found = []
+  for u in urls:
+    parsed = urllib.parse.urlparse(u)
+    if (parsed.hostname or "").startswith("consent."):
+      found += urllib.parse.parse_qs(parsed.query).get("continue", [])
+  return found
+
+
+def is_maps_page(url: str) -> bool:
+  """A Google Maps page (www.google.<tld>/maps/..., maps.google.<tld>), not a short link: the page itself may be all there is to read."""
+  parsed = urllib.parse.urlparse(url)
+  host = (parsed.hostname or "").lower()
+  return re.fullmatch(r"(?:[\w-]+\.)*google\.[a-z.]{2,6}", host) is not None and (host.startswith("maps.") or parsed.path.startswith("/maps"))
+
+
+_PAGE_LINK_TAG = re.compile(r"<link\b[^>]*>", re.I)
+_REFRESH_URL = re.compile(r"url\s*=\s*['\"]?([^'\";]+)", re.I)
+_JS_NAVIGATION = re.compile(r"location(?:\.href|\.replace\s*\(|\.assign\s*\()?\s*=?\s*\(?\s*[\"'](https?:[^\"']+)[\"']", re.I)
+
+
+def page_redirects(text: str) -> list[str]:
+  """Where a short link's own page says it goes, when it answers 200 with a page instead of a redirect: <meta http-equiv="refresh">,
+  <link rel="canonical">, og:url, or a location.replace("...") in a script. Only Google Maps / short-link addresses are kept (the page
+  also holds links to other places that must not be mistaken for the one shared)."""
+  head = text[:300_000]
+  found = []
+  for tag in _META_TAG.findall(head):
+    attrs = {k.lower(): v for k, v in _ATTRIBUTE.findall(tag)}
+    if attrs.get("http-equiv", "").lower() == "refresh":
+      m = _REFRESH_URL.search(attrs.get("content", ""))
+      if m:
+        found.append(m.group(1))
+    elif attrs.get("property", "").lower() == "og:url" and attrs.get("content"):
+      found.append(attrs["content"])
+  for tag in _PAGE_LINK_TAG.findall(head):
+    attrs = {k.lower(): v for k, v in _ATTRIBUTE.findall(tag)}
+    if attrs.get("rel", "").lower() == "canonical" and attrs.get("href"):
+      found.append(attrs["href"])
+  for url in _JS_NAVIGATION.findall(head):  # a script's string: "\/" and "\u0026" are how it writes "/" and "&"
+    found.append(url.replace("\\/", "/").replace("\\u0026", "&").replace("\\u003d", "=").replace("\\x26", "&").replace("\\x3d", "="))
+  kept = []
+  for url in (html.unescape(u).strip() for u in found):
+    host = urllib.parse.urlparse(url).hostname or ""
+    if url not in kept and (is_maps_page(url) or any(host == h or host.endswith("." + h) for h in SHORT_LINK_HOSTS)):
+      kept.append(url)
+  return kept
+
+
+def fetch_link(url: str, timeout: float = 8.0, get=None):
+  """(every address the link went through, the page it landed on), or None when it can't be reached. Needs internet."""
+  import requests
+  # the consent cookie keeps Google from answering a visitor in some countries with a consent page that has no place on it
+  headers = {"User-Agent": "Mozilla/5.0", "Cookie": "CONSENT=YES+cb"}
+  try:
+    response = (get or requests.get)(url, timeout=timeout, allow_redirects=True, headers=headers)
+  except requests.RequestException:
+    return None
+  hops = [r.headers.get("Location", "") for r in response.history] + [response.url]
+  page = response.text[:500_000]
+  hops += consent_targets(hops) + page_redirects(page)
+  return hops, page
+
+
+def explain_link(url: str, get=None) -> list[str]:
+  """What each step of a link carries and what would be looked up, for finding out why a link doesn't resolve. No lookup is made (nothing
+  is billed); the lines show the shape of the link, so a failing one can be compared with one that works."""
+  fetched = fetch_link(url, get=get)
+  if fetched is None:
+    return ["not reachable (no internet on this network?)"]
+  hops, page = fetched
+  lines = []
+  for i, hop in enumerate(h for h in hops if h):
+    parsed = urllib.parse.urlparse(hop)
+    lines.append(f"hop {i}: {parsed.hostname}{parsed.path[:90]}  query keys: {','.join(sorted(urllib.parse.parse_qs(parsed.query))) or '-'}"
+                 f"  | !3d!4d: {'yes' if _BANG.search(urllib.parse.unquote(hop)) else 'no'}  @view: {'yes' if _AT.search(hop) else 'no'}")
+  name, address = page_place(page)
+  lines.append(f"page: {len(page)} chars; place name {'yes' if name else 'no'}, address {'yes' if address else 'no'}; "
+               f"coordinates in the page: exact {'yes' if exact_coordinates([], page) else 'no'}, view {'yes' if coords_from_page(page) else 'no'}")
+  lines.append(f"exact: {exact_coordinates(hops, page)}  view: {best_coordinates(hops, page)}")
+  lines.append("would look up: " + (", ".join(f"{k}: {t}" for k, t in lookup_texts(hops, page)) or "nothing (no name or address anywhere)"))
+  return lines
+
+
+def note(message: str) -> None:
+  """One log line about HOW a link was resolved (which lookup matched, or why none did): never the link, the place's text or a key."""
+  try:
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.warning(f"nav_local: {message}")
+  except Exception:
+    pass
+
+
 def distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
   dy = (a[0] - b[0]) * 111_320
   dx = (a[1] - b[1]) * 111_320 * math.cos(math.radians((a[0] + b[0]) / 2))
@@ -223,37 +374,46 @@ def geocode_address(text: str, near: tuple[float, float] | None, token: str, get
 
 
 def resolve_short_link(url: str, timeout: float = 8.0, token: str = "", get=None, geocode=geocode_address, google_key: str | None = None,
-                       google=google_geocode) -> tuple[float, float] | None:
-  """Follow a short link (maps.app.goo.gl/...) and read the coordinates from where it lands. Needs internet. A link with only a text
-  address (directions) or a place name is looked up near the map's view: with the user's Google key first (saved on the page; `google_key`
-  "" turns it off), then with Mapbox (token). Without exact coordinates and without a lookup that fits, the view centre is the fallback."""
-  import requests
-  try:
-    response = (get or requests.get)(url, timeout=timeout, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
-  except requests.RequestException:
+                       google=google_geocode, hint: str = "", log=note) -> tuple[float, float] | None:
+  """Follow a short link (maps.app.goo.gl/...) or read a Maps page, and get the coordinates from where it lands. Needs internet. A link with
+  only a text (a directions address, or a place's name / address from the URL, the page or the share text `hint`) is looked up near the map's
+  view: address first, then name and address, then the name (see lookup_texts), each with the user's Google key first (saved on the page;
+  `google_key` "" turns it off), then with Mapbox (token). Without exact coordinates and without a lookup that fits, the view centre is the
+  fallback. `log` gets one line saying how it went (never the link or the place's text)."""
+  fetched = fetch_link(url, timeout, get)
+  if fetched is None:
+    log("link not reachable (no internet on this network?)")
     return None
-  hops = [r.headers.get("Location", "") for r in response.history] + [response.url]
-  page = response.text[:500_000]
+  hops, page = fetched
   exact = exact_coordinates(hops, page)
   if exact:
+    log("link carries the place's own coordinates")
     return exact
   view = best_coordinates(hops, page)
-  text = address_text(hops) or place_name(hops)
-  if text:
-    key = get_google_key() if google_key is None else google_key
+  texts = lookup_texts(hops, page, hint)
+  key = get_google_key() if google_key is None else google_key
+  tried = 0
+  for kind, text in texts:
     if key:
+      tried += 1
       point = google(text, key, view, get)
       if point and (view is None or distance_m(point, view) <= GOOGLE_MAX_FROM_VIEW_M):
+        log(f"matched by a Google lookup of the {kind}")
         return point
     if token:
+      tried += 1
       point = geocode(text, view, token, get)
       if point and (view is None or distance_m(point, view) <= GEOCODE_MAX_FROM_VIEW_M):
+        log(f"matched by a Mapbox lookup of the {kind}")
         return point
+  log(f"no exact coordinates; {len(texts)} text(s) to look up ({', '.join(k for k, _ in texts) or 'none'}), {tried} lookup(s) tried "
+      f"(Google key {'yes' if key else 'no'}, Mapbox token {'yes' if token else 'no'}); " + ("using the map view centre" if view else "no position at all"))
   return view
 
 
 def parse_location(text: str, resolver=resolve_short_link) -> tuple[float, float] | None:
-  """'lat, lon', a Maps URL, or text containing one (an iOS/Android share is often 'Name\\nhttps://...')."""
+  """'lat, lon', a Maps URL, or text containing one (an iOS/Android share is often 'Name\nAddress\nhttps://...'). A short link, or a Google
+  Maps page with no coordinates in its address, goes to the resolver together with the text shared next to it (the name and address)."""
   text = text.strip()
   if not text:
     return None
@@ -265,10 +425,11 @@ def parse_location(text: str, resolver=resolve_short_link) -> tuple[float, float
     found = coords_from_url(url)
     if found:
       return found
+  hint = "\n".join(line.strip() for line in _URL.sub("", text).splitlines() if line.strip())
   for url in urls:
     host = urllib.parse.urlparse(url).hostname or ""
-    if resolver is not None and any(host == h or host.endswith("." + h) for h in SHORT_LINK_HOSTS):
-      found = resolver(url)
+    if resolver is not None and (any(host == h or host.endswith("." + h) for h in SHORT_LINK_HOSTS) or is_maps_page(url)):
+      found = resolver(url, hint=hint) if hint else resolver(url)
       if found:
         return found
   m = _PAIR.search(text)
@@ -283,8 +444,10 @@ def parse_route(text: str, resolver=resolve_short_link) -> tuple[dict | None, st
   entries = [line.strip() for line in text.replace("\r", "").split("\n") if line.strip()]
   if not entries:
     return None, "Enter a destination"
-  if len(entries) == 2 and _URL.search(entries[1]) and not _URL.search(entries[0]) and _pair(entries[0]) is None:
-    entries = [entries[1]]  # "Place name\nhttps://maps..." from a share sheet
+  # a share sheet's "Place name\nhttps://maps..." or Google's "Name\nAddress\nhttps://maps.app.goo.gl/...": one place, not one per line (the
+  # name and address lines go on to the lookup when the link has no coordinates)
+  if 2 <= len(entries) <= 4 and _URL.search(entries[-1]) and not any(_URL.search(e) or _pair(e) for e in entries[:-1]):
+    entries = ["\n".join(entries)]
   points = []
   for entry in entries:
     found = parse_location(entry, resolver)
@@ -659,7 +822,7 @@ class Handler(BaseHTTPRequestHandler):
   def _resolver(self):
     """The short-link resolver with the saved Mapbox token (for the address lookup of directions links)."""
     token = get_mapbox_token(self.params) or ""
-    return lambda url: resolve_short_link(url, token=token)
+    return lambda url, hint="": resolve_short_link(url, token=token, hint=hint)
 
   def _set_destination(self, destination: dict, source: str = "page") -> None:
     """Saves the destination and says in the log (rlog included) who set it and what it replaced: on a test drive the destination
@@ -893,6 +1056,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+  import sys
+  if sys.argv[1:2] == ["explain"] and len(sys.argv) == 3:  # python3 -m openpilot.sunnypilot.navd.local_server explain <link>
+    print("\n".join(explain_link(sys.argv[2])))
+    return
   from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
   Handler.params = Params()

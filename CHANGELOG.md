@@ -1,3 +1,13 @@
+snjvirtual C3XL update (2026-12-07)
+========================
+* Navigation: a Google Maps place shared by name now sets the destination
+  * A restaurant or hotel shared from Google Maps ("Name, Address, link") is read as one place; before, the name line was rejected
+  * A link that has the place only as a name is looked up by its address first (Mapbox finds addresses reliably), then name and address, then the name
+  * Works with links that go through a Google consent page or answer with a page instead of a redirect, and with Google Maps place pages pasted whole
+  * To see why a link fails: python3 -m openpilot.sunnypilot.navd.local_server explain "https://maps.app.goo.gl/..."
+* Tailscale: the auth key is read from its file and no longer shows in the process list or in uploaded logs
+* Drive upload: a segment still being recorded is left alone until it is finished
+
 sunnypilot Version 2026.002.000 (2026-06-28)
 ========================
 * What's Changed (sunnypilot/sunnypilot)
