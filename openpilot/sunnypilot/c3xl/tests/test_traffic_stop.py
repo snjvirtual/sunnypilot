@@ -1,4 +1,6 @@
-from openpilot.sunnypilot.c3xl.traffic_stop import StopGlow, TrafficStopDetector, glow_alpha, planned_stop_distance
+from openpilot.cereal import log
+from openpilot.sunnypilot.c3xl.traffic_stop import (StopGlow, TrafficStopDetector, glow_alpha, planned_stop_distance,
+                                                      radar_lead_distances)
 
 DT = 0.05
 T = [0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]  # s, like modelV2's 10 s plan
@@ -105,3 +107,14 @@ def test_a_traffic_light_on_the_route_makes_the_stop_count_sooner_and_further_ou
   while det2.update(DT, 12.0, near[0], near[1], (), True) != StopGlow.AMBER:
     frames2 += 1
   assert frames < frames2  # sooner with the light expected
+
+
+def test_radar_leads_read_from_a_real_radarstate():
+  """On a real cereal message (not a stand-in): LeadData's field is `present`; the UI crash-looped reading `status`."""
+  msg = log.RadarState.new_message()
+  msg.leadOne.present, msg.leadOne.dRel = True, 31.5
+  msg.leadTwo.present, msg.leadTwo.dRel = False, 60.0
+  reader = log.RadarState.from_bytes(msg.to_bytes())
+  with reader as rs:
+    assert radar_lead_distances(rs) == [31.5]
+  assert radar_lead_distances(log.RadarState.new_message()) == []

@@ -32,6 +32,12 @@ class StopGlow(IntEnum):
   RED = 2
 
 
+def radar_lead_distances(radar_state) -> list[float]:
+  """dRel of radarState's leads that are there. The field is `present` (LeadData has no `status`: reading that raised on
+  every onroad frame and crash-looped the UI)."""
+  return [float(lead.dRel) for lead in (radar_state.leadOne, radar_state.leadTwo) if lead.present]
+
+
 def planned_stop_distance(velocity_x, position_x) -> float | None:
   """Distance (m) at which the model's plan has slowed below STOP_SPEED, None when it doesn't stop."""
   vx, px = list(velocity_x), list(position_x)

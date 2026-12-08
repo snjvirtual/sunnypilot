@@ -1,3 +1,16 @@
+snjvirtual C3XL update (2026-12-08, nav-swipe fix)
+========================
+* Fixed: the display stuck on the sunnypilot logo with the driving screen flickering in between. The onscreen app read a radar field
+  this version doesn't have (a lead car's "status"; it is "present") on every driving frame, crashed, and was restarted over and over
+* Fixed: the driving model, the planner and navigation would not start. They asked for the car's motion under a newer name
+  ("livePose") that this version calls "deviceMotion", so each crashed at start. The gyro now comes from deviceMotion (same data)
+* Checked on a PC against the real screen library: the driving screen, the stop-light glow, swiping to and from the map (driving and
+  parked), saved-place tiles and taps all run without errors
+* New checks so these can't come back: every message the device's programs subscribe to must exist, and the radar lead is read from a
+  real message in the tests
+* Everything from the 2026-12-07 updates below is in this branch (c3xl-sp-nav-swipe); c3xl-sp-dev stays rolled back until it is road-tested
+* Not yet tested on the road
+
 snjvirtual C3XL update (2026-12-07, curves)
 ========================
 * Curve speed learned from your car: each curve openpilot steers through is judged by the gyro against what was asked

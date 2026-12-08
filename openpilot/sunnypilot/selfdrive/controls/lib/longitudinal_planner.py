@@ -92,8 +92,8 @@ class LongitudinalPlannerSP:
     try:
       cs, cc, ctrl = sm['carState'], sm['carControl'], sm['controlsState']
       v = float(cs.vEgo)
-      gyro = sm['livePose'].angularVelocityDevice if 'livePose' in sm.data else None
-      measured = -float(gyro.z) * v if gyro is not None and gyro.valid and sm.alive['livePose'] else None  # z points down
+      gyro = sm['deviceMotion'].angularVelocityDevice if 'deviceMotion' in sm.data else None
+      measured = -float(gyro.z) * v if gyro is not None and gyro.valid and sm.alive['deviceMotion'] else None  # z points down
       lcs = ctrl.lateralControlState
       saturated = bool(getattr(getattr(lcs, lcs.which()), 'saturated', False))
       self.curve_learner.update(sm.logMonoTime['modelV2'] * 1e-9, bool(cc.latActive), v, float(ctrl.desiredCurvature) * v * v, measured,

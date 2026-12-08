@@ -31,7 +31,7 @@ def drive(steer_gain=1.0, car_gain=1.0, req_peak=2.0, v=15.0, saturated=False, s
     steer = req * steer_gain
     real = steer * car_gain
     an.add(Ev("carState", t, NS(vEgo=v, steeringPressed=False)))
-    an.add(Ev("livePose", t, NS(angularVelocityDevice=NS(z=-real / v, valid=True))))
+    an.add(Ev("deviceMotion", t, NS(angularVelocityDevice=NS(z=-real / v, valid=True))))
     an.add(Ev("gpsLocationExternal", t, NS(hasFix=True, latitude=25.0 + t * 1e-5, longitude=121.5)))
     an.add(Ev("controlsState", t, torque(req, steer, -req / 2.6 if not saturated else -1.0, saturated)))
     t += 0.01

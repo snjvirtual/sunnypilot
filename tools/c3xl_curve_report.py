@@ -9,7 +9,7 @@ compares three things:
   requested  what the driving model asked for (controlsState torqueState.desiredLateralAccel)
   steering   what the steering wheel angle gives through the vehicle model (torqueState.actualLateralAccel: what the steering
              controller believes the car is doing)
-  measured   what the car really did: the gyro's yaw rate x speed (livePose)
+  measured   what the car really did: the gyro's yaw rate x speed (deviceMotion)
 and says which part is off:
   measured > requested and steering > requested  the steering controller puts in too much: the torque tune (try NNLC, or the
                                                  suggested Lat Accel Factor below)
@@ -73,7 +73,7 @@ class CurveAnalysis:
     m = getattr(evt, w)
     if w == "carState":
       self.v, self.pressed = float(m.vEgo), bool(m.steeringPressed)
-    elif w == "livePose":
+    elif w == "deviceMotion":
       av = g(m, "angularVelocityDevice")
       self.gyro_z = float(av.z) if av is not None and g(av, "valid", True) else None
     elif w in ("gpsLocationSP", "gpsLocationExternal", "gpsLocation"):
@@ -101,7 +101,7 @@ class CurveAnalysis:
   # ------------------------------------------------------------------ analysis
 
   def gyro_sign(self) -> float:
-    """livePose's z axis points down; which sign of z*v matches the requested acceleration's (left positive) convention."""
+    """deviceMotion's z axis points down; which sign of z*v matches the requested acceleration's (left positive) convention."""
     s = sum(r[2] * r[4] * r[1] for r in self.rows if r[8] and r[4] is not None and abs(r[2]) > 0.5)
     return -1.0 if s <= 0 else 1.0
 

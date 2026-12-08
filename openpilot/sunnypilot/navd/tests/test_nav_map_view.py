@@ -56,7 +56,7 @@ class FakeSM:
       "navInstruction": make_instruction(),
       "carState": NS(vEgo=14.0, gearShifter="drive"),
       "modelV2": NS(velocity=NS(x=[14.0] * 33), position=NS(x=[14.0 * i * 0.3 for i in range(33)])),
-      "radarState": NS(leadOne=NS(status=False, dRel=0.0), leadTwo=NS(status=False, dRel=0.0)),
+      "radarState": NS(leadOne=NS(present=False, dRel=0.0), leadTwo=NS(present=False, dRel=0.0)),
     }
 
   def __getitem__(self, key):

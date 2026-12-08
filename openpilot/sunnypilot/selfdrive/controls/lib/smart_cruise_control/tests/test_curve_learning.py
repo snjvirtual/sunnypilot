@@ -82,8 +82,8 @@ def test_the_planner_feeds_the_learner_and_hands_the_limit_to_the_vision_curves(
 
   class SM:
     def __init__(self):
-      self.data = {"livePose": None}
-      self.alive = {"livePose": True}
+      self.data = {"deviceMotion": None}
+      self.alive = {"deviceMotion": True}
       self.logMonoTime = {"modelV2": 0}
 
     def set(self, t, req_curv, yaw_down, v=15.0):
@@ -91,7 +91,7 @@ def test_the_planner_feeds_the_learner_and_hands_the_limit_to_the_vision_curves(
       self.data.update(carState=NS(vEgo=v, steeringPressed=False), carControl=NS(latActive=True),
                        controlsState=NS(desiredCurvature=req_curv, lateralControlState=NS(which=lambda: "torqueState",
                                                                                           torqueState=NS(saturated=False))),
-                       livePose=NS(angularVelocityDevice=NS(z=yaw_down, valid=True)))
+                       deviceMotion=NS(angularVelocityDevice=NS(z=yaw_down, valid=True)))
 
     def __getitem__(self, key):
       return self.data[key]

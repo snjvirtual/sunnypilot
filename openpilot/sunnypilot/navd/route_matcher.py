@@ -8,7 +8,7 @@ road changes the speed limit from 100 to 50 km/h in a second. Here the car is *f
   * progress (metres along the route) is predicted with the wheel speed (carState.vEgo) every update and only nudged
     toward each GPS fix, by how good that fix is (its horizontalAccuracy); a fix is searched for only near the predicted
     progress, so it cannot jump to another part of the route or to a road beside it
-  * the car's heading is the GPS bearing at speed, carried through gaps by the yaw rate (livePose's gyro, else the steering
+  * the car's heading is the GPS bearing at speed, carried through gaps by the yaw rate (deviceMotion's gyro, else the steering
     wheel angle through a bicycle model)
   * off the route = the fix stays well clear of the route (beyond 2.5x its accuracy, at least 25 m) *and* the heading leaves
     the route's bearing, for seconds and tens of metres. On a motorway that is accepted only near a junction where the
@@ -560,7 +560,7 @@ class RouteMatcher:
 
 def bearing_rate_estimate(gyro_z_down: float | None, steering_deg: float | None, v_ego: float, steer_ratio: float = 15.0,
                           wheelbase: float = 2.7) -> float | None:
-  """How fast the car's bearing turns (rad/s, clockwise positive): livePose's angular velocity about the device's z axis (which
+  """How fast the car's bearing turns (rad/s, clockwise positive): deviceMotion's angular velocity about the device's z axis (which
   points down, so a right turn is positive, as gps_fuser uses it), else the steering wheel angle (left positive in openpilot)
   through a bicycle model."""
   if gyro_z_down is not None:

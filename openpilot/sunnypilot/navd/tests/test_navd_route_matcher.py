@@ -25,7 +25,7 @@ def mapbox_answer():
 
 
 class Bus:
-  """A SubMaster stand-in: GPS, carState and livePose as the test sets them."""
+  """A SubMaster stand-in: GPS, carState and deviceMotion as the test sets them."""
 
   def __init__(self):
     self.frame = 0

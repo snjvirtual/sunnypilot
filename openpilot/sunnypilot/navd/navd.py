@@ -123,7 +123,7 @@ def banner_lanes(banners, distance_to_maneuver: float) -> list[dict]:
   return lanes
 
 
-CAR_SERVICES = ('carState', 'livePose')  # snjvirtual C3XL: wheel speed and gyro for the route matcher (onroad only)
+CAR_SERVICES = ('carState', 'deviceMotion')  # snjvirtual C3XL: wheel speed and gyro for the route matcher (onroad only)
 FRESH_S = 2.0
 
 
@@ -210,8 +210,8 @@ class RouteEngineSP(RouteEngine):
       cs = self.sm['carState']
       v_ego = float(cs.vEgo)
       gyro = None
-      if self._fresh('livePose', now) and self.sm['livePose'].angularVelocityDevice.valid:
-        gyro = float(self.sm['livePose'].angularVelocityDevice.z)
+      if self._fresh('deviceMotion', now) and self.sm['deviceMotion'].angularVelocityDevice.valid:
+        gyro = float(self.sm['deviceMotion'].angularVelocityDevice.z)
       rate = bearing_rate_estimate(gyro, float(cs.steeringAngleDeg), v_ego)
     was_on = self.match is None or self.match.on_route
     self.match = self.matcher.update(dt, v_ego, rate, fix)

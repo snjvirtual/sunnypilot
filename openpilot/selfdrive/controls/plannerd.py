@@ -24,14 +24,14 @@ def main():
 
   gps_location_service = get_gps_location_service(params)
   # snjvirtual C3XL: navRouteSP (navd's route matcher) for the map cruise control and the speed limit; optional like the map data
-  ignore_services = ["liveMapDataSP", "carStateSP", "selfdriveStateSP", "mapboxSpeedLimitSP", "navRouteSP", "livePose",
-                     gps_location_service]  # snjvirtual C3XL: livePose (gyro) for the curve learning
+  ignore_services = ["liveMapDataSP", "carStateSP", "selfdriveStateSP", "mapboxSpeedLimitSP", "navRouteSP", "deviceMotion",
+                     gps_location_service]  # snjvirtual C3XL: deviceMotion (gyro) for the curve learning
 
   ldw = LaneDepartureWarning()
   longitudinal_planner = LongitudinalPlanner(CP, CP_SP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance', 'longitudinalPlanSP'])
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState', 'vehicleParameters',
-                            'liveMapDataSP', 'carStateSP', 'selfdriveStateSP', 'mapboxSpeedLimitSP', 'navRouteSP', 'livePose',
+                            'liveMapDataSP', 'carStateSP', 'selfdriveStateSP', 'mapboxSpeedLimitSP', 'navRouteSP', 'deviceMotion',
                             gps_location_service],
                            poll='modelV2', ignore_alive=ignore_services, ignore_avg_freq=ignore_services, ignore_valid=ignore_services)
 
