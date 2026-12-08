@@ -2,7 +2,7 @@ from openpilot.cereal import log, custom
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AutoLaneChangeController, AutoLaneChangeMode
-from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import LaneTurnController, RouteTurn
+from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import LaneTurnController
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
@@ -10,7 +10,6 @@ TurnDirection = custom.ModelDataV2SP.TurnDirection
 
 LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 LANE_CHANGE_TIME_MAX = 10.
-EXIT_KEEP_AHEAD, EXIT_KEEP_PASSED = 400.0, 150.0  # snjvirtual C3XL: m before / after the route's exit or fork point
 LANE_CHANGE_START_TIME = 0.5
 
 TURN_DESIRES = {
@@ -36,8 +35,7 @@ class DesireHelper:
   def get_lane_change_direction(CS):
     return LaneChangeDirection.left if CS.leftBlinker else LaneChangeDirection.right
 
-  def update(self, carstate, lateral_active, lane_change_prob, left_edge_detected=False, right_edge_detected=False,
-             route_turn: RouteTurn | None = None, bearing_rate: float | None = None):
+  def update(self, carstate, lateral_active, lane_change_prob, left_edge_detected=False, right_edge_detected=False):
     self.alc.update_params()
     self.lane_turn_controller.update_params()
     v_ego = carstate.vEgo
@@ -46,8 +44,7 @@ class DesireHelper:
 
     # Lane turn controller update
     self.lane_turn_controller.update_lane_turn(blindspot_left=carstate.leftBlindspot, blindspot_right=carstate.rightBlindspot,
-                                               left_blinker=carstate.leftBlinker, right_blinker=carstate.rightBlinker, v_ego=v_ego,
-                                               route=route_turn, bearing_rate=bearing_rate)  # snjvirtual C3XL: the route's turn
+                                               left_blinker=carstate.leftBlinker, right_blinker=carstate.rightBlinker, v_ego=v_ego)
     self.lane_turn_direction = self.lane_turn_controller.get_turn_direction()
 
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or self.alc.lane_change_set_timer == AutoLaneChangeMode.OFF:
@@ -110,14 +107,5 @@ class DesireHelper:
           self.desire = log.Desire.laneChangeLeft
         elif self.lane_change_direction == LaneChangeDirection.right:
           self.desire = log.Desire.laneChangeRight
-
-    # snjvirtual C3XL: the route leaves by an exit ramp or a fork on the side the driver signals: between lane changes (or when the
-    # exit lane simply peels off) the model is asked to keep to that side, so it follows the ramp instead of the main carriageway
-    if self.desire == log.Desire.none and lateral_active and route_turn is not None and \
-       -EXIT_KEEP_PASSED <= route_turn.exit_distance <= EXIT_KEEP_AHEAD:
-      if route_turn.exit_direction == TurnDirection.turnLeft and carstate.leftBlinker and not carstate.rightBlinker:
-        self.desire = log.Desire.keepLeft
-      elif route_turn.exit_direction == TurnDirection.turnRight and carstate.rightBlinker and not carstate.leftBlinker:
-        self.desire = log.Desire.keepRight
 
     self.alc.update_state()

@@ -18,11 +18,6 @@ snjvirtual/sunnypilot: routes come only from Mapbox with the user's token (mapbo
 sunnylink account, so their /v1/nav proxy is never used. The position is the freshest fix of gpsLocationSP (fused,
 onroad), gpsLocationExternal (u-blox) or gpsLocation (Qualcomm), so it routes while parked too. What it is doing is
 written to NavStatus.json (status.py) for the screen and the destination page, instead of a silent "Waiting for route".
-
-snjvirtual C3XL: the car is followed along the route by route_matcher.py (the wheel speed and the gyro between fixes, each fix only
-nudging it): the current step and the distance to the maneuver come from that, so GPS drift beside the road, a tunnel or a poor fix
-neither skips a step nor re-routes; a re-route needs the car to have really left the route (on a motorway: only at a junction).
-What it knows is published as navRouteSP for the map cruise control, the speed limit, speedcamd and the turn desire.
 """
 import os
 import time
@@ -37,8 +32,6 @@ from openpilot.selfdrive.navigation.navd import RECOMPUTE_HOLD, REROUTE_COUNTER_
 from openpilot.selfdrive.navigation.route import along_path, local_meters
 from openpilot.sunnypilot.navd import mapbox_usage
 from openpilot.sunnypilot.navd.mapbox import MAPBOX_HOST, get_mapbox_token
-from openpilot.sunnypilot.navd.route_matcher import (NONE_DISTANCE, GpsFix, RouteMatcher, RouteModel, bearing_rate_estimate,
-                                                     leg_steps)
 from openpilot.sunnypilot.navd.status import write_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, param_with_waypoints, waypoints_from_param
 
@@ -102,29 +95,16 @@ def mapbox_error(resp) -> str:
   return f"{resp.status_code} {message}".strip()
 
 
-# snjvirtual C3XL: Mapbox lane directions -> navInstruction.lanes (log.capnp NavInstruction.Direction)
-LANE_DIRECTIONS = {"straight": "straight", "left": "left", "sharp left": "left", "right": "right", "sharp right": "right",
-                   "slight left": "slightLeft", "slight right": "slightRight"}
-
-
-def banner_lanes(banners, distance_to_maneuver: float) -> list[dict]:
-  """The lanes of the banner shown now (its "sub" lane components): directions, and whether the route uses the lane."""
-  if not banners:
-    return []
-  banner = next((b for b in reversed(banners) if distance_to_maneuver < b.get('distanceAlongGeometry', 0)), banners[0])
-  lanes = []
-  for component in ((banner.get('sub') or {}).get('components') or []):
-    if component.get('type') != 'lane':
-      continue
-    directions = [LANE_DIRECTIONS[d] for d in component.get('directions') or [] if d in LANE_DIRECTIONS]
-    active = bool(component.get('active'))
-    active_direction = LANE_DIRECTIONS.get(component.get('active_direction') or '', directions[0] if directions else 'none')
-    lanes.append({'directions': directions or ['none'], 'active': active, 'activeDirection': active_direction if active else 'none'})
-  return lanes
-
-
-CAR_SERVICES = ('carState', 'livePose')  # snjvirtual C3XL: wheel speed and gyro for the route matcher (onroad only)
-FRESH_S = 2.0
+def leg_steps(legs) -> list:
+  """The steps of all legs in driving order, dropping the "arrive" step that ends each leg but the last."""
+  steps = []
+  for index, leg in enumerate(legs):
+    leg_steps = list(leg['steps'])
+    is_last_leg = index == len(legs) - 1
+    if not is_last_leg and leg_steps and leg_steps[-1].get('maneuver', {}).get('type') == 'arrive':
+      leg_steps = leg_steps[:-1]
+    steps.extend(leg_steps)
+  return steps
 
 
 class RouteEngineSP(RouteEngine):
@@ -137,13 +117,6 @@ class RouteEngineSP(RouteEngine):
     self.last_speed = 0.0
     self.last_accuracy = 0.0
     self.status = None
-    # snjvirtual C3XL: the route matcher (route_matcher.py) for the current route
-    self.route_model: RouteModel | None = None
-    self.matcher: RouteMatcher | None = None
-    self.match = None
-    self.route_id = 0
-    self.last_match_t: float | None = None
-    self.off_route_logged = False
 
   def set_status(self, state: str, detail: str = ""):
     if (state, detail) != self.status or self.sm.frame % 5 == 0:  # rewritten every 5 s: proves navd is alive
@@ -162,11 +135,6 @@ class RouteEngineSP(RouteEngine):
       self.last_position, self.last_bearing = (gps.longitude, gps.latitude), gps.bearingDeg
       self.last_speed = gps.speed
       self.last_accuracy = float(getattr(gps, "horizontalAccuracy", 0.0) or 0.0)
-    try:
-      self.update_match(service, gps)
-    except Exception:
-      cloudlog.exception("navd.route_matcher_failed")
-      self.match = None
     route = self.route
     try:
       self.recompute_route(gps_ok=service is not None)
@@ -175,10 +143,6 @@ class RouteEngineSP(RouteEngine):
       cloudlog.exception("navd.failed_to_compute")
     if self.route is not route or self.sm.frame % 10 == 0:
       self.send_route()
-    try:
-      self.send_route_sp()
-    except Exception:
-      cloudlog.exception("navd.route_sp_failed")
     if self.params.get(DESTINATION_PARAM) is None:
       self.set_status("idle")
     elif self.last_position is None:
@@ -188,53 +152,16 @@ class RouteEngineSP(RouteEngine):
     elif self.status is not None:
       self.set_status(*self.status)
 
-  def _fresh(self, service: str, now: float) -> bool:
-    return service in self.sm.data and self.sm.valid[service] and 0 <= now - self.sm.recv_time[service] < FRESH_S
-
-  def update_match(self, service, gps, now: float | None = None) -> None:
-    """snjvirtual C3XL: move the car along the route: the wheel speed and the gyro (or the steering angle) since the last update,
-    then the GPS fix, if there is a usable one."""
-    now = time.monotonic() if now is None else now
-    dt = 1.0 if self.last_match_t is None else now - self.last_match_t
-    self.last_match_t = now
-    if self.matcher is None or self.route is None:
-      self.match = None
-      return
-    fix = None
-    if gps is not None:
-      accuracy = float(getattr(gps, "horizontalAccuracy", 0.0) or 0.0)
-      fix = GpsFix(float(gps.latitude), float(gps.longitude), accuracy if accuracy > 0 else 10.0, float(gps.bearingDeg), float(gps.speed),
-                   max(0.0, now - self.sm.recv_time[service]))
-    v_ego = rate = None
-    if self._fresh('carState', now):
-      cs = self.sm['carState']
-      v_ego = float(cs.vEgo)
-      gyro = None
-      if self._fresh('livePose', now) and self.sm['livePose'].angularVelocityDevice.valid:
-        gyro = float(self.sm['livePose'].angularVelocityDevice.z)
-      rate = bearing_rate_estimate(gyro, float(cs.steeringAngleDeg), v_ego)
-    was_on = self.match is None or self.match.on_route
-    self.match = self.matcher.update(dt, v_ego, rate, fix)
-    if was_on and not self.match.on_route:
-      where = ", motorway" if self.match.motorway else ""
-      cloudlog.warning(f"navd: left the route at {self.match.progress:.0f} m (off by {self.match.lateral:.0f} m{where}): re-routing")
-
   def reroute_distance(self) -> float:
     """How far from the route the car must be before it counts as off it: upstream's fixed 25 m, or twice the GPS's own accuracy
     when that is worse (the first fix of a drive had 94 m, 32 m a minute later: with 25 m the route was recalculated every 15 s)."""
     return min(REROUTE_MAX_DISTANCE, max(REROUTE_DISTANCE, REROUTE_ACCURACY_FACTOR * self.last_accuracy))
 
   def should_recompute(self):
-    """snjvirtual C3XL: with the route matcher, only when it says the car has left the route. Without it (no update yet):
-    upstream's rule (more than the reroute distance from the current step for REROUTE_COUNTER_MIN seconds), with the distance
+    """Upstream's rule (more than the reroute distance from the current step for REROUTE_COUNTER_MIN seconds), with the distance
     scaled to the GPS accuracy."""
     if self.step_idx is None:
       return True
-    match = getattr(self, 'match', None)
-    if match is not None and getattr(self, 'matcher', None) is not None:
-      if self.step_idx == len(self.route) - 1:
-        return False  # last segment: assume the destination is reached
-      return not match.on_route
     assert self.route is not None and self.route_geometry is not None and self.last_position is not None
     if self.step_idx == len(self.route) - 1:
       return False  # last segment: assume the destination is reached
@@ -349,7 +276,6 @@ class RouteEngineSP(RouteEngine):
         self.route = leg_steps(r['routes'][0]['legs'])
         self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
         self.step_idx = 0
-        self.start_matcher(r['routes'][0]['legs'])
         km = r['routes'][0].get('distance', 0) / 1000
         self.set_status("routing", f"{km:.1f} km, {r['routes'][0].get('duration', 0) / 60:.0f} min")
       else:
@@ -364,110 +290,14 @@ class RouteEngineSP(RouteEngine):
       self.clear_route()
       self.nav_destination = destination
 
-  def start_matcher(self, legs) -> None:
-    """snjvirtual C3XL: a new route: a new route model (limits, curves, junctions) and a matcher that knows nothing yet."""
-    self.route_id = (getattr(self, 'route_id', 0) + 1) % (1 << 32)
-    self.match = None
-    try:
-      self.route_model = RouteModel.from_legs(legs)
-      if len(self.route_model.steps) != len(self.route):
-        raise ValueError(f"{len(self.route_model.steps)} steps in the model, {len(self.route)} followed")
-      self.matcher = RouteMatcher(self.route_model)
-    except Exception:
-      cloudlog.exception("navd: no route matcher for this route (upstream's step following)")
-      self.route_model = self.matcher = None
-
-  def send_instruction(self):
-    """snjvirtual C3XL: with the route matcher, the step and the distance to its maneuver come from the matched progress (carried
-    through tunnels, never skipped by a GPS jump); without it, upstream's."""
-    match, model = getattr(self, 'match', None), getattr(self, 'route_model', None)
-    if match is None or model is None or self.step_idx is None or self.route is None or len(model.steps) != len(self.route):
-      super().send_instruction()
-      return
-    from openpilot.selfdrive.navigation.navd import set_all_maneuvers, set_banner
-    msg = messaging.new_message('navInstruction', valid=True)
-    progress = match.progress
-    self.step_idx = max(self.step_idx, model.step_at(progress))
-    step, info = self.route[self.step_idx], model.steps[self.step_idx]
-    distance_to_maneuver = info.end - progress
-
-    banner_step = step
-    if not len(banner_step.get('bannerInstructions') or []) and self.step_idx == len(self.route) - 1:
-      banner_step = self.route[max(self.step_idx - 1, 0)]
-    msg.navInstruction.maneuverDistance = distance_to_maneuver
-    set_banner(msg.navInstruction, banner_step.get('bannerInstructions') or [], distance_to_maneuver)
-    msg.navInstruction.lanes = banner_lanes(banner_step.get('bannerInstructions') or [], distance_to_maneuver)
-    set_all_maneuvers(msg.navInstruction, self.route, self.step_idx, distance_to_maneuver)
-
-    remaining = max(0.0, distance_to_maneuver) / max(info.end - info.start, 1.0)
-    future = self.route[self.step_idx + 1:]
-    msg.navInstruction.distanceRemaining = max(0.0, model.length - progress)
-    msg.navInstruction.timeRemaining = step.get('duration', 0.0) * remaining + sum(s.get('duration', 0.0) for s in future)
-    self.pm.send('navInstruction', msg)
-
-    if self.step_idx == len(self.route) - 1 and model.length - progress < 15.0:
-      # at the destination: the route ends once the car drives away from it (upstream's rule)
-      if self.nav_destination is not None and np.linalg.norm(local_meters(self.last_position, self.nav_destination)) > REROUTE_DISTANCE:
-        cloudlog.warning("Destination reached")
-        self.params.remove(DESTINATION_PARAM)
-        self.clear_route()
-
-  def curve_a_lat(self) -> float:
-    """snjvirtual C3XL: the curve speed limit plannerd has learned for this car (curve_learning.py), read every 30 s."""
-    now = time.monotonic()
-    if now - getattr(self, '_a_lat_read', -1e9) > 30.0:
-      from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.curve_learning import load_a_lat
-      self._a_lat, self._a_lat_read = load_a_lat(), now
-    return self._a_lat
-
-  def send_route_sp(self) -> None:
-    """snjvirtual C3XL: navRouteSP: the matched position and what the route says lies ahead."""
-    msg = messaging.new_message('navRouteSP', valid=True)
-    out = msg.navRouteSP
-    out.routeId = getattr(self, 'route_id', 0)
-    out.branchLeftDistance = out.branchRightDistance = out.signalDistance = out.stopSignDistance = NONE_DISTANCE
-    out.turnDistance = out.exitDistance = NONE_DISTANCE
-    match, model = getattr(self, 'match', None), getattr(self, 'route_model', None)
-    if match is not None and model is not None and self.route is not None:
-      out.active = True
-      out.onRoute = match.on_route
-      out.deadReckoning = match.dead_reckoning
-      out.progress = match.progress
-      out.distanceRemaining = max(0.0, model.length - match.progress)
-      out.latitude, out.longitude, out.bearingDeg = match.latitude, match.longitude, match.bearing
-      out.lateralOffset = match.lateral
-      out.offRouteConfidence = match.off_confidence
-      out.motorway, out.tunnel = match.motorway, match.tunnel
-      if match.on_route:
-        out.speedLimit = model.limit_at(match.progress)
-        out.speedLimitAhead, out.speedLimitAheadDistance = model.next_limit(match.progress)
-        targets = model.curve_targets(match.progress, a_lat=self.curve_a_lat())
-        out.curveDistances = [d for d, _ in targets]
-        out.curveSpeeds = [v for _, v in targets]
-      none = NONE_DISTANCE
-      out.branchLeftDistance = model.branch_distance(match.progress, "left") if match.on_route else none
-      out.branchRightDistance = model.branch_distance(match.progress, "right") if match.on_route else none
-      out.signalDistance = model.signal_distance(match.progress) if match.on_route else none
-      out.stopSignDistance = model.stop_sign_distance(match.progress) if match.on_route else none
-      turn = model.nearest_turn(match.progress) if match.on_route else None
-      out.turnDistance, out.turnModifier, out.turnAngle = turn if turn is not None else (none, "", 0.0)
-      exit_ = model.nearest_exit(match.progress) if match.on_route else None
-      out.exitDistance, out.exitModifier = exit_ if exit_ is not None else (none, "")
-      if self.step_idx is not None and self.step_idx + 1 < len(model.steps):
-        nxt = model.steps[self.step_idx + 1]
-        out.maneuverDistance = max(0.0, model.steps[self.step_idx].end - match.progress)
-        out.maneuverType, out.maneuverModifier = nxt.maneuver_type, nxt.modifier
-    self.pm.send('navRouteSP', msg)
-
   def clear_route(self):
     super().clear_route()
     self.nav_waypoints = ()
-    self.route_model = self.matcher = self.match = None
 
 
 def main():
-  pm = messaging.PubMaster(['navInstruction', 'navRoute', 'navRouteSP'])
-  sm = messaging.SubMaster(list(GPS_SERVICES) + list(CAR_SERVICES))
+  pm = messaging.PubMaster(['navInstruction', 'navRoute'])
+  sm = messaging.SubMaster(list(GPS_SERVICES))
 
   rk = Ratekeeper(1.0)
   route_engine = RouteEngineSP(sm, pm)

@@ -98,7 +98,6 @@ _services: dict[str, tuple] = {
   "gpsLocationSP": (True, 20., 20),
   "speedCameraSP": (True, 4., 4),  # snjvirtual C3XL
   "mapboxSpeedLimitSP": (True, 1., 1),  # snjvirtual C3XL
-  "navRouteSP": (True, 1., 1),  # snjvirtual C3XL
 
   # debug
   "uiDebug": (True, 0., 1),

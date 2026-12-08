@@ -520,40 +520,7 @@ struct MapboxSpeedLimitSP @0xcd96dafb67a082d0 {
   requests @4 :UInt32;      # Map Matching requests made since start
 }
 
-# snjvirtual/sunnypilot: where navd's route matcher (sunnypilot/navd/route_matcher.py) holds the car on the route, and what the
-# route says lies ahead: for the map cruise control (curves, exit ramps), the speed limit, speedcamd and the turn desire.
-struct NavRouteSP @0xb057204d7deadf3f {
-  active @0 :Bool;                 # a route is being followed
-  onRoute @1 :Bool;                # matched to it (false once the car has really left it: navd re-routes)
-  deadReckoning @2 :Bool;          # no usable GPS (a tunnel): carried along the route by the wheel speed
-  progress @3 :Float32;            # m along the route
-  distanceRemaining @4 :Float32;   # m
-  latitude @5 :Float64;            # the matched spot on the route
-  longitude @6 :Float64;
-  bearingDeg @7 :Float32;          # the route's bearing there
-  lateralOffset @8 :Float32;       # m, the last GPS fix from the route
-  offRouteConfidence @9 :Float32;  # 0..1
-  motorway @10 :Bool;
-  tunnel @11 :Bool;                # a tunnel on the route here (Mapbox's intersection classes)
-  speedLimit @12 :Float32;         # m/s, the route's limit here (Mapbox maxspeed; an exit ramp takes the road it leads to), 0 unknown
-  speedLimitAhead @13 :Float32;    # m/s, the next different limit along the route, 0 none within 3 km
-  speedLimitAheadDistance @14 :Float32;  # m to where it starts
-  curveDistances @15 :List(Float32);     # m ahead of `progress`: the low points of the speed the route allows (curves, exit ramps)
-  curveSpeeds @16 :List(Float32);        # m/s, one per distance
-  maneuverDistance @17 :Float32;   # m to the next maneuver
-  maneuverType @18 :Text;          # Mapbox's: "turn", "off ramp", "fork", ...
-  maneuverModifier @19 :Text;      # "left", "slight right", ...
-  routeId @20 :UInt32;             # a new number with each new route
-  # distances below: 10000 = none
-  branchLeftDistance @21 :Float32;   # m to the nearest junction (from 20 m behind) with a road off to the left
-  branchRightDistance @22 :Float32;  # ... to the right
-  signalDistance @23 :Float32;       # m to the next traffic light on the route (Mapbox traffic_signal)
-  stopSignDistance @24 :Float32;     # m to the next stop sign on the route
-  turnDistance @25 :Float32;         # signed m to the route's nearest left/right turn (negative once passed, from 50 m back)
-  turnModifier @26 :Text;            # "left", "sharp right", ...
-  turnAngle @27 :Float32;            # deg the route turns there, right positive
-  exitDistance @28 :Float32;         # signed m to the route's next exit ramp or fork (from 150 m after it)
-  exitModifier @29 :Text;            # "slight right", "left", ...
+struct CustomReserved14 @0xb057204d7deadf3f {
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {

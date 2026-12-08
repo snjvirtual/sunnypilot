@@ -92,9 +92,6 @@ class SpeedLimitAssist:
     self._plus_hold = 0.
     self._minus_hold = 0.
     self._release_toggle_prev = 0
-    # snjvirtual C3XL: the limit comes from the navigation route the car is on (the planner sets this each update). A change of
-    # it (motorway -> exit ramp -> town road, and back) is applied without the confirmation press a low limit otherwise needs.
-    self.route_confirmed = False
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -195,8 +192,6 @@ class SpeedLimitAssist:
 
   @property
   def apply_confirm_speed_threshold(self) -> bool:
-    if self.route_confirmed:
-      return False  # snjvirtual C3XL: the route vouches for the new limit
     # below CST: always require user confirmation
     if self.v_cruise_cluster_below_confirm_speed_threshold:
       return True
@@ -278,7 +273,7 @@ class SpeedLimitAssist:
 
         # PRE_ACTIVE
         elif self.state == SpeedLimitAssistState.preActive:
-          if self.target_set_speed_confirmed or (self.route_confirmed and self.speed_limit_changed):
+          if self.target_set_speed_confirmed:
             self._update_confirmed_state()
           elif self.pre_active_timer <= 0:
             # Timeout - session ended
@@ -330,7 +325,7 @@ class SpeedLimitAssist:
 
         # PRE_ACTIVE
         elif self.state == SpeedLimitAssistState.preActive:
-          if self._update_non_pcm_long_confirmed_state() or (self.route_confirmed and self.speed_limit_changed):
+          if self._update_non_pcm_long_confirmed_state():
             self.state = SpeedLimitAssistState.active
           elif self.pre_active_timer <= 0:
             # Timeout - session ended
@@ -338,9 +333,7 @@ class SpeedLimitAssist:
 
         # INACTIVE
         elif self.state == SpeedLimitAssistState.inactive:
-          if self.speed_limit_changed and self.route_confirmed:
-            self.state = SpeedLimitAssistState.active  # snjvirtual C3XL: the route's next limit (an exit ramp, the road after it)
-          elif self.speed_limit_changed:
+          if self.speed_limit_changed:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
           elif self._update_non_pcm_long_confirmed_state():

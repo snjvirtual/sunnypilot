@@ -97,8 +97,7 @@ class SmartCruiseControlVision:
       max_curve = self.max_pred_lat_acc / (v_ego**2)
 
       # Get the target velocity for the maximum curve
-      # snjvirtual C3XL: the learned limit of this car (curve_learning.py) when the planner has one
-      self.v_target = (getattr(self, 'a_lat_max', _A_LAT_REG_MAX) / max_curve) ** 0.5
+      self.v_target = (_A_LAT_REG_MAX / max_curve) ** 0.5
 
   def _update_state_machine(self) -> tuple[bool, bool]:
     # ENABLED, ENTERING, TURNING, LEAVING, OVERRIDING

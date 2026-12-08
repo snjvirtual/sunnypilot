@@ -2658,7 +2658,7 @@ struct Event {
     customReserved11 @137 :Custom.CustomReserved11;
     speedCameraSP @138 :Custom.SpeedCameraSP;  # snjvirtual C3XL
     mapboxSpeedLimitSP @139 :Custom.MapboxSpeedLimitSP;  # snjvirtual C3XL
-    navRouteSP @140 :Custom.NavRouteSP;  # snjvirtual C3XL
+    customReserved14 @140 :Custom.CustomReserved14;
     customReserved15 @141 :Custom.CustomReserved15;
     customReserved16 @142 :Custom.CustomReserved16;
     customReserved17 @143 :Custom.CustomReserved17;

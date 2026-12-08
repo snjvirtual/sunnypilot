@@ -18,8 +18,6 @@ AudibleAlert = car.CarControl.HUDControl.AudibleAlert
 GPIO = "42"
 GPIO_DIR = Path(f"/sys/class/gpio/gpio{GPIO}")
 DISABLED_FILE = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra")) / "BeepDisabled"
-# snjvirtual C3XL: the exit / turn chime is off; it plays again only while this file exists (touch it to opt back in)
-NAV_BEEP_FILE = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra")) / "NavBeepEnabled"
 WARNINGS = (AudibleAlert.refuse, AudibleAlert.prompt, AudibleAlert.warningSoft)
 # snjvirtual C3XL: the speed-camera tune of c3xl-dev-vision: three short beeps and a long one, (on, off) seconds
 SPEED_CAMERA_TUNE = ((0.12, 0.12), (0.12, 0.12), (0.12, 0.35), (0.8, 0.0))
@@ -107,8 +105,7 @@ def main():
       b.update(sm["selfdriveState"].alertSound.raw)
     if sm.updated["speedCameraSP"]:
       b.update_speed_camera(sm["speedCameraSP"].beepCounter)
-    # snjvirtual C3XL: navigation events no longer beep (the driver asked for silence); NavBeepEnabled brings it back
-    if sm.updated["navInstruction"] and NAV_BEEP_FILE.exists():
+    if sm.updated["navInstruction"]:
       instruction = sm["navInstruction"]
       v_ego = sm["carState"].vEgo if sm.alive["carState"] else 0.0
       if prompter.update(sm.valid["navInstruction"], instruction.maneuverDistance, instruction.maneuverType,

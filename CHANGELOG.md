@@ -1,58 +1,9 @@
-snjvirtual C3XL update (2026-12-07, curves)
+snjvirtual C3XL update (2026-12-08, rollback)
 ========================
-* Curve speed learned from your car: each curve openpilot steers through is judged by the gyro against what was asked
-  * Turned tighter or wider than asked, steering at its torque limit, or you took over: the allowed curve speed drops at once to just below that curve
-  * Taken cleanly near the limit: it rises a little (1.6 to 2.8 m/s^2 sideways; 2.0 was the fixed value)
-  * Used by Smart Cruise Control's vision curves and the route's curves and ramps (ramps at 0.8x); kept in /data/params_extra/CurveLatAccel.json (delete it to start over)
-  * Speed only: steering is not changed
-* Curve report for a drive, to see why the car is off in a curve: on the device run
-  cd /data/openpilot && PYTHONPATH=/data/openpilot /usr/local/venv/bin/python3 tools/c3xl_curve_report.py latest
-  * For each curve: what was asked, what the steering wheel gave, what the car really did (gyro), the torque, and whether the steering controller, the vehicle model (steer ratio) or the driving model's path is off
-* Kia Sportage NQ5 (KIA_SPORTAGE_5TH_GEN): sunnypilot has a trained NNLC steering model for it (Settings > Steering > Neural Network Lateral Control); try it if the car oversteers into curves
-* Not yet tested on the road
-
-snjvirtual C3XL update (2026-12-07, route-aware driving 2)
-========================
-* Speed changes on the route without a button press: when the navigation route gives the speed limit (motorway, exit ramp, town road), Speed Limit Assist applies a new limit straight away, even one below 80 km/h; limits from other sources still ask as before
-* Exits: with the blinker on toward the route's exit ramp or fork (from 400 m before to 150 m after it), the driving model is asked to keep to that side, so after the nudged lane change it follows the ramp instead of drifting back to the main road
-* Turns on the route
-  * A blinker toward a side where the map shows no road to turn into (no junction with a road off that side within 50 m) no longer starts a turn: fewer misfired turn nudges in slow traffic
-  * The turn desire ends when the gyro shows the car has turned through the route's angle (less 15 degrees), even with the blinker still on: the wheel comes back to straight sooner after a 90 degree turn
-* Slowing for what the route knows ahead (Smart Cruise Control - Map)
-  * Spiral and exit/entry ramps: a gentler curve speed (1.6 m/s^2 sideways instead of 2.0)
-  * A T-junction (end of road) on the route: slows to 20 km/h; the full stop is the driving model's, as before
-  * A traffic light, stop sign or T-junction just round a bend: slows enough to stop from where it comes into view, for a red light or a queue hidden by the corner
-* Stop-light glow: with a traffic light on the route ahead (Mapbox marks them), a planned stop counts sooner and from further out (up to 200 m)
-* Lane guidance: the full-screen map shows the lanes under the turn card when Mapbox has them, the ones the route uses bright and the others dim
-* Map tiles: Mapbox tiles are kept 180 days before a refresh (was 30) and the cache holds 2 GB (was 1), so roads driven again cost no tile requests
-* Not changed, and why
-  * Light colour, amber and red phases, blinking amber, daytime light detection, lights above the lead car: the driving model does not output traffic lights or their colour, and this can't be added without a new vision model; the car's stopping for lights is still the model's own
-  * Steering from the map (anticipating torque on ramps and corners) and the return speed of the wheel: the map and GPS are metres off, too coarse to steer by safely; ramps and corners are handled by slowing down, and the turn desire now ends on time
-  * Moving into the right lane by itself: lane changes still need your blinker; the lane guidance shows which lanes to use
-  * Without a route (GPS only, offline maps): there is no junction, light or exit data, so these features stay off and everything works as before
-  * A closer map view would cost more tile requests, not fewer: sharp tiles at a closer zoom cover less road (measured about 40% more per km), so the zoom is unchanged
-* Not yet tested on the road
-
-snjvirtual C3XL update (2026-12-07, navigation and driving)
-========================
-* Navigation sounds: exit and turn chimes are off (touch /data/params_extra/NavBeepEnabled to bring them back); speed-camera and engage beeps stay
-* Stopping for a light: when the driving model plans to stop ahead with no car in front, the screen border glows amber while slowing and red while waiting; on the camera view and the full-screen map
-  * The model does not see the light's colour: amber means "slowing for a stop ahead", red means "stopped at it". A stop sign shows the same way
-* Full-screen map by swiping: swipe left (right to left) for the navigation map, swipe right to go back; offroad, parked and driving, even with Full-Screen Navigation Map off
-  * Tapping the driving screen still shows or hides the sidebar; a swipe no longer does
-  * No destination and online: your saved places (from the phone page) appear as tiles; tap one to navigate (this also turns Navigation on)
-  * No internet: "No Internet" and the GPS state (fix quality, satellites)
-* Following the route: the car is now tracked along the route with wheel speed and the gyro, and GPS fixes only correct it
-  * GPS drift beside the road, a poor fix or a parallel road no longer re-routes; leaving the route has to be real (seconds and tens of metres off it, heading away)
-  * On a motorway the car is only taken off the route near an exit or a fork
-  * Tunnels: the route is followed without GPS, the distance to the next turn keeps counting down, and nothing re-routes; fixes inside a tunnel the route marks are ignored
-* Using the route ahead (with openpilot longitudinal, and the toggles named below turned on)
-  * Map cruise control (Smart Cruise Control - Map) also slows for the curves and the exit ramp on the route, not only the road the car is on
-  * Speed limit: on the route, the route's limit comes first; an exit ramp with no limit of its own takes the limit of the road it leads to, applied as the car reaches the ramp
-  * Speed cameras: on the route, a camera is matched along the route (round bends too) and must face the route's direction there
-  * Turn desire (Lane Turn Desire on): a blinker that matches the route's next turn within 60 m counts as a turn up to 20 mph, and the turn is held for up to 2 s if the blinker drops out mid-turn. The route never starts a turn without the blinker
-* Not yet tested on the road: please report how the route following, the ramp slowdown and the glow behave
-* After this update the device rebuilds its logger once while offroad (up to about 45 minutes) so drives also record the new route data
+* Rolled back to the 2026-12-07 place-link fix: the display was stuck showing the sunnypilot logo with the driving screen flickering in between (the onscreen app kept restarting)
+* Removed again until fixed and road-tested on the c3xl-sp-nav-swipe branch: route-following navigation, stop-light glow, swipe to the full-screen map, saved-place tiles, route-aware speed changes and turns, lane guidance, curve speed learning, the curve report and the longer map-tile cache
+* Kept: Google Maps places shared by name (restaurants, hotels) open on the nav page; Tailscale key read from its file; uploads skip segments still being recorded; Mapbox monthly limits with the OpenStreetMap fallback
+* Navigation beeps are back on, as before 2026-12-07
 
 snjvirtual C3XL update (2026-12-07)
 ========================

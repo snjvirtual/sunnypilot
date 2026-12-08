@@ -7,10 +7,6 @@ A camera applies when it is ahead (bearing to it within AHEAD_DEG of the heading
 track offset from the line ahead under CROSS_TRACK_M, CROSS_TRACK_UNKNOWN_M for unknown direction) and isn't passed.
 Warn (beep) when the speed exceeds its limit by more than margin, within max(MIN_WARN_M, WARN_SECONDS * speed);
 again after REPEAT_S if still over.
-
-snjvirtual C3XL: on a navigation route (navRouteSP), the route replaces the straight line ahead: a camera applies when it lies on the
-route ahead (within ROUTE_CROSS_M of it), faces the route's direction *at the camera* (so a camera round a bend, or on the other
-carriageway, is judged right), and its distance is measured along the route. Off the route: the straight line as before.
 """
 import math
 
@@ -25,8 +21,6 @@ WARN_SECONDS = 8.0
 REPEAT_S = 5.0
 MARGIN_KMH = 9.0
 MIN_SPEED = 2.0  # m/s: below this the GPS heading is unreliable
-ROUTE_CROSS_M = 25.0  # m from the route
-ROUTE_CROSS_UNKNOWN_M = 12.0  # a camera of unknown direction must be closer to it
 
 
 def angle_diff(a: float, b: float) -> float:
@@ -65,22 +59,6 @@ def applies(lat: float, lon: float, heading: float, cam: dict) -> tuple[bool, fl
   return cross <= CROSS_TRACK_M, distance
 
 
-def applies_on_route(cam: dict, route_rel) -> tuple[bool, float]:
-  """(camera applies to us, metres ahead along the route). route_rel: (metres ahead along the route, metres off it, the route's
-  bearing there), or None when the camera isn't near the route ahead."""
-  if route_rel is None:
-    return False, math.inf
-  ahead, off, bearing = route_rel
-  if ahead < -5.0 or ahead > LOOKAHEAD_M:
-    return False, abs(ahead)
-  headings = cam.get("headings")
-  if headings is None:
-    return off <= ROUTE_CROSS_UNKNOWN_M, ahead
-  if not any(angle_diff(h, bearing) <= DIRECTION_DEG for h in headings):
-    return False, ahead
-  return off <= ROUTE_CROSS_M, ahead
-
-
 class SpeedCamDetector:
   def __init__(self, index, margin_kmh: float = MARGIN_KMH):
     self.index = index
@@ -94,9 +72,8 @@ class SpeedCamDetector:
     self._passed: set[int] = set()
     self._last_beep_at: dict[int, float] = {}
 
-  def update(self, now: float, lat: float, lon: float, heading: float, gps_speed: float, v_cluster: float, route=None) -> None:
-    """One step. heading/gps_speed from GPS, v_cluster (m/s) the speedometer speed used against the limit. route: on a navigation
-    route, a function camera -> (metres ahead along the route, metres off it, route bearing there) or None."""
+  def update(self, now: float, lat: float, lon: float, heading: float, gps_speed: float, v_cluster: float) -> None:
+    """One step. heading/gps_speed from GPS, v_cluster (m/s) the speedometer speed used against the limit."""
     self.beep = False
     self.camera, self.over = None, False
     if gps_speed < MIN_SPEED:
@@ -105,11 +82,7 @@ class SpeedCamDetector:
     seen = set()
     for cam in self.index.near(lat, lon):
       key = id(cam)
-      if route is not None:
-        ok, distance = applies_on_route(cam, route(cam))
-        distance = abs(distance)
-      else:
-        ok, distance = applies(lat, lon, heading, cam)
+      ok, distance = applies(lat, lon, heading, cam)
       if distance <= LOOKAHEAD_M:
         seen.add(key)
         last = self._last_distance.get(key)

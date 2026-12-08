@@ -136,17 +136,7 @@ def nav(distance, mtype="turn", modifier="left", text="Main St", limit=0.0):
   return {"maneuverDistance": distance, "maneuverType": mtype, "maneuverModifier": modifier, "maneuverPrimaryText": text, "speedLimit": limit}
 
 
-def test_navigation_events_are_silent_by_default(monkeypatch, tmp_path):
-  monkeypatch.setattr(beep, "NAV_BEEP_FILE", tmp_path / "NavBeepEnabled")
-  steps = [(nav(d), 11.0, True) for d in (900, 500, 390, 380, 200)]
-  assert run_beep_loop(monkeypatch, steps) == []
-  steps = [(nav(d, "off ramp", "right", "Exit 35"), 30.0, True) for d in (5000, 3100, 2990, 2000, 500)]
-  assert run_beep_loop(monkeypatch, steps) == []
-
-
-def test_the_real_beeper_loop_plays_the_chime_once_per_maneuver(monkeypatch, tmp_path):
-  monkeypatch.setattr(beep, "NAV_BEEP_FILE", tmp_path / "NavBeepEnabled")
-  (tmp_path / "NavBeepEnabled").touch()  # opted back in
+def test_the_real_beeper_loop_plays_the_chime_once_per_maneuver(monkeypatch):
   steps = [(nav(d), 11.0, True) for d in (900, 500, 390, 380, 200)]
   played = run_beep_loop(monkeypatch, steps)
   assert played == [beep.NAV_PROMPT_TUNE]

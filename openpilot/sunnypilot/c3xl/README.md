@@ -18,7 +18,7 @@ upstream's. Everything here is active only when `C3XL=1` (set by `launch_env.sh`
 | Newer Python packages | `pydeps.py`, `launch_chffrplus.sh` | AGNOS 20.2's venv is older than 20.6's |
 | Mr-One's panda start-up (blank-board bootstub provisioning, 15/60 s waits) | `panda_provision.py`, `pandad.py` | his flow for this SPI panda; a bootstub write is gated like any flash |
 | Panda library handle cleanup | `panda/python/__init__.py`, `dfu.py` | Mr-One's fixes: SPI handles closed after listing / on failed connect |
-| Buzzer on GPIO 42 | `beep.py` (off: `/data/params_extra/BeepDisabled`; navigation chime off unless `/data/params_extra/NavBeepEnabled` exists) | Mr-One: no speaker |
+| Buzzer on GPIO 42 | `beep.py` (off: `/data/params_extra/BeepDisabled`) | Mr-One: no speaker |
 | Never auto-shutdown | `power_monitoring.py` | Mr-One; the panda reads the car battery as 0 V, and the car cuts power at engine-off |
 | Boot thermal grace (20 s), TICI gate off | `hardwared.py` | Mr-One |
 | 30 FPS UI | `launch_env.sh` | Mr-One: panel runs ~31.6 Hz |

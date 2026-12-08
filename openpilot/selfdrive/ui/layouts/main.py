@@ -1,4 +1,3 @@
-import os
 import raylib_nb as rl
 from enum import IntEnum
 import openpilot.cereal.messaging as messaging
@@ -11,9 +10,6 @@ from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
 from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
-from openpilot.sunnypilot.navd.nav_screen import SwipeDetector, nav_view_choice
-
-C3XL = os.environ.get("C3XL") == "1"
 
 if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.layouts.settings.settings import SettingsLayoutSP as SettingsLayout
@@ -48,8 +44,6 @@ class MainLayout(Widget):
 
     self._sidebar_rect = rl.Rectangle(0, 0, 0, 0)
     self._content_rect = rl.Rectangle(0, 0, 0, 0)
-    self._swipe = SwipeDetector()  # snjvirtual C3XL: swipe left = full-screen navigation map, swipe right = back
-    self._swipe_start_ok = False
 
     # Set callbacks
     self._setup_callbacks()
@@ -63,28 +57,7 @@ class MainLayout(Widget):
 
   def _render(self, _):
     self._handle_onroad_transition()
-    self._handle_swipes()
     self._render_main_content()
-
-  def _nav_map_view(self):
-    return getattr(self._layouts[MainState.ONROAD], "nav_map_view", None)
-
-  def _handle_swipes(self):
-    """snjvirtual C3XL: a horizontal swipe anywhere on the home screen or the onroad view (not in Settings, not under a dialog):
-    right to left opens the full-screen navigation map, left to right goes back to the camera / home screen."""
-    if not C3XL or self._nav_map_view() is None or ui_state.is_body:
-      return
-    if not self.enabled or self._current_mode == MainState.SETTINGS:
-      self._swipe.reset()
-      return
-    for event in gui_app.mouse_events:
-      if event.slot != 0:
-        continue
-      if event.left_pressed:  # a swipe that starts on the sidebar is the sidebar's
-        self._swipe_start_ok = not (self._sidebar.is_visible and event.pos.x < self._sidebar_rect.x + self._sidebar_rect.width)
-      direction = self._swipe.feed(event.slot, event.pos.x, event.pos.y, event.left_pressed, event.left_released, event.t)
-      if direction is not None and self._swipe_start_ok:
-        nav_view_choice.swipe(direction)
 
   def _setup_callbacks(self):
     self._sidebar.set_callbacks(on_settings=self._on_settings_clicked,
@@ -159,10 +132,4 @@ class MainLayout(Widget):
       self._sidebar.render(self._sidebar_rect)
 
     content_rect = self._content_rect if self._sidebar.is_visible else self._rect
-    nav = self._nav_map_view()
-    if self._current_mode == MainState.HOME and nav is not None and nav_view_choice.forced and not ui_state.is_body:
-      # snjvirtual C3XL: swiped to the navigation map while offroad: it takes the home screen's place (swipe right for home)
-      nav.show()
-      nav.render(content_rect)
-      return
     self._layouts[self._current_mode].render(content_rect)
