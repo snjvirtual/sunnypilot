@@ -109,3 +109,65 @@ def test_the_mismatch_count_is_as_before_otherwise():
   assert mismatch_count(5, False, True, False) == 0  # disengaged: cleared
   assert mismatch_count(5, True, False, False) == 5  # agreeing again: kept (as upstream)
   assert mismatch_count(5, True, True, False) == 6
+
+
+def test_the_resume_hold_waits_out_a_gas_press_after_the_release():
+  r = BrakeResume()
+  r.update(0.0, True, False, True, False, False)
+  assert r.update(0.5, False, False, True, False, False)
+  assert not r.update(1.0, False, True, True, False, False)  # gas: no press now
+  assert not r.update(6.0, False, True, True, False, False)  # still gas, 6 s after the release: the hold is kept open
+  assert r.update(6.5, False, False, True, False, False)     # gas released: the Resume is asked for now
+  assert not r.update(10.0, False, False, True, False, False)  # then the normal 3 s hold ends
+
+
+def test_the_resume_hold_is_capped_when_the_gas_stays_down():
+  r = BrakeResume()
+  r.update(0.0, True, False, True, False, False)
+  r.update(0.5, False, False, True, False, False)
+  for t in range(1, 60):
+    r.update(float(t), False, True, True, False, False)  # gas for a minute
+  assert not r.update(61.0, False, False, True, False, False)
+
+
+def test_the_watch_ends_long_when_the_cruise_does_not_come_back():
+  from openpilot.sunnypilot.c3xl.long_pause import ResumeWatch
+  w = ResumeWatch()
+  assert not w.update(0.0, True, True, False, False, False)   # braking
+  assert not w.update(1.0, True, False, False, False, False)  # released, cruise off: waiting
+  assert not w.update(4.9, True, False, False, False, False)
+  assert w.update(5.1, True, False, False, False, False)      # 4 s with no cruise: end long control
+
+
+def test_the_watch_is_quiet_when_the_cruise_comes_back_or_it_never_dropped():
+  from openpilot.sunnypilot.c3xl.long_pause import ResumeWatch
+  w = ResumeWatch()
+  w.update(0.0, True, True, False, True, False)
+  assert not w.update(1.0, True, False, False, True, False)  # a short brake: the cruise stayed on
+  w.update(2.0, True, True, False, False, False)
+  w.update(3.0, True, False, False, False, False)
+  assert not w.update(3.5, True, False, False, True, False)  # the Resume worked
+  assert not w.update(30.0, True, False, False, True, False)
+
+
+def test_the_watch_ends_long_quickly_at_a_standstill():
+  from openpilot.sunnypilot.c3xl.long_pause import ResumeWatch
+  w = ResumeWatch()
+  w.update(0.0, True, True, False, False, True)
+  assert not w.update(1.0, True, False, False, False, True)
+  assert w.update(2.6, True, False, False, False, True)  # 1.5 s after the release at a stop
+
+
+def test_the_watch_does_not_count_the_gas_and_ignores_a_normal_engage():
+  from openpilot.sunnypilot.c3xl.long_pause import ResumeWatch
+  w = ResumeWatch()
+  w.update(0.0, True, True, False, False, False)
+  w.update(1.0, True, False, False, False, False)
+  assert not w.update(10.0, True, False, True, False, False)  # gas: not counted
+  assert not w.update(12.0, True, False, True, False, False)
+  assert not w.update(13.0, True, False, False, False, False)  # the count starts at the gas release
+  assert w.update(17.5, True, False, False, False, False)
+  w2 = ResumeWatch()
+  # engaging with the stock cruise still coming up (no brake pause happened) never trips the watch
+  for t in range(20):
+    assert not w2.update(float(t), True, False, False, False, True)

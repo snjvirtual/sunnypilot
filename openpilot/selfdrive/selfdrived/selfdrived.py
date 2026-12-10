@@ -28,7 +28,7 @@ from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings  # snjvirtual C3XL
-from openpilot.sunnypilot.c3xl.long_pause import mismatch_count
+from openpilot.sunnypilot.c3xl.long_pause import ResumeWatch, mismatch_count
 from openpilot.sunnypilot import get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.controller import IntelligentCruiseButtonManagement
@@ -191,6 +191,7 @@ class SelfdriveD:
     self.car_events_sp = CarSpecificEventsSP(self.CP, self.CP_SP)
 
     self.button_state_tracker = ButtonStateTracker()
+    self.resume_watch = ResumeWatch()  # snjvirtual C3XL: long control ends if the car's cruise does not come back after a brake pause
     self.brake_pause_long = c3xl_settings.brake_pause_long_enabled()  # snjvirtual C3XL
 
   def update_events(self, CS):
@@ -305,6 +306,9 @@ class SelfdriveD:
         (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill) and not brake_pause) or \
         (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill)):
         self.events.add(EventName.pedalPressed)
+      if self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and self.brake_pause_long and \
+         self.resume_watch.update(time.monotonic(), self.enabled, CS.brakePressed, CS.gasPressed, CS.cruiseState.enabled, CS.standstill):
+        self.events.add(EventName.pedalPressed)  # the cruise did not come back after the brake pause: long control ends (chime)
       if brake_pause and CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill):
         self.events.add(EventName.gasPressedOverride)  # the brake pause of long: an override (this event has no alert), not a disengage
 
