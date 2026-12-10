@@ -78,6 +78,15 @@ def create_blinker_request(packer, CAN, value):
   return packer.make_can_msg("SPAS2", CAN.ECAN, {"BLINKER_CONTROL": value})
 
 
+def create_alt_buttons(packer, CP, CAN, cruise_buttons_msg, cnt, btn):
+  """snjvirtual C3XL: CRUISE_BUTTONS_ALT (0x1AA) copied from the car's last one with a new counter and button, for cars with alt
+  buttons and no LKA steering (the camera is on CAN.CAM); the checksum is made by the packer."""
+  values = dict(cruise_buttons_msg)
+  values.update({"COUNTER": cnt % 256, "CRUISE_BUTTONS": btn})
+  bus = CAN.ECAN if CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG else CAN.CAM
+  return packer.make_can_msg("CRUISE_BUTTONS_ALT", bus, values)
+
+
 def create_buttons(packer, CP, CAN, cnt, btn):
   values = {
     "COUNTER": cnt,

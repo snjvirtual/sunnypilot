@@ -246,10 +246,16 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
       # snjvirtual C3XL: after a brake pause of long control the car's cruise is off: press Resume so it takes over again
       # (the panda accepts it while control is back, see the CAN-FD safety mode)
       if CC.cruiseControl.resume and not CS.cruiseState.enabled and self.CP.flags & HyundaiFlags.CANFD and \
-         not self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS and (self.frame - self.last_button_frame) * DT_CTRL > 0.25:
-        for _ in range(20):
-          can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, Buttons.RES_ACCEL))
-        self.last_button_frame = self.frame
+         (self.frame - self.last_button_frame) * DT_CTRL > 0.25:
+        if not self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
+          for _ in range(20):
+            can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, Buttons.RES_ACCEL))
+          self.last_button_frame = self.frame
+        elif getattr(CS, "cruise_buttons_msg", None) is not None:  # alt buttons (the Sportage): the car's own last message, with Resume
+          for _ in range(10):
+            can_sends.append(hyundaicanfd.create_alt_buttons(self.packer, self.CP, self.CAN, CS.cruise_buttons_msg,
+                                                             CS.buttons_counter + 1, Buttons.RES_ACCEL))
+          self.last_button_frame = self.frame
     else:
       # button presses
       if (self.frame - self.last_button_frame) * DT_CTRL > 0.25:

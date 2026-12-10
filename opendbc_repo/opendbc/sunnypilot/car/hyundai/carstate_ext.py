@@ -101,7 +101,8 @@ class CarStateExt:
       if not self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
         self.cruise_buttons_msg = copy.copy(cp.vl["CRUISE_BUTTONS"])
 
-    if self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS and self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
+    if self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
+      # (snjvirtual C3XL: also without LKA steering, the Sportage 5th gen: the Resume after a brake pause copies this message)
       self.cruise_buttons_msg = copy.copy(cp.vl[self.cruise_btns_msg_canfd])
 
     ret_sp.speedLimit = self.update_speed_limit(cp, cp_cam) * speed_factor
