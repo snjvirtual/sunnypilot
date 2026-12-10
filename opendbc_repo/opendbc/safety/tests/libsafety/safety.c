@@ -341,6 +341,18 @@ void set_mads_params(bool enable_mads, bool disengage_lateral_on_brake, bool pau
   mads_set_alternative_experience(&alternative_experience);
 }
 
+void set_heartbeat_engaged(bool c){
+  heartbeat_engaged = c;
+}
+
+void set_brake_pauses_control(bool c){
+  brake_pauses_control = c;
+}
+
+bool get_brake_pause_pending(void){
+  return brake_pause_pending;
+}
+
 void set_heartbeat_engaged_mads(bool c){
   heartbeat_engaged_mads = c;
 }

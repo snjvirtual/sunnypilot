@@ -74,6 +74,9 @@ static bool acc_main_on_tx;
 static uint32_t acc_main_on_mismatches;
 
 void hyundai_common_init(uint16_t param) {
+  brake_pauses_control = false;
+  brake_pause_pending = false;
+
   const uint16_t HYUNDAI_PARAM_EV_GAS = 1;
   const uint16_t HYUNDAI_PARAM_HYBRID_GAS = 2;
   const uint16_t HYUNDAI_PARAM_CAMERA_SCC = 8;
@@ -143,9 +146,10 @@ void hyundai_common_cruise_buttons_check(const int cruise_button, const bool mai
       controls_allowed = true;
     }
 
-    // exit controls on cancel press
+    // exit controls on cancel press (and a brake pause does not come back after it)
     if (cruise_button == HYUNDAI_BTN_CANCEL) {
       controls_allowed = false;
+      brake_pause_pending = false;
     }
 
     // toggle main cruise state on rising edge of main cruise button

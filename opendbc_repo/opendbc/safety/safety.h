@@ -63,6 +63,10 @@ bool brake_pressed = false;
 bool brake_pressed_prev = false;
 bool regen_braking = false;
 bool regen_braking_prev = false;
+// snjvirtual C3XL: in the Hyundai CAN-FD long mode a brake press pauses openpilot's control instead of ending it for good
+// (the host stays engaged). Control comes back when the brake is released, only while the host still reports engaged.
+bool brake_pauses_control = false;
+bool brake_pause_pending = false;
 bool steering_disengage;
 bool steering_disengage_prev;
 bool cruise_engaged_prev = false;
@@ -364,7 +368,17 @@ static void generic_rx_checks(void) {
 
   // exit controls on rising edge of brake press
   if (brake_pressed && (!brake_pressed_prev || vehicle_moving)) {
+    if (brake_pauses_control && !brake_pressed_prev && controls_allowed) {
+      brake_pause_pending = true;
+    }
     controls_allowed = false;
+  }
+  // brake released after a press that paused control: control comes back only while openpilot still wants it
+  if (brake_pauses_control && brake_pause_pending && brake_pressed_prev && !brake_pressed) {
+    brake_pause_pending = false;
+    if (heartbeat_engaged) {
+      controls_allowed = true;
+    }
   }
   brake_pressed_prev = brake_pressed;
 

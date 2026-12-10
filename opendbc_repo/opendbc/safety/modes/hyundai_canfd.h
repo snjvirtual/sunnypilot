@@ -5,6 +5,7 @@
 
 #define HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(bus) \
   {0x1CF, bus, 8, .check_relay = false},  /* CRUISE_BUTTON */   \
+  {0x16A, bus, 32, .check_relay = false},  /* SPAS2 BLINKER_CONTROL: turn signal request, checked in the tx hook */ \
 
 #define HYUNDAI_CANFD_CRUISE_BUTTON_ALT_TX_MSGS(bus) \
   {0x1AA, bus, 16, .check_relay = false},  /* CRUISE_BUTTONS_ALT */ \
@@ -183,6 +184,16 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // turn signal request (SPAS2 BLINKER_CONTROL: 0 off, 3 left, 4 right). Allowed while openpilot controls the car, or
+  // while the car is stopped (the test in Settings). Any other value is refused.
+  if (msg->addr == 0x16AU) {
+    const uint8_t blinker = (msg->data[16] >> 5U) & 0x7U;
+    const bool blinker_value_ok = (blinker == 0U) || (blinker == 3U) || (blinker == 4U);
+    if (!blinker_value_ok || (!controls_allowed && vehicle_moving)) {
+      tx = false;
+    }
+  }
+
   // UDS: only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
   if (((msg->addr == 0x730U) && hyundai_canfd_lka_steer_msg) || ((msg->addr == 0x7D0U) && !hyundai_camera_scc)) {
     if (GET_BYTES_64_LE(msg, 0, 8) != 0x0000000000803E02ULL) {
@@ -281,6 +292,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
     {0x160, 0, 16, .check_relay = (longitudinal)}, /* ADRV_0x160 */ \
 
   hyundai_common_init(param);
+  brake_pauses_control = hyundai_longitudinal;  // snjvirtual C3XL: a brake press pauses long control (safety.h)
 
   gen_crc_lookup_table_16(0x1021, hyundai_canfd_crc_lut);
   hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""snjvirtual C3XL: the Hyundai CAN-FD long mode pauses control on a brake press and gives it back on release (only while the host
+is still engaged). A turn signal request (SPAS2 BLINKER_CONTROL) passes only for the values 0 / 3 / 4, and only while openpilot
+controls the car or the car is stopped."""
+import unittest
+
+from opendbc.car.hyundai.values import HyundaiSafetyFlags
+from opendbc.car.structs import CarParams
+from opendbc.safety.tests.common import CANPackerSafety
+from opendbc.safety.tests.libsafety import libsafety_py
+
+SAFETY_MODEL = CarParams.SafetyModel.hyundaiCanfd
+DBC = "hyundai_canfd_generated"
+PT_BUS = 0
+CRUISE_BUTTON_CANCEL = 4
+BLINK_LEFT, BLINK_RIGHT, BLINK_OFF = 3, 4, 0
+TX_BUSES = (0, 1, 2)
+
+
+class TestHyundaiCanfdPauseBlinker(unittest.TestCase):
+
+  def setUp(self):
+    self.safety = libsafety_py.libsafety
+    self.packer = CANPackerSafety(DBC)
+    self.set_mode(HyundaiSafetyFlags.LONG)
+
+  def set_mode(self, flags):
+    self.safety.set_safety_hooks(SAFETY_MODEL, flags)
+    self.safety.init_tests()
+
+  def _rx(self, msg):
+    return self.safety.safety_rx_hook(msg)
+
+  def _tx(self, msg):
+    return self.safety.safety_tx_hook(msg)
+
+  def _brake(self, pressed):
+    return self.packer.make_can_msg_safety("TCS", PT_BUS, {"DriverBraking": int(pressed)})
+
+  def _speed(self, speed):
+    return self.packer.make_can_msg_safety("WHEEL_SPEEDS", PT_BUS, {f"WHL_Spd{p}Val": speed * 0.03125 for p in ["FL", "FR", "RL", "RR"]})
+
+  def _cancel(self):
+    return self.packer.make_can_msg_safety("CRUISE_BUTTONS", PT_BUS, {"CRUISE_BUTTONS": CRUISE_BUTTON_CANCEL, "SET_ME_1": 1})
+
+  def _blinker(self, value, bus):
+    return self.packer.make_can_msg_safety("SPAS2", bus, {"BLINKER_CONTROL": value})
+
+  def _engaged_and_moving(self):
+    self.safety.set_controls_allowed(1)
+    self.safety.set_heartbeat_engaged(1)
+    self._rx(self._speed(100))
+
+  def test_brake_pauses_and_release_resumes_while_engaged(self):
+    self._engaged_and_moving()
+    self._rx(self._brake(True))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertTrue(self.safety.get_brake_pause_pending())
+    self._rx(self._brake(False))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self.safety.get_brake_pause_pending())
+
+  def test_still_braking_keeps_control_paused(self):
+    self._engaged_and_moving()
+    self._rx(self._brake(True))
+    for _ in range(20):
+      self._rx(self._speed(100))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertTrue(self.safety.get_brake_pause_pending())
+
+  def test_brake_at_standstill_then_release_resumes(self):
+    self._engaged_and_moving()
+    self._rx(self._speed(0))
+    self._rx(self._brake(True))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self._rx(self._brake(False))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_release_does_not_resume_when_host_disengaged(self):
+    self._engaged_and_moving()
+    self.safety.set_heartbeat_engaged(0)
+    self._rx(self._brake(True))
+    self._rx(self._brake(False))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertFalse(self.safety.get_brake_pause_pending())
+
+  def test_cancel_during_the_pause_ends_it(self):
+    self._engaged_and_moving()
+    self._rx(self._brake(True))
+    self._rx(self._cancel())
+    self._rx(self._brake(False))
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_no_pause_without_control(self):
+    self.safety.set_controls_allowed(0)
+    self.safety.set_heartbeat_engaged(1)
+    self._rx(self._speed(100))
+    self._rx(self._brake(True))
+    self._rx(self._brake(False))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertFalse(self.safety.get_brake_pause_pending())
+
+  def test_no_pause_in_lateral_only_mode(self):
+    self.set_mode(0)
+    self._engaged_and_moving()
+    self._rx(self._brake(True))
+    self._rx(self._brake(False))
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_turn_signal_values_only_while_controlled_or_stopped(self):
+    self._engaged_and_moving()
+    allowed = [b for b in TX_BUSES if self._tx(self._blinker(BLINK_LEFT, b))]
+    self.assertTrue(allowed, "SPAS2 is not in the CAN-FD transmit list on any bus")
+    for b in allowed:
+      self.assertTrue(self._tx(self._blinker(BLINK_RIGHT, b)))
+      self.assertTrue(self._tx(self._blinker(BLINK_OFF, b)))
+      self.assertFalse(self._tx(self._blinker(1, b)))
+      self.assertFalse(self._tx(self._blinker(2, b)))
+      self.assertFalse(self._tx(self._blinker(5, b)))
+    # not controlled and moving: refused
+    self.safety.set_controls_allowed(0)
+    for b in allowed:
+      self.assertFalse(self._tx(self._blinker(BLINK_LEFT, b)))
+    # not controlled but stopped (the test in Settings): allowed
+    self._rx(self._speed(0))
+    for b in allowed:
+      self.assertTrue(self._tx(self._blinker(BLINK_LEFT, b)))
+
+
+if __name__ == "__main__":
+  unittest.main()
