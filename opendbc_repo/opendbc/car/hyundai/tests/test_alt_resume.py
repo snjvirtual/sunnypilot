@@ -32,3 +32,13 @@ def test_the_counter_wraps_at_256():
 def test_the_other_fields_of_the_last_message_are_kept():
   dat = msg(HyundaiFlags.CANFD_ALT_BUTTONS.value)[1]
   assert (dat[3] >> 4) & 0x3 == 1  # SET_ME_1, bits 28-29 as in the last message
+
+
+def test_the_packed_message_is_accepted_by_the_parser_with_the_resume_button():
+  """The checksum made by the packer must be the car's (hkg_can_fd_checksum): a parser rejects the frame otherwise."""
+  from opendbc.can import CANParser
+  addr, dat, bus = msg(HyundaiFlags.CANFD_ALT_BUTTONS.value)
+  parser = CANParser("hyundai_canfd_generated", [("CRUISE_BUTTONS_ALT", 50)], bus)
+  parser.update([(0, [(addr, dat, bus)])])
+  # a frame with a wrong checksum is dropped by the parser, so the signal would stay 0
+  assert parser.vl["CRUISE_BUTTONS_ALT"]["CRUISE_BUTTONS"] == Buttons.RES_ACCEL

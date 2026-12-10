@@ -75,6 +75,7 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     self.car_fingerprint = CP.carFingerprint
     self.last_button_frame = 0
     self.cancel_counter = 0
+    self.alt_resume_frames = 0  # snjvirtual C3XL: frames left of a Resume press for cars with alt buttons
     self.blinker_active = False  # snjvirtual C3XL: openpilot's turn signal request is on the bus
     self.blinker_off_frames = 0
 
@@ -251,11 +252,18 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
           for _ in range(20):
             can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, Buttons.RES_ACCEL))
           self.last_button_frame = self.frame
-        elif getattr(CS, "cruise_buttons_msg", None) is not None:  # alt buttons (the Sportage): the car's own last message, with Resume
-          for _ in range(10):
+        elif getattr(CS, "cruise_buttons_msg", None) is not None:
+          # alt buttons (the Sportage): a press like the driver's in the logs, 10 frames at 50 Hz with the counter following the car's
+          self.alt_resume_frames = 10
+          self.last_button_frame = self.frame
+      if self.alt_resume_frames > 0:
+        if CC.cruiseControl.resume and not CS.cruiseState.enabled and getattr(CS, "cruise_buttons_msg", None) is not None:
+          if self.frame % 2 == 0:
             can_sends.append(hyundaicanfd.create_alt_buttons(self.packer, self.CP, self.CAN, CS.cruise_buttons_msg,
                                                              CS.buttons_counter + 1, Buttons.RES_ACCEL))
-          self.last_button_frame = self.frame
+            self.alt_resume_frames -= 1
+        else:
+          self.alt_resume_frames = 0  # the car's cruise is back, or Resume is no longer asked for
     else:
       # button presses
       if (self.frame - self.last_button_frame) * DT_CTRL > 0.25:
