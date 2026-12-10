@@ -127,5 +127,34 @@ class TestHyundaiCanfdPauseBlinker(unittest.TestCase):
       self.assertTrue(self._tx(self._blinker(BLINK_LEFT, b)))
 
 
+class TestHyundaiCanfdAltButtonsResume(unittest.TestCase):
+  """The Sportage 5th gen is CAN-FD with camera SCC and alt buttons (0x1AA): the Resume after a brake pause is that message on bus 2,
+  accepted only while control is allowed."""
+
+  FLAGS = HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ALT_BUTTONS
+
+  def setUp(self):
+    self.safety = libsafety_py.libsafety
+    self.packer = CANPackerSafety(DBC)
+    self.safety.set_safety_hooks(SAFETY_MODEL, self.FLAGS)
+    self.safety.init_tests()
+
+  def _alt_button(self, button, bus=2):
+    return self.packer.make_can_msg_safety("CRUISE_BUTTONS_ALT", bus, {"CRUISE_BUTTONS": button, "COUNTER": 5})
+
+  def test_resume_passes_only_while_control_is_allowed(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self.safety.safety_tx_hook(self._alt_button(1)))
+    self.safety.set_controls_allowed(0)
+    self.assertFalse(self.safety.safety_tx_hook(self._alt_button(1)))
+
+  def test_set_needs_control_and_other_buses_are_refused(self):
+    self.safety.set_controls_allowed(0)
+    self.assertFalse(self.safety.safety_tx_hook(self._alt_button(2)))
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self.safety.safety_tx_hook(self._alt_button(1, bus=0)))
+    self.assertFalse(self.safety.safety_tx_hook(self._alt_button(1, bus=1)))
+
+
 if __name__ == "__main__":
   unittest.main()

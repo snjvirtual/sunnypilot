@@ -172,7 +172,9 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
   }
 
   // cruise buttons check
-  if (((msg->addr == 0x1cfU) || (msg->addr == 0x1aaU)) && !(hyundai_ccnc && hyundai_camera_scc && hyundai_longitudinal)) {
+  // (snjvirtual C3XL: the CCNC exemption stays for CRUISE_BUTTONS only; CRUISE_BUTTONS_ALT is always checked)
+  const bool buttons_unchecked = hyundai_ccnc && hyundai_camera_scc && hyundai_longitudinal && (msg->addr == 0x1cfU);
+  if (((msg->addr == 0x1cfU) || (msg->addr == 0x1aaU)) && !buttons_unchecked) {
     int button = (msg->addr == 0x1cfU) ? (msg->data[2] & 0x7U) : ((msg->data[4] >> 4) & 0x7U);
     bool is_cancel = (button == HYUNDAI_BTN_CANCEL);
     bool is_resume = (button == HYUNDAI_BTN_RESUME);
@@ -287,6 +289,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   // ADRV_0x160 is checked for relay malfunction
 #define HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(longitudinal) \
     HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(2) \
+    HYUNDAI_CANFD_CRUISE_BUTTON_ALT_TX_MSGS(2) \
     HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0) \
     HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, (longitudinal)) \
     {0x160, 0, 16, .check_relay = (longitudinal)}, /* ADRV_0x160 */ \
@@ -324,6 +327,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0)
         HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, true)
         {0x1CF, 2,  8, .check_relay = true},  // CRUISE_BUTTONS
+        {0x1AA, 2, 16, .check_relay = false},  // CRUISE_BUTTONS_ALT (snjvirtual C3XL: Resume after a brake pause)
         {0x161, 0, 32, .check_relay = true},  // CCNC_0x161
         {0x162, 0, 32, .check_relay = true},  // CCNC_0x162
         {0xEA,  2, 24, .check_relay = true},  // MDPS
