@@ -27,6 +27,9 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings  # snjvirtual C3XL
 from openpilot.sunnypilot.c3xl.long_pause import BrakeResume, turn_signals
+from openpilot.sunnypilot.c3xl.signal_assist import SignalAssist
+from openpilot.sunnypilot.navd.route_slot import route_message
+from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import route_turn
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -49,8 +52,8 @@ class Controls(ControlsExt):
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
-                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance'] + self.sm_services_ext,
-                                  poll='selfdriveState')
+                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'navRouteSP'] + self.sm_services_ext,
+                                  poll='selfdriveState', ignore_alive=['navRouteSP'], ignore_avg_freq=['navRouteSP'], ignore_valid=['navRouteSP'])
     self.pm = messaging.PubMaster(['carControl', 'controlsState'] + self.pm_services_ext)
 
     self.steer_limited_by_safety = False
@@ -62,6 +65,8 @@ class Controls(ControlsExt):
 
     self.LoC = LongControl(self.CP, self.CP_SP)
     self.brake_resume = BrakeResume()  # snjvirtual C3XL: the Resume press after a brake pause of long
+    self.signal_assist = SignalAssist()  # snjvirtual C3XL: Turn Signal Assist (the route's exits and junctions)
+    self.signal_assist_on, self.signal_assist_read = False, 0.0
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -133,6 +138,17 @@ class Controls(ControlsExt):
     CC.leftBlinker, CC.rightBlinker = turn_signals(lane_change and model_v2.meta.laneChangeDirection == LaneChangeDirection.left,
                                                    lane_change and model_v2.meta.laneChangeDirection == LaneChangeDirection.right,
                                                    c3xl_settings.turn_signal_test(), standstill, CC.enabled)
+    # Turn Signal Assist: the route's next exit / fork / junction turn (only while openpilot controls the car, the panda needs that)
+    now = time.monotonic()
+    if now - self.signal_assist_read >= 1.0:
+      self.signal_assist_on, self.signal_assist_read = c3xl_settings.turn_signal_assist_enabled(), now
+    if self.signal_assist_on and CC.enabled:
+      route_msg = route_message(self.sm, now)
+      assist_left, assist_right = self.signal_assist.update(now, route_turn(self.sm, CS.vEgo, now), bool(route_msg and route_msg.motorway),
+                                                            CS.vEgo, CS.leftBlinker, CS.rightBlinker)
+      CC.leftBlinker, CC.rightBlinker = CC.leftBlinker or assist_left, CC.rightBlinker or assist_right
+    elif self.signal_assist_on:
+      self.signal_assist.update(now, None, False, CS.vEgo, CS.leftBlinker, CS.rightBlinker)  # forgets the maneuver
 
     if not CC.latActive:
       self.LaC.reset()

@@ -210,6 +210,19 @@ def set_turn_signal_test(side: str) -> None:
   os.replace(tmp, EXTRA / "TurnSignalTest")
 
 
+def turn_signal_assist_enabled() -> bool:
+  """Settings > Steering > Turn Signal Assist (the route's exits and junctions). Off unless switched on (a file marks it on)."""
+  return (EXTRA / "TurnSignalAssistOn").exists()
+
+
+def set_turn_signal_assist_enabled(on: bool) -> None:
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  if on:
+    (EXTRA / "TurnSignalAssistOn").touch()
+  else:
+    (EXTRA / "TurnSignalAssistOn").unlink(missing_ok=True)
+
+
 def nnlc_speed_blend_enabled() -> bool:
   """Settings > Steering > Blend NNLC with Torque by Speed. On unless switched off (a file marks it off)."""
   return not (EXTRA / "NnlcSpeedBlendOff").exists()
