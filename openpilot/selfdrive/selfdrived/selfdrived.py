@@ -27,6 +27,7 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings  # snjvirtual C3XL
 from openpilot.sunnypilot import get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.controller import IntelligentCruiseButtonManagement
@@ -189,6 +190,7 @@ class SelfdriveD:
     self.car_events_sp = CarSpecificEventsSP(self.CP, self.CP_SP)
 
     self.button_state_tracker = ButtonStateTracker()
+    self.brake_pause_long = c3xl_settings.brake_pause_long_enabled()  # snjvirtual C3XL
 
   def update_events(self, CS):
     """Compute onroadEvents from carState"""
@@ -296,10 +298,14 @@ class SelfdriveD:
           self.events.add(EventName.pcmEnable)
 
       # Disable on rising edge of accelerator or brake. Also disable on brake when speed > 0
+      # snjvirtual C3XL: while enabled, a brake press pauses long control (no disengage) when Settings allows it
+      brake_pause = self.brake_pause_long and self.enabled and not CS.gasPressed
       if (CS.gasPressed and not self.CS_prev.gasPressed and self.disengage_on_accelerator) or \
-        (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
+        (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill) and not brake_pause) or \
         (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill)):
         self.events.add(EventName.pedalPressed)
+      if brake_pause and CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill):
+        self.events.add(EventName.gasPressedOverride)  # the brake pause of long: an override (this event has no alert), not a disengage
 
       # Audible alert when stock cruise was already on at startup, since openpilot will cancel it
       if not self.startup_cruise_checked:
@@ -679,6 +685,7 @@ class SelfdriveD:
       self.is_metric = self.params.get_bool("IsMetric")
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
+      self.brake_pause_long = c3xl_settings.brake_pause_long_enabled()  # snjvirtual C3XL
       self.personality = self.params.get("LongitudinalPersonality", return_default=True)
 
       self.mads.read_params()

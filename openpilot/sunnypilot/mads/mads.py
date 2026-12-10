@@ -66,6 +66,10 @@ class ModularAssistiveDrivingSystem:
     if self.events.has(EventName.pedalPressed) and not (CS.gasPressed and not self.selfdrive.CS_prev.gasPressed and self.disengage_on_accelerator):
       return True
 
+    # snjvirtual C3XL: a brake press that only pauses long is still a brake press for the lateral brake modes
+    if CS.brakePressed and self.selfdrive.enabled and getattr(self.selfdrive, "brake_pause_long", False):
+      return True
+
     return False
 
   def should_silent_lkas_enable(self, CS: structs.CarState) -> bool:

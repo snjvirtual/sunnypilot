@@ -75,6 +75,8 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     self.car_fingerprint = CP.carFingerprint
     self.last_button_frame = 0
     self.cancel_counter = 0
+    self.blinker_active = False  # snjvirtual C3XL: openpilot's turn signal request is on the bus
+    self.blinker_off_frames = 0
 
   def update(self, CC, CC_SP, CS, now_nanos):
     EsccCarController.update_escc(self, CS)
@@ -216,6 +218,18 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     if self.frame % 5 == 0 and (not lka_steering or lka_steering_long) and not self.ccnc_lfa_steering:
       can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled, self.lfa_icon))
 
+    # snjvirtual C3XL: openpilot's turn signal request (SPAS2). Nothing is sent otherwise, so the car's own signal code runs alone.
+    if self.CP.flags & HyundaiFlags.CANFD:
+      want = 3 if CC.leftBlinker else (4 if CC.rightBlinker else 0)
+      if want:
+        self.blinker_active, self.blinker_off_frames = True, 0
+      if self.blinker_active and self.frame % 2 == 0:
+        can_sends.append(hyundaicanfd.create_blinker_request(self.packer, self.CAN, want))
+        if not want:
+          self.blinker_off_frames += 1
+          if self.blinker_off_frames >= 5:
+            self.blinker_active = False
+
     # blinkers
     if lka_steering and self.CP.flags & HyundaiFlags.CANFD_ENABLE_BLINKERS:
       can_sends.extend(hyundaicanfd.create_spas_messages(self.packer, self.CAN, CC.leftBlinker, CC.rightBlinker))
@@ -229,6 +243,13 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
         can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, CC.enabled, self.accel_last, accel, stopping, CC.cruiseControl.override,
                                                          set_speed_in_units, hud_control, self.lead_data, CS.main_cruise_enabled, self.tuning))
         self.accel_last = accel
+      # snjvirtual C3XL: after a brake pause of long control the car's cruise is off: press Resume so it takes over again
+      # (the panda accepts it while control is back, see the CAN-FD safety mode)
+      if CC.cruiseControl.resume and not CS.cruiseState.enabled and self.CP.flags & HyundaiFlags.CANFD and \
+         not self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS and (self.frame - self.last_button_frame) * DT_CTRL > 0.25:
+        for _ in range(20):
+          can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, Buttons.RES_ACCEL))
+        self.last_button_frame = self.frame
     else:
       # button presses
       if (self.frame - self.last_button_frame) * DT_CTRL > 0.25:

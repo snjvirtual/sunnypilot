@@ -73,6 +73,11 @@ def create_suppress_lfa(packer, CAN, lfa_block_msg, lka_steering_alt):
   return packer.make_can_msg(suppress_msg, CAN.ACAN, values)
 
 
+def create_blinker_request(packer, CAN, value):
+  """snjvirtual C3XL: SPAS2 BLINKER_CONTROL: 0 off, 3 left, 4 right. Sent only when openpilot asks for a turn signal."""
+  return packer.make_can_msg("SPAS2", CAN.ECAN, {"BLINKER_CONTROL": value})
+
+
 def create_buttons(packer, CP, CAN, cnt, btn):
   values = {
     "COUNTER": cnt,

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import time
 import math
 from numbers import Number
 
@@ -24,6 +25,8 @@ from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings  # snjvirtual C3XL
+from openpilot.sunnypilot.c3xl.long_pause import BrakeResume, turn_signals
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -58,6 +61,7 @@ class Controls(ControlsExt):
     self.calibrated_pose: Pose | None = None
 
     self.LoC = LongControl(self.CP, self.CP_SP)
+    self.brake_resume = BrakeResume()  # snjvirtual C3XL: the Resume press after a brake pause of long
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -124,10 +128,11 @@ class Controls(ControlsExt):
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state
 
-    # Enable blinkers while lane changing
-    if model_v2.meta.laneChangeState != LaneChangeState.off:
-      CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
-      CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
+    # Turn signal request: a lane change (only if Settings > Steering allows it) or the Turn Signal Test (stopped, not engaged)
+    lane_change = model_v2.meta.laneChangeState != LaneChangeState.off
+    CC.leftBlinker, CC.rightBlinker = turn_signals(lane_change and model_v2.meta.laneChangeDirection == LaneChangeDirection.left,
+                                                   lane_change and model_v2.meta.laneChangeDirection == LaneChangeDirection.right,
+                                                   c3xl_settings.turn_signal_test(), standstill, CC.enabled)
 
     if not CC.latActive:
       self.LaC.reset()
@@ -180,7 +185,11 @@ class Controls(ControlsExt):
 
     CC.cruiseControl.override = CC.enabled and not CC.longActive and (self.CP.openpilotLongitudinalControl or not self.CP_SP.pcmCruiseSpeed)
     CC.cruiseControl.cancel = CS.cruiseState.enabled and (not CC.enabled or not self.CP.pcmCruise)
-    CC.cruiseControl.resume = CC.enabled and CS.cruiseState.standstill and not self.sm['longitudinalPlan'].shouldStop
+    should_stop = self.sm['longitudinalPlan'].shouldStop
+    CC.cruiseControl.resume = CC.enabled and CS.cruiseState.standstill and not should_stop
+    # snjvirtual C3XL: after a brake pause of long control, ask for the car's cruise back when the brake is released
+    if self.brake_resume.update(time.monotonic(), CS.brakePressed, CS.gasPressed, CC.enabled, CS.cruiseState.enabled, should_stop):
+      CC.cruiseControl.resume = True
 
     hudControl = CC.hudControl
     hudControl.setSpeed = float(CS.vCruiseCluster * CV.KPH_TO_MS)

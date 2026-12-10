@@ -175,8 +175,33 @@ class SteeringLayout(Widget):
         callback=lambda index: c3xl_settings.set_relaxed_accel_level(relaxed_choices[index]),
         inline=False,
       )
+      self._brake_pause_long = toggle_item_sp(
+        title=lambda: tr("Pause Long on Brake, Resume on Release"),
+        description=lambda: tr("Braking pauses openpilot's speed control but keeps steering. Releasing the brake asks the car's cruise to " +
+                               "resume, so the car keeps its set speed. Gas still ends it, and the steering-wheel buttons still " +
+                               "turn it on and off. Only while long control is on."),
+        initial_state=c3xl_settings.brake_pause_long_enabled(),
+        callback=c3xl_settings.set_brake_pause_long_enabled,
+      )
+      self._turn_signal_control = toggle_item_sp(
+        title=lambda: tr("Turn Signals from openpilot"),
+        description=lambda: tr("Lets openpilot turn on the car's left or right signal for a lane change, through the same signal code " +
+                               "the car uses. Test it first with the Turn Signal Test below. Off: the car's own signals only."),
+        initial_state=c3xl_settings.turn_signal_control_enabled(),
+        callback=c3xl_settings.set_turn_signal_control_enabled,
+      )
+      self._turn_signal_test = multiple_button_item_sp(
+        title=lambda: tr("Turn Signal Test"),
+        description=lambda: tr("Only when stopped and not engaged: Left or Right turns that signal on for about 4 seconds, from openpilot. " +
+                               "Watch the car's signal lights. Off ends a test early. Tell me what the car did."),
+        buttons=["Left", "Right", "Off"],
+        selected_index=2,
+        button_width=150,
+        callback=lambda index: c3xl_settings.set_turn_signal_test(["left", "right", "off"][index]),
+        inline=False,
+      )
       self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp, self._curve_offset,
-                           self._relaxed_accel]
+                           self._relaxed_accel, self._brake_pause_long, self._turn_signal_control, self._turn_signal_test]
 
     items = [
       self._mads_toggle,

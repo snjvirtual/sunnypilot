@@ -3,6 +3,7 @@ snjvirtual C3XL: settings Mr-One keeps as params (RoadCameraViewMode, BeepEnable
 upstream's prebuilt params library only accepts the keys it was compiled with.
 """
 import os
+import time
 from pathlib import Path
 
 EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
@@ -157,6 +158,56 @@ def relaxed_accel_level() -> float:
 
 def set_relaxed_accel_level(value: float) -> None:
   _write_number("RelaxedAccelLevel", value, RELAXED_ACCEL_LEVEL_CHOICES)
+
+
+def brake_pause_long_enabled() -> bool:
+  """Settings > Steering > Pause Long on Brake, Resume on Release. On unless switched off (a file marks it off)."""
+  return not (EXTRA / "BrakePauseLongOff").exists()
+
+
+def set_brake_pause_long_enabled(on: bool) -> None:
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  if on:
+    (EXTRA / "BrakePauseLongOff").unlink(missing_ok=True)
+  else:
+    (EXTRA / "BrakePauseLongOff").touch()
+
+
+def turn_signal_control_enabled() -> bool:
+  """Settings > Steering > Turn Signals from openpilot. Off unless switched on (a file marks it on)."""
+  return (EXTRA / "TurnSignalControlOn").exists()
+
+
+def set_turn_signal_control_enabled(on: bool) -> None:
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  if on:
+    (EXTRA / "TurnSignalControlOn").touch()
+  else:
+    (EXTRA / "TurnSignalControlOn").unlink(missing_ok=True)
+
+
+TURN_SIGNAL_TEST_S = 4.0  # a test request counts for this long after the button press
+
+
+def turn_signal_test() -> str | None:
+  """'left' or 'right' while a Turn Signal Test request is fresh; None otherwise (including 'off')."""
+  try:
+    side, stamp = (EXTRA / "TurnSignalTest").read_text().split()
+    if side in ("left", "right") and 0.0 <= time.monotonic() - float(stamp) <= TURN_SIGNAL_TEST_S:
+      return side
+  except (OSError, ValueError):
+    pass
+  return None
+
+
+def set_turn_signal_test(side: str) -> None:
+  """'left', 'right' or 'off' (a request to stop the test)."""
+  if side not in ("left", "right", "off"):
+    return
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  tmp = EXTRA / "TurnSignalTest.tmp"
+  tmp.write_text(f"{side} {time.monotonic():.3f}")
+  os.replace(tmp, EXTRA / "TurnSignalTest")
 
 
 def nnlc_speed_blend_enabled() -> bool:
