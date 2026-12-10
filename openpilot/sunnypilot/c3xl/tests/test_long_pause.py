@@ -23,7 +23,7 @@ def test_resume_is_asked_for_after_a_brake_release_while_the_cruise_is_off():
 def test_no_resume_when_the_cruise_is_back_on_gas_or_stop_or_disengaged():
   for kwargs in ({"cruise_enabled": True}, {"gas": True}, {"should_stop": True}, {"enabled": False}):
     r = BrakeResume()
-    args = dict(now=0.0, brake=True, gas=False, enabled=True, cruise_enabled=False, should_stop=False)
+    args = {"now": 0.0, "brake": True, "gas": False, "enabled": True, "cruise_enabled": False, "should_stop": False}
     r.update(**args)
     args.update(now=1.0, brake=False)
     args.update(kwargs)

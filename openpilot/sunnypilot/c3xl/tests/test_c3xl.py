@@ -129,6 +129,45 @@ def test_gate_unknown_board_never_flashed(gate, hw):
   assert gate.read_status()["state"] == "unknown_board"
 
 
+def test_gate_also_runs_the_brake_pause_build(gate, monkeypatch):
+  monkeypatch.setattr(gate, "mrone_signature", lambda: b"mrone")
+  monkeypatch.setattr(gate, "brake_signature", lambda: b"brake")
+  assert gate.check_flash(b"\x09", "DEV", b"brake", b"up") is False
+  assert gate.read_status()["state"] == "mrone_brake_firmware"
+  assert gate.check_flash(b"\x09", "DEV", b"mrone", b"up") is False
+  assert gate.read_status()["state"] == "mrone_firmware"
+  with pytest.raises(gate.FlashNotAllowed):
+    gate.check_flash(b"\x09", "DEV", b"other", b"up")  # any other firmware is still refused
+
+
+def test_gate_runs_mrone_when_the_brake_file_cannot_be_read(gate, monkeypatch):
+  monkeypatch.setattr(gate, "mrone_signature", lambda: b"mrone")
+
+  def broken():
+    raise FileNotFoundError
+
+  monkeypatch.setattr(gate, "brake_signature", broken)
+  assert gate.known_signatures() == (b"mrone",)
+  assert gate.check_flash(b"\x09", "DEV", b"mrone", b"up") is False
+
+
+def test_brake_firmware_bundled_and_different(gate):
+  assert len(gate.BRAKE_FIRMWARE.read_bytes()) > 50_000
+  assert gate.BRAKE_FIRMWARE.read_bytes() != gate.MRONE_FIRMWARE.read_bytes()
+  pytest.importorskip("panda")
+  assert gate.brake_signature() != gate.mrone_signature()
+
+
+def test_flashing_refuses_while_pandad_runs(gate, monkeypatch):
+  class Running:
+    returncode = 0
+  monkeypatch.setattr(gate.subprocess, "run", lambda *a, **k: Running())
+  with pytest.raises(SystemExit):
+    gate.flash_brake()
+  with pytest.raises(SystemExit):
+    gate.rollback()
+
+
 def test_rollback_firmware_bundled(gate):
   data = gate.MRONE_FIRMWARE.read_bytes()
   assert len(data) > 50_000

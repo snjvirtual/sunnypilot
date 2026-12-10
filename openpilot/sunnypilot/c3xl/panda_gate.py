@@ -18,6 +18,11 @@ flashing is not automatic on a C3XL:
     python -m openpilot.sunnypilot.c3xl.panda_gate status
     python -m openpilot.sunnypilot.c3xl.panda_gate allow
     python -m openpilot.sunnypilot.c3xl.panda_gate rollback     # with openpilot stopped (tmux kill-server)
+    python -m openpilot.sunnypilot.c3xl.panda_gate flash-brake  # Mr-One's build + the brake pause of long and the turn signal request
+
+The brake build (firmware/panda_h7_mrone_brake.bin.signed, built from the Mr-One tree branch c3xl-fw-brake-blinker) is Mr-One's
+firmware with two safety changes for the Hyundai CAN-FD long mode: a brake press pauses control and the release gives it back while
+openpilot is engaged; SPAS2 (the turn signal request) may be sent. Both builds are run as they are (same health and CAN layout).
 Status: /data/params_extra/C3XLPanda.json
 """
 import json
@@ -34,6 +39,7 @@ ALLOW_FILE = C3XL_DIR / "allow_panda_flash"
 EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
 STATUS_FILE = EXTRA / "C3XLPanda.json"
 MRONE_FIRMWARE = Path(__file__).resolve().parent / "firmware" / "panda_h7_mrone.bin.signed"
+BRAKE_FIRMWARE = Path(__file__).resolve().parent / "firmware" / "panda_h7_mrone_brake.bin.signed"
 FLASHABLE_TYPES = (b'\x07', b'\x09')  # red panda, tres: boards upstream's detect_board_type accepts
 
 
@@ -67,6 +73,21 @@ def mrone_signature() -> bytes:
   return Panda.get_signature_from_firmware(str(MRONE_FIRMWARE))
 
 
+def brake_signature() -> bytes:
+  from panda import Panda
+  return Panda.get_signature_from_firmware(str(BRAKE_FIRMWARE))
+
+
+def known_signatures() -> tuple[bytes, ...]:
+  """The signatures of the Mr-One builds this branch runs as they are: his, and his with the brake pause."""
+  sigs = [mrone_signature()]
+  try:
+    sigs.append(brake_signature())
+  except Exception:  # the bundled file or the panda library is missing: only Mr-One's own build is known
+    pass
+  return tuple(sigs)
+
+
 def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes) -> bool:
   """Called by pandad before it flashes. True: flash. False: keep and run the current (Mr-One's) firmware.
   Raises FlashNotAllowed when a C3XL panda must not be flashed and its firmware can't be run either."""
@@ -77,8 +98,11 @@ def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes)
     write_status("unknown_board", **info, note="upstream firmware would not recognise this board: not flashed")
     raise FlashNotAllowed(f"board type {hw_type!r} not known to upstream firmware")
   if not ALLOW_FILE.exists():
-    if signature and signature == mrone_signature():
-      write_status("mrone_firmware", **info, note="running Mr-One's panda firmware; upstream's not flashed yet")
+    known = known_signatures()
+    if signature and signature in known:
+      brake = len(known) > 1 and signature == known[1]
+      write_status("mrone_brake_firmware" if brake else "mrone_firmware", **info,
+                   note="running Mr-One's panda firmware" + (" with the brake pause" if brake else "") + "; upstream's not flashed yet")
       return False
     write_status("flash_needed", **info, note="unknown panda firmware: not run, allow the flash to replace it")
     raise FlashNotAllowed("panda flash not allowed yet")
@@ -111,6 +135,22 @@ def status() -> None:
     print(f"panda not read: {type(e).__name__}: {e}")
 
 
+def flash_bundled(path: Path, state: str, note: str) -> None:
+  if subprocess.run(["pgrep", "-f", "selfdrive.pandad|./pandad"], capture_output=True).returncode == 0:
+    raise SystemExit("pandad is running: stop openpilot first (tmux kill-server)")
+  ALLOW_FILE.unlink(missing_ok=True)
+  code = path.read_bytes()
+  # a panda stuck in DFU: `python -c "from panda import PandaDFU; PandaDFU(PandaDFU.list()[0]).recover()"` first
+  with _panda() as p:
+    p.flash(code=code)
+  write_status(state, note=note)
+
+
+def flash_brake() -> None:
+  flash_bundled(BRAKE_FIRMWARE, "brake_flashed", "Mr-One's firmware with the brake pause flashed: this branch runs it as it is")
+  print("Mr-One's firmware with the brake pause flashed. Reboot. Back: `rollback`. Setting off: file /data/params_extra/BrakePauseLongOff.")
+
+
 def allow() -> None:
   C3XL_DIR.mkdir(parents=True, exist_ok=True)
   ALLOW_FILE.touch()
@@ -118,15 +158,7 @@ def allow() -> None:
 
 
 def rollback() -> None:
-  if subprocess.run(["pgrep", "-f", "selfdrive.pandad|./pandad"], capture_output=True).returncode == 0:
-    raise SystemExit("pandad is running: stop openpilot first (tmux kill-server)")
-  ALLOW_FILE.unlink(missing_ok=True)
-  code = MRONE_FIRMWARE.read_bytes()
-  # a panda stuck in DFU: `python -c "from panda import PandaDFU; PandaDFU(PandaDFU.list()[0]).recover()"` first
-  # (writes a bootstub that boots), then run this again
-  with _panda() as p:
-    p.flash(code=code)
-  write_status("rolled_back", note="Mr-One firmware back: this branch runs it until the flash is allowed again")
+  flash_bundled(MRONE_FIRMWARE, "rolled_back", "Mr-One firmware back: this branch runs it until the flash is allowed again")
   print("Mr-One's panda firmware flashed and the flash permission withdrawn: this branch runs it as is")
 
 
@@ -138,5 +170,7 @@ if __name__ == "__main__":
     allow()
   elif cmd == "rollback":
     rollback()
+  elif cmd == "flash-brake":
+    flash_brake()
   else:
     raise SystemExit(__doc__)
