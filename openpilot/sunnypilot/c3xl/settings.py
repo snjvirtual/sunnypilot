@@ -124,6 +124,28 @@ def set_curve_ramp_factor(value: float) -> None:
   _write_number("CurveRampFactor", value, CURVE_RAMP_FACTOR_CHOICES)
 
 
+# Map curve speed offset (Settings > Steering): added to the curve and ramp speeds the map cruise control gets from mapd (OpenStreetMap
+# roads) and from the Mapbox route, so the car slows less for them. A plain-number file read by plannerd.
+MAP_CURVE_OFFSET_CHOICES = (0.0, 5.0, 10.0, 15.0, 20.0)  # km/h
+MAP_CURVE_OFFSET_DEFAULT = 0.0  # off: the map speeds as they were
+MAP_CURVE_OFFSET_MAX_SHARE = 0.25  # but never more than this share of the curve's own speed: a 30 km/h turn gets at most 7.5, not 20
+
+
+def map_curve_offset_kph() -> float:
+  return _read_number("MapCurveOffset", MAP_CURVE_OFFSET_DEFAULT, MAP_CURVE_OFFSET_CHOICES)
+
+
+def set_map_curve_offset_kph(value: float) -> None:
+  _write_number("MapCurveOffset", value, MAP_CURVE_OFFSET_CHOICES)
+
+
+def offset_curve_speed(speed: float, offset_kph: float) -> float:
+  """A map curve speed (m/s) raised by the offset (km/h), at most by MAP_CURVE_OFFSET_MAX_SHARE of itself. Speeds of 0 or less stay."""
+  if speed <= 0.0 or offset_kph <= 0.0:
+    return speed
+  return speed + min(offset_kph / 3.6, MAP_CURVE_OFFSET_MAX_SHARE * speed)
+
+
 def nnlc_speed_blend_enabled() -> bool:
   """Settings > Steering > Blend NNLC with Torque by Speed. On unless switched off (a file marks it off)."""
   return not (EXTRA / "NnlcSpeedBlendOff").exists()

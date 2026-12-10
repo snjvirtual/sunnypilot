@@ -10,6 +10,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.sunnypilot.navd.helpers import Coordinate
 from openpilot.sunnypilot.navd.route_slot import route_curve_targets
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import MIN_V
@@ -98,6 +99,7 @@ class SmartCruiseControlMap:
     self.route_v_target = NO_TARGET
     self.route_id: int | None = None
     self.route_latched: dict[float, float] = {}  # where along the route -> speed, applied until passed
+    self.offset_kph = c3xl_settings.map_curve_offset_kph()  # Settings > Steering > Map Curve Offset, added to mapd's and the route's speeds
 
   def get_v_target_from_control(self) -> float:
     if self.is_active:
@@ -111,6 +113,11 @@ class SmartCruiseControlMap:
   def update_params(self):
     if self.frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
       self.enabled = self.params.get_bool("SmartCruiseControlMap")
+      self.offset_kph = c3xl_settings.map_curve_offset_kph()
+
+  def offset_speed(self, tv: float) -> float:
+    """A curve or ramp speed from mapd or the route, raised by the Map Curve Offset setting."""
+    return c3xl_settings.offset_curve_speed(tv, self.offset_kph)
 
   def update_calculations(self, sm: messaging.SubMaster) -> None:
     gps = sm[self.gps_location_service]
@@ -148,7 +155,7 @@ class SmartCruiseControlMap:
       target_velocity = forward_points[i]
       tlat = target_velocity["latitude"]
       tlon = target_velocity["longitude"]
-      tv = target_velocity["velocity"]
+      tv = self.offset_speed(target_velocity["velocity"])
       if tv > self.v_ego:
         continue
 
@@ -176,7 +183,7 @@ class SmartCruiseControlMap:
         target_velocity = forward_points[i]
         tlat = target_velocity["latitude"]
         tlon = target_velocity["longitude"]
-        tv = target_velocity["velocity"]
+        tv = self.offset_speed(target_velocity["velocity"])
         if tv > self.v_ego:
           continue
 
@@ -239,6 +246,7 @@ class SmartCruiseControlMap:
       self.route_latched.clear()
       self.route_id = route_id
     for where, d, tv in targets:
+      tv = self.offset_speed(tv)
       key = round(where, -1)  # the same target from one message to the next (10 m)
       if key in self.route_latched or tv > self.v_ego or d < 0:
         continue

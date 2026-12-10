@@ -84,3 +84,76 @@ def test_distances_move_on_with_the_age_of_the_message(scc, monkeypatch):
   assert scc.v_target == NO_TARGET
   run(scc, bus, monkeypatch, v_ego=25.0, now=102.5)  # ...the same message 2.5 s later: 62 m closer, in reach
   assert scc.v_target == pytest.approx(10.0)
+
+
+@pytest.fixture
+def offset_file(tmp_path, monkeypatch):
+  from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+  monkeypatch.setattr(c3xl_settings, "EXTRA", tmp_path)
+  return tmp_path
+
+
+def test_the_map_curve_offset_setting_is_a_file_with_choices(offset_file):
+  from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+  assert c3xl_settings.map_curve_offset_kph() == 0.0  # missing: off
+  c3xl_settings.set_map_curve_offset_kph(10.0)
+  assert (offset_file / "MapCurveOffset").read_text() == "10.0"
+  assert c3xl_settings.map_curve_offset_kph() == 10.0
+  c3xl_settings.set_map_curve_offset_kph(50.0)  # not a choice's range: ignored
+  assert c3xl_settings.map_curve_offset_kph() == 10.0
+  (offset_file / "MapCurveOffset").write_text("junk")
+  assert c3xl_settings.map_curve_offset_kph() == 0.0
+  (offset_file / "MapCurveOffset").write_text("nan")
+  assert c3xl_settings.map_curve_offset_kph() == 0.0
+  (offset_file / "MapCurveOffset").write_text("99")  # clamped
+  assert c3xl_settings.map_curve_offset_kph() == 20.0
+
+
+def test_the_offset_is_added_but_never_more_than_a_quarter_of_the_speed():
+  from openpilot.sunnypilot.c3xl.settings import offset_curve_speed
+  assert offset_curve_speed(100 / 3.6, 0.0) == pytest.approx(100 / 3.6)
+  assert offset_curve_speed(100 / 3.6, 10.0) == pytest.approx(110 / 3.6)  # a highway curve: the full offset
+  assert offset_curve_speed(100 / 3.6, 20.0) == pytest.approx(120 / 3.6)
+  assert offset_curve_speed(30 / 3.6, 20.0) == pytest.approx(37.5 / 3.6)  # a turn: a quarter, not +20
+  assert offset_curve_speed(0.0, 20.0) == 0.0  # a stop stays a stop
+  assert offset_curve_speed(-1.0, 20.0) == -1.0
+
+
+def test_the_offset_raises_the_route_targets_and_mapd_s(scc, monkeypatch, offset_file):
+  scc.offset_kph = 10.0
+  bus = Bus(100.0)
+  bus.route(3380.0, [(120.0, 70 / 3.6)])  # the ramp from the test above, 120 m ahead, at 70 km/h
+  run(scc, bus, monkeypatch)
+  assert scc.v_target == pytest.approx(80 / 3.6)  # 70 + min(10, 17.5)
+  # a target at or above the car's speed after the offset needs no slowing
+  scc.route_latched.clear()
+  bus.route(3380.0, [(120.0, 100 / 3.6)])
+  run(scc, bus, monkeypatch, v_ego=27.0)  # 27 m/s = 97.2 km/h; 100 + 10 = 110 > that
+  assert scc.v_target == NO_TARGET
+  # mapd's own targets get it too
+  import json
+  from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.map_controller import R
+  import math
+  lon = (40.0 / R) * (180.0 / math.pi)
+  from openpilot.common.params import Params
+  Params("/dev/shm/params").put("MapTargetVelocities", json.dumps([{"latitude": 0.0, "longitude": lon, "velocity": 24.0}]))
+  scc.route_latched.clear()
+  scc.offset_kph = 0.0
+  bus.route(0.0, [])
+  run(scc, bus, monkeypatch, v_ego=27.0, v_cruise=30.0)
+  assert scc.mapd_v_target == pytest.approx(24.0)
+  scc.mapd_v_target, scc.target_lat, scc.target_lon = 0.0, 0.0, 0.0
+  scc.offset_kph = 5.0
+  run(scc, bus, monkeypatch, v_ego=27.0, v_cruise=30.0)
+  assert scc.mapd_v_target == pytest.approx(24.0 + 5 / 3.6)
+
+
+def test_the_offset_is_read_again_every_few_seconds(scc, monkeypatch, offset_file):
+  from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+  bus = Bus(100.0)
+  bus.route(0.0, [])
+  scc.frame = 0  # a refresh frame
+  c3xl_settings.set_map_curve_offset_kph(15.0)
+  run(scc, bus, monkeypatch)
+  assert scc.offset_kph == 15.0
+

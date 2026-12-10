@@ -6,7 +6,8 @@ snjvirtual C3XL update (2026-12-10, nav-swipe curve speed + NNLC blend)
   * Curve Slow-In: how many seconds of the model's predicted change are subtracted, 0 / 1 / 2 / 3 / 4 s (default 2, was a fixed 4)
   * Ramp Speed: ramps use this share of the curve speed, 80 / 90 / 100% (default 90%, was 80%)
   * The learned curve speed is now kept as "how far below your Curve Speed", so raising the setting takes effect at once instead of waiting for the car to relearn it (an old CurveLatAccel.json is read as before)
-  * mapd's own curve speed on a route and any speed-limit cap are not changed by these settings
+  * Map Curve Offset: added to the curve and ramp speeds that map data gives the map cruise control (mapd's OpenStreetMap roads and the Mapbox route), +0 / +5 / +10 / +15 / +20 km/h (default +0 = as before). Never more than a quarter of the curve's own speed, so a 30 km/h turn gets at most +7, a 100 km/h highway curve the full offset
+  * mapd's own internal curve maths and any speed-limit cap are not changed by these settings
 * Neural Network Lateral Control now blends with the normal torque controller by speed: torque only below 20 km/h, full NNLC from 30 km/h, a smooth mix between (never changing faster than 2 per second). Both keep running, so there is no jump. Settings > Steering > "Blend NNLC with Torque by Speed" (on by default, shown when NNLC is on)
 * Not changed: starting long together with lateral, and resuming long by itself after the brake is released. The panda only allows long to start again after a Set or Resume button press, so this cannot be done in the car software alone
 * Not yet tested on the road

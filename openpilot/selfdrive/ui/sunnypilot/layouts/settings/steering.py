@@ -150,7 +150,20 @@ class SteeringLayout(Widget):
         callback=lambda index: c3xl_settings.set_curve_ramp_factor(ramp_choices[index]),
         inline=False,
       )
-      self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp]
+      offset_choices = c3xl_settings.MAP_CURVE_OFFSET_CHOICES
+      self._curve_offset = multiple_button_item_sp(
+        title=lambda: tr("Map Curve Offset"),
+        description=lambda: tr("Added to the curve and ramp speeds that map data gives Smart Cruise Control - Map: mapd (OpenStreetMap " +
+                               "roads) and the Mapbox navigation route. Higher: the car slows less for them. 0: the map speeds as they " +
+                               "are. Never more than a quarter of the curve's own speed, so sharp turns get a small offset, " +
+                               "highway curves the full one. In km/h."),
+        buttons=[f"+{value:.0f}" for value in offset_choices],
+        selected_index=c3xl_settings.choice_index(offset_choices, c3xl_settings.map_curve_offset_kph()),
+        button_width=130,
+        callback=lambda index: c3xl_settings.set_map_curve_offset_kph(offset_choices[index]),
+        inline=False,
+      )
+      self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp, self._curve_offset]
 
     items = [
       self._mads_toggle,
