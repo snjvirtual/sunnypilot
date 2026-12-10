@@ -168,6 +168,46 @@ def test_flashing_refuses_while_pandad_runs(gate, monkeypatch):
     gate.rollback()
 
 
+def test_settings_request_flashes_the_bundled_build_once(gate):
+  class Panda:
+    flashed: list = []
+
+    def flash(self, code=None):
+      Panda.flashed.append(code)
+
+  assert gate.flash_request() is None and not gate.flash_requested(Panda())
+  gate.request_flash("brake")
+  assert gate.flash_request() == "brake"
+  assert gate.flash_requested(Panda()) is True
+  assert Panda.flashed == [gate.BRAKE_FIRMWARE.read_bytes()]
+  assert gate.flash_request() is None  # removed before flashing: no repeat at the next boot
+  assert gate.current_firmware() == "brake"
+  gate.request_flash("mrone")
+  assert gate.flash_requested(Panda()) is True
+  assert Panda.flashed[-1] == gate.MRONE_FIRMWARE.read_bytes()
+  assert gate.current_firmware() == "mrone"
+
+
+def test_a_failed_flash_is_reported_and_not_repeated(gate):
+  class Broken:
+    def flash(self, code=None):
+      raise RuntimeError("usb")
+
+  gate.request_flash("brake")
+  with pytest.raises(RuntimeError):
+    gate.flash_requested(Broken())
+  assert gate.flash_request() is None
+  assert gate.read_status()["state"] == "flash_failed"
+
+
+def test_unknown_request_is_refused_and_ignored(gate):
+  with pytest.raises(ValueError):
+    gate.request_flash("upstream")
+  gate.REQUEST_FILE.parent.mkdir(parents=True, exist_ok=True)
+  gate.REQUEST_FILE.write_text("junk")
+  assert gate.flash_request() is None
+
+
 def test_rollback_firmware_bundled(gate):
   data = gate.MRONE_FIRMWARE.read_bytes()
   assert len(data) > 50_000
@@ -240,6 +280,25 @@ def test_pandad_runs_mrone_firmware_without_flashing(pandad, monkeypatch, gate):
   assert FakePanda.flashed == 0
   assert gate.read_status()["state"] == "mrone_firmware"
   assert os.environ.pop("BOARDD_SKIP_FW_CHECK") == "1"  # native pandad would exit "firmware out of date"
+
+
+def test_pandad_flashes_the_build_settings_asked_for_and_runs_it(pandad, monkeypatch, gate):
+  class AskedPanda(FakePanda):
+    code = None
+
+    def flash(self, code=None):
+      AskedPanda.code = code
+      self.sig = b"brake"
+
+  monkeypatch.setattr(gate, "mrone_signature", lambda: b"old")
+  monkeypatch.setattr(gate, "brake_signature", lambda: b"brake")
+  monkeypatch.setattr(pandad, "Panda", AskedPanda)
+  gate.request_flash("brake")
+  pandad.flash_panda("spi")
+  assert AskedPanda.code == gate.BRAKE_FIRMWARE.read_bytes()
+  assert gate.read_status()["state"] == "mrone_brake_firmware"  # found again by the gate after the flash
+  assert gate.flash_request() is None
+  assert os.environ.pop("BOARDD_SKIP_FW_CHECK") == "1"
 
 
 def test_pandad_fw_check_skip_only_for_mrone(pandad, monkeypatch, gate):

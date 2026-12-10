@@ -9,6 +9,11 @@ from opendbc.car.structs import car
 from enum import IntEnum
 
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.widgets import DialogResult
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.system.ui.sunnypilot.lib.utils import NoElideButtonAction
+from openpilot.system.ui.sunnypilot.widgets.list_view import ListItemSP
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, simple_button_item_sp, option_item_sp, multiple_button_item_sp, \
@@ -200,8 +205,24 @@ class SteeringLayout(Widget):
         callback=lambda index: c3xl_settings.set_turn_signal_test(["left", "right", "off"][index]),
         inline=False,
       )
+      from openpilot.sunnypilot.c3xl import panda_gate
+      fw_names = {"brake": tr("brake pause build"), "mrone": tr("original Mr-One build"), "unknown": tr("not read yet")}
+      self._fw_install = ListItemSP(
+        title=lambda: tr("Panda Firmware: Brake Pause"),
+        description=lambda: tr("Panda firmware now: ") + fw_names[panda_gate.current_firmware()] + ". " +
+                            tr("Installs Mr-One's panda firmware with the brake pause and the turn signal request. Only with the car off. " +
+                               "The device restarts and updates the panda before driving starts (about a minute): keep it powered."),
+        action_item=NoElideButtonAction(tr("INSTALL"), enabled=True),
+        callback=lambda: self._ask_flash("brake"))
+      self._fw_restore = ListItemSP(
+        title=lambda: tr("Panda Firmware: Restore Original"),
+        description=lambda: tr("Puts Mr-One's original panda firmware back (without the brake pause). Only with the car off. " +
+                               "The device restarts."),
+        action_item=NoElideButtonAction(tr("RESTORE"), enabled=True),
+        callback=lambda: self._ask_flash("mrone"))
       self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp, self._curve_offset,
-                           self._relaxed_accel, self._brake_pause_long, self._turn_signal_control, self._turn_signal_test]
+                           self._relaxed_accel, self._brake_pause_long, self._turn_signal_control, self._turn_signal_test,
+                           LineSeparatorSP(40), self._fw_install, self._fw_restore]
 
     items = [
       self._mads_toggle,
@@ -221,6 +242,22 @@ class SteeringLayout(Widget):
       *self._curve_items,
     ]
     return items
+
+  def _ask_flash(self, which: str):
+    """Install / restore a bundled panda firmware: only with the car off; the request is acted on by pandad after the restart."""
+    if ui_state.started:
+      gui_app.push_widget(alert_dialog(tr("Turn the car off first: the panda cannot be updated while driving.")))
+      return
+    from openpilot.sunnypilot.c3xl import panda_gate
+
+    def go(result):
+      if result == DialogResult.CONFIRM:
+        panda_gate.request_flash(which)
+        ui_state.params.put_bool("DoReboot", True, block=True)
+
+    msg = tr("Install the brake-pause panda firmware? The device restarts and updates the panda. Keep it powered until it is back.") \
+      if which == "brake" else tr("Restore the original panda firmware? The device restarts and updates the panda. Keep it powered until it is back.")
+    gui_app.push_widget(ConfirmDialog(msg, tr("Restart and update"), callback=go))
 
   def _set_current_panel(self, panel: PanelType):
     self._current_panel = panel

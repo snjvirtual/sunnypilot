@@ -42,6 +42,9 @@ def flash_panda(panda_serial: str):
   panda_signature = b"" if panda.bootstub else panda.get_signature()
   cloudlog.warning(f"Panda {panda_serial} connected, version: {panda_version}, signature {panda_signature.hex()[:16]}, expected {fw_signature.hex()[:16]}")
 
+  if panda_gate.IS_C3XL and not panda.bootstub and panda_gate.flash_requested(panda):
+    panda_signature = panda.get_signature()  # snjvirtual C3XL: Settings asked for one of the bundled Mr-One builds: flashed, now check it
+
   if panda.bootstub or panda_signature != fw_signature:
     # snjvirtual C3XL: the panda keeps its firmware until the board is known to run upstream's (panda_gate)
     try:

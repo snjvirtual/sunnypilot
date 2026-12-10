@@ -36,6 +36,7 @@ from openpilot.sunnypilot.c3xl import IS_C3XL
 
 C3XL_DIR = Path(os.environ.get("C3XL_DIR", "/data/c3xl"))
 ALLOW_FILE = C3XL_DIR / "allow_panda_flash"
+REQUEST_FILE = C3XL_DIR / "panda_flash_request"  # 'brake' or 'mrone': written by Settings, acted on by pandad at its next start
 EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
 STATUS_FILE = EXTRA / "C3XLPanda.json"
 MRONE_FIRMWARE = Path(__file__).resolve().parent / "firmware" / "panda_h7_mrone.bin.signed"
@@ -133,6 +134,50 @@ def status() -> None:
       print(f"panda: type {p.get_type().hex()}, version {p.get_version()}, signature {p.get_signature().hex()[:16]}")
   except Exception as e:  # pandad may be holding the panda
     print(f"panda not read: {type(e).__name__}: {e}")
+
+
+def request_flash(which: str) -> None:
+  """Settings button: flash Mr-One's firmware ('mrone') or his with the brake pause ('brake') when pandad next starts (a reboot)."""
+  if which not in ("brake", "mrone"):
+    raise ValueError(which)
+  C3XL_DIR.mkdir(parents=True, exist_ok=True)
+  REQUEST_FILE.write_text(which)
+
+
+def flash_request() -> str | None:
+  try:
+    which = REQUEST_FILE.read_text().strip()
+  except OSError:
+    return None
+  return which if which in ("brake", "mrone") else None
+
+
+def flash_requested(panda) -> bool:
+  """Called by pandad with the panda open, before anything uses it. Flashes the requested bundled firmware (the request is removed
+  first, so a failure cannot repeat at every boot). True when it flashed."""
+  which = flash_request()
+  if which is None:
+    return False
+  REQUEST_FILE.unlink(missing_ok=True)
+  path, state = (BRAKE_FIRMWARE, "brake_flashed") if which == "brake" else (MRONE_FIRMWARE, "rolled_back")
+  write_status("flashing_" + which)
+  try:
+    panda.flash(code=path.read_bytes())
+  except Exception as e:
+    write_status("flash_failed", error=f"{type(e).__name__}: {e}", wanted=which)
+    raise
+  write_status(state, note=f"{which} firmware flashed from Settings")
+  return True
+
+
+def current_firmware() -> str:
+  """For Settings: 'brake', 'mrone' or 'unknown', from what pandad last found or flashed."""
+  state = read_status().get("state", "")
+  if state in ("mrone_brake_firmware", "brake_flashed"):
+    return "brake"
+  if state in ("mrone_firmware", "rolled_back"):
+    return "mrone"
+  return "unknown"
 
 
 def flash_bundled(path: Path, state: str, note: str) -> None:
