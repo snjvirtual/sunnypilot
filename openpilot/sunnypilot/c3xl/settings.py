@@ -146,6 +146,19 @@ def offset_curve_speed(speed: float, offset_kph: float) -> float:
   return speed + min(offset_kph / 3.6, MAP_CURVE_OFFSET_MAX_SHARE * speed)
 
 
+# Relaxed personality accel boost (Settings > Steering): 0 off (Mr-One's Relaxed: none), 1 the Standard boost, 2 the Aggressive boost.
+RELAXED_ACCEL_LEVEL_CHOICES = (0.0, 1.0, 2.0)
+RELAXED_ACCEL_LEVEL_DEFAULT = 0.0
+
+
+def relaxed_accel_level() -> float:
+  return _read_number("RelaxedAccelLevel", RELAXED_ACCEL_LEVEL_DEFAULT, RELAXED_ACCEL_LEVEL_CHOICES)
+
+
+def set_relaxed_accel_level(value: float) -> None:
+  _write_number("RelaxedAccelLevel", value, RELAXED_ACCEL_LEVEL_CHOICES)
+
+
 def nnlc_speed_blend_enabled() -> bool:
   """Settings > Steering > Blend NNLC with Torque by Speed. On unless switched off (a file marks it off)."""
   return not (EXTRA / "NnlcSpeedBlendOff").exists()

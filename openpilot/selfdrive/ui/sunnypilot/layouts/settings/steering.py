@@ -163,7 +163,20 @@ class SteeringLayout(Widget):
         callback=lambda index: c3xl_settings.set_map_curve_offset_kph(offset_choices[index]),
         inline=False,
       )
-      self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp, self._curve_offset]
+      relaxed_choices = c3xl_settings.RELAXED_ACCEL_LEVEL_CHOICES
+      self._relaxed_accel = multiple_button_item_sp(
+        title=lambda: tr("Relaxed Acceleration"),
+        description=lambda: tr("Relaxed personality adds no acceleration of its own, so on a route it can stay below the set speed after a " +
+                               "curve or ramp. Off: as before. Standard: the acceleration Standard uses. Aggressive: the acceleration " +
+                               "Aggressive uses. Applies to the next drive."),
+        buttons=["Off", "Standard", "Aggressive"],
+        selected_index=c3xl_settings.choice_index(relaxed_choices, c3xl_settings.relaxed_accel_level()),
+        button_width=170,
+        callback=lambda index: c3xl_settings.set_relaxed_accel_level(relaxed_choices[index]),
+        inline=False,
+      )
+      self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp, self._curve_offset,
+                           self._relaxed_accel]
 
     items = [
       self._mads_toggle,
