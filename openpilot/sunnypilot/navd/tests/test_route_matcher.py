@@ -338,3 +338,18 @@ def test_spiral_ramps_get_a_gentler_curve_speed():
   targets = model.curve_targets(ramp.start - 100, horizon=600)
   ramp_curve = [v for d, v in targets if 100 < d < 100 + (ramp.end - ramp.start)]
   assert min(ramp_curve) <= math.sqrt(rm.RAMP_A_LAT * 150) + 0.5  # 150 m radius at 1.6 m/s^2 instead of 2.0
+
+
+def test_the_ramp_share_of_the_curve_limit_is_a_setting():
+  model = rm.RouteModel.from_legs(motorway_with_exit())
+  ramp = model.steps[1]
+
+  def ramp_min(**kwargs):
+    targets = model.curve_targets(ramp.start - 100, horizon=600, **kwargs)
+    return min(v for d, v in targets if 100 < d < 100 + (ramp.end - ramp.start))
+
+  gentle = ramp_min()  # defaults: 2.0 and 0.8, as before
+  same = ramp_min(ramp_factor=1.0)
+  assert same > gentle and abs(same / gentle - (1.0 / 0.8) ** 0.5) < 0.02
+  faster = ramp_min(a_lat=2.8, ramp_factor=0.9)  # the new default settings
+  assert faster > gentle and abs(faster / gentle - (2.8 * 0.9 / 1.6) ** 0.5) < 0.02

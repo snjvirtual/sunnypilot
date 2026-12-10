@@ -71,6 +71,77 @@ def set_nav_map_source(name: str) -> None:
   (EXTRA / "NavMapSource").write_text(name)
 
 
+# Curve speed (Settings > Steering): how fast the car may take curves and exit ramps. Plain-number files, read by plannerd and navd.
+CURVE_LAT_ACCEL_CHOICES = (2.0, 2.4, 2.8, 3.2, 3.6)  # m/s^2 sideways; 2.0 was the fixed value before, upstream's own curve limit is 2.8
+CURVE_LAT_ACCEL_DEFAULT = 2.8
+CURVE_SLOW_IN_CHOICES = (0.0, 1.0, 2.0, 3.0, 4.0)  # s: how far below the curve speed the planner aims while it slows for a curve
+CURVE_SLOW_IN_DEFAULT = 2.0  # was 4.0
+CURVE_RAMP_FACTOR_CHOICES = (0.8, 0.9, 1.0)  # route exit/entry ramps: their share of the curve limit
+CURVE_RAMP_FACTOR_DEFAULT = 0.9  # was 0.8
+
+
+def _read_number(name: str, default: float, choices: tuple[float, ...]) -> float:
+  """A number from a file, kept inside the range of the choices; the default when the file is missing or not a number."""
+  try:
+    value = float((EXTRA / name).read_text().strip())
+  except (OSError, ValueError):
+    return default
+  if value != value:  # nan
+    return default
+  return min(max(value, min(choices)), max(choices))
+
+
+def _write_number(name: str, value: float, choices: tuple[float, ...]) -> None:
+  if not min(choices) <= value <= max(choices):
+    return
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  tmp = EXTRA / (name + ".tmp")
+  tmp.write_text(repr(float(value)))
+  os.replace(tmp, EXTRA / name)
+
+
+def curve_lat_accel_cap() -> float:
+  return _read_number("CurveLatAccelCap", CURVE_LAT_ACCEL_DEFAULT, CURVE_LAT_ACCEL_CHOICES)
+
+
+def set_curve_lat_accel_cap(value: float) -> None:
+  _write_number("CurveLatAccelCap", value, CURVE_LAT_ACCEL_CHOICES)
+
+
+def curve_slow_in_s() -> float:
+  return _read_number("CurveSlowInTime", CURVE_SLOW_IN_DEFAULT, CURVE_SLOW_IN_CHOICES)
+
+
+def set_curve_slow_in_s(value: float) -> None:
+  _write_number("CurveSlowInTime", value, CURVE_SLOW_IN_CHOICES)
+
+
+def curve_ramp_factor() -> float:
+  return _read_number("CurveRampFactor", CURVE_RAMP_FACTOR_DEFAULT, CURVE_RAMP_FACTOR_CHOICES)
+
+
+def set_curve_ramp_factor(value: float) -> None:
+  _write_number("CurveRampFactor", value, CURVE_RAMP_FACTOR_CHOICES)
+
+
+def nnlc_speed_blend_enabled() -> bool:
+  """Settings > Steering > Blend NNLC with Torque by Speed. On unless switched off (a file marks it off)."""
+  return not (EXTRA / "NnlcSpeedBlendOff").exists()
+
+
+def set_nnlc_speed_blend_enabled(on: bool) -> None:
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  if on:
+    (EXTRA / "NnlcSpeedBlendOff").unlink(missing_ok=True)
+  else:
+    (EXTRA / "NnlcSpeedBlendOff").touch()
+
+
+def choice_index(choices: tuple[float, ...], value: float) -> int:
+  """The button of the choice nearest to a value (the menu's selected button)."""
+  return min(range(len(choices)), key=lambda i: abs(choices[i] - value))
+
+
 def camera_stream_target(mode: int, current, v_ego: float, op_long: bool, available: list, wide, narrow,
                          wide_max_speed: float, narrow_min_speed: float):
   """Mr-One's road-camera view choice: Wide / Standard fixed, Auto = upstream's speed-based switch."""

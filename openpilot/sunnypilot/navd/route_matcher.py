@@ -63,7 +63,7 @@ RAMP_ENTRY_V = 70 * KPH  # at the start of an exit ramp, unless its own limit is
 RAMP_TYPES = ("off ramp",)
 LIMIT_FILL_MAX = 3000.0  # m: how far past an exit ramp to look for the limit of the road it leads to
 RAMP_STEP_TYPES = ("off ramp", "on ramp")  # spiral ramps: a gentler curve speed
-RAMP_A_LAT = 1.6  # m/s^2
+RAMP_A_LAT = 1.6  # m/s^2: with the default curve limit (CURVE_A_LAT) a ramp takes 0.8 of it; Settings > Steering > Ramp Speed sets the share
 END_OF_ROAD_V = 20 * KPH  # a T-junction or dead end on the route: down to this (the planner's floor); a full stop is the model's
 SIGHT_MAX = 150.0  # m: a junction this far along a straight approach is in view
 SIGHT_TURN_DEG = 30.0  # the road turning this much before a junction hides it
@@ -400,8 +400,10 @@ class RouteModel:
         return float(at - samples[k + 1])
     return float(at - samples[0])
 
-  def curve_targets(self, s: float, horizon: float = 2000.0, a_lat: float = CURVE_A_LAT) -> list[tuple[float, float]]:
-    """(metres ahead, speed m/s) the route's curves allow, and the entry of each exit ramp: the low points only, nearest first."""
+  def curve_targets(self, s: float, horizon: float = 2000.0, a_lat: float = CURVE_A_LAT,
+                    ramp_factor: float = RAMP_A_LAT / CURVE_A_LAT) -> list[tuple[float, float]]:
+    """(metres ahead, speed m/s) the route's curves allow, and the entry of each exit ramp: the low points only, nearest first.
+    a_lat: the sideways acceleration curves may use; spiral ramps use ramp_factor of it."""
     end = min(self.length, s + horizon)
     if end - s < 3 * CURVE_STEP:
       return []
@@ -420,7 +422,7 @@ class RouteModel:
       for step in self.steps:
         if step.maneuver_type in RAMP_STEP_TYPES:
           on_ramp |= (at >= step.start) & (at <= step.end)
-      v = np.sqrt(np.where(on_ramp, a_lat * RAMP_A_LAT / CURVE_A_LAT, a_lat) / np.maximum(curvature, 1e-6))  # ramps: 0.8x
+      v = np.sqrt(np.where(on_ramp, a_lat * ramp_factor, a_lat) / np.maximum(curvature, 1e-6))
       v = np.maximum(v, CURVE_MIN_V)
       for k in range(len(v)):
         if v[k] >= CURVE_MAX_V or at[k] < s:

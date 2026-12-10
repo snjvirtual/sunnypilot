@@ -4,17 +4,22 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import os
 from opendbc.car.structs import car
 from enum import IntEnum
 
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.system.ui.lib.multilang import tr
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, simple_button_item_sp, option_item_sp, LineSeparatorSP
+from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, simple_button_item_sp, option_item_sp, multiple_button_item_sp, \
+  LineSeparatorSP
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.lane_change_settings import LaneChangeSettingsLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.torque_settings import TorqueSettingsLayout
+
+C3XL = os.environ.get("C3XL") == "1"
 
 
 class PanelType(IntEnum):
@@ -97,6 +102,56 @@ class SteeringLayout(Widget):
       description=""
     )
 
+    # snjvirtual C3XL: how fast the car takes curves and exit ramps (plain files in /data/params_extra, read by plannerd and navd)
+    self._curve_items = []
+    self._nnlc_blend = None
+    if C3XL:
+      self._nnlc_blend = toggle_item_sp(
+        title=lambda: tr("Blend NNLC with Torque by Speed"),
+        description=lambda: tr("NNLC steers well in sharp turns and spiral ramps but poorly at very low speed. With this on, the car " +
+                               "steers with Torque control up to 20 km/h, with NNLC from 30 km/h, and smoothly mixes the two in between. " +
+                               "Off: NNLC at every speed. Only used while NNLC is on."),
+        initial_state=c3xl_settings.nnlc_speed_blend_enabled(),
+        callback=c3xl_settings.set_nnlc_speed_blend_enabled,
+      )
+      cap_choices = c3xl_settings.CURVE_LAT_ACCEL_CHOICES
+      self._curve_cap = multiple_button_item_sp(
+        title=lambda: tr("Curve Speed"),
+        description=lambda: tr("How much sideways acceleration (m/s²) the car may use in curves before it slows down. Higher is faster in " +
+                               "curves and on spiral ramps. 2.0 was the old fixed limit; 2.8 is the default. The car still lowers it " +
+                               "by itself after a curve it took badly (over- or understeer, steering at its limit, or you steering), " +
+                               "and gives it back slowly."),
+        buttons=[f"{value:.1f}" for value in cap_choices],
+        selected_index=c3xl_settings.choice_index(cap_choices, c3xl_settings.curve_lat_accel_cap()),
+        button_width=150,
+        callback=lambda index: c3xl_settings.set_curve_lat_accel_cap(cap_choices[index]),
+        inline=False,
+      )
+      slow_choices = c3xl_settings.CURVE_SLOW_IN_CHOICES
+      self._curve_slow_in = multiple_button_item_sp(
+        title=lambda: tr("Curve Slow-In"),
+        description=lambda: tr("While slowing for a curve the car aims this many seconds of braking below the curve speed. 0 s: aim " +
+                               "at the curve speed itself (the car slows least). 4 s was the old value; 2 s is the default. Lower is " +
+                               "less slowing before and in curves."),
+        buttons=[f"{value:.0f} s" for value in slow_choices],
+        selected_index=c3xl_settings.choice_index(slow_choices, c3xl_settings.curve_slow_in_s()),
+        button_width=150,
+        callback=lambda index: c3xl_settings.set_curve_slow_in_s(slow_choices[index]),
+        inline=False,
+      )
+      ramp_choices = c3xl_settings.CURVE_RAMP_FACTOR_CHOICES
+      self._curve_ramp = multiple_button_item_sp(
+        title=lambda: tr("Ramp Speed"),
+        description=lambda: tr("With a navigation route, spiral exit and entry ramps use this share of the Curve Speed limit. " +
+                               "100%: ramps like any curve. 80% was the old share; 90% is the default."),
+        buttons=[f"{value * 100:.0f}%" for value in ramp_choices],
+        selected_index=c3xl_settings.choice_index(ramp_choices, c3xl_settings.curve_ramp_factor()),
+        button_width=170,
+        callback=lambda index: c3xl_settings.set_curve_ramp_factor(ramp_choices[index]),
+        inline=False,
+      )
+      self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp]
+
     items = [
       self._mads_toggle,
       self._mads_settings_button,
@@ -111,6 +166,8 @@ class SteeringLayout(Widget):
       self._torque_customization_button,
       LineSeparatorSP(40),
       self._nnlc_toggle,
+      *([self._nnlc_blend] if self._nnlc_blend is not None else []),
+      *self._curve_items,
     ]
     return items
 
@@ -143,6 +200,8 @@ class SteeringLayout(Widget):
     self._nnlc_toggle.action_item.set_enabled(ui_state.is_offroad() and torque_allowed and not enforce_torque_enabled and not jerk_aware_enabled)
     self._torque_control_toggle.action_item.set_enabled(ui_state.is_offroad() and torque_allowed and not nnlc_enabled)
     self._torque_customization_button.action_item.set_enabled(self._torque_control_toggle.action_item.get_state())
+    if self._nnlc_blend is not None:
+      self._nnlc_blend.set_visible(nnlc_enabled)
 
   def _render(self, rect):
     if self._current_panel == PanelType.LANE_CHANGE:

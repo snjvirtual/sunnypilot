@@ -1,3 +1,16 @@
+snjvirtual C3XL update (2026-12-10, nav-swipe curve speed + NNLC blend)
+========================
+* Fixed: the car slowed too much in spiral ramps and in long gentle curves with a route on (about 40 km/h where 60-70 is fine, 100 where 115 is fine). Smart Cruise Control's vision curves capped the sideways acceleration at 2.0 m/s^2 and subtracted a fixed 4 seconds of the model's predicted change
+* Settings > Steering (C3XL) now has three curve-speed settings, all taking effect within a few seconds, no restart
+  * Curve Speed: the most sideways acceleration to plan for, 2.0 / 2.4 / 2.8 / 3.2 / 3.6 m/s^2 (default 2.8, was a fixed 2.0)
+  * Curve Slow-In: how many seconds of the model's predicted change are subtracted, 0 / 1 / 2 / 3 / 4 s (default 2, was a fixed 4)
+  * Ramp Speed: ramps use this share of the curve speed, 80 / 90 / 100% (default 90%, was 80%)
+  * The learned curve speed is now kept as "how far below your Curve Speed", so raising the setting takes effect at once instead of waiting for the car to relearn it (an old CurveLatAccel.json is read as before)
+  * mapd's own curve speed on a route and any speed-limit cap are not changed by these settings
+* Neural Network Lateral Control now blends with the normal torque controller by speed: torque only below 20 km/h, full NNLC from 30 km/h, a smooth mix between (never changing faster than 2 per second). Both keep running, so there is no jump. Settings > Steering > "Blend NNLC with Torque by Speed" (on by default, shown when NNLC is on)
+* Not changed: starting long together with lateral, and resuming long by itself after the brake is released. The panda only allows long to start again after a Set or Resume button press, so this cannot be done in the car software alone
+* Not yet tested on the road
+
 snjvirtual C3XL update (2026-12-08, nav-swipe fix)
 ========================
 * Fixed: the display stuck on the sunnypilot logo with the driving screen flickering in between. The onscreen app read a radar field

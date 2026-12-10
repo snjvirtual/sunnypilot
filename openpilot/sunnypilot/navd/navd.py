@@ -413,12 +413,19 @@ class RouteEngineSP(RouteEngine):
         self.clear_route()
 
   def curve_a_lat(self) -> float:
-    """snjvirtual C3XL: the curve speed limit plannerd has learned for this car (curve_learning.py), read every 30 s."""
+    """snjvirtual C3XL: the curve speed limit (Settings > Steering, less what plannerd has learned for this car: curve_learning.py)
+    and the ramps' share of it, read every 30 s."""
     now = time.monotonic()
     if now - getattr(self, '_a_lat_read', -1e9) > 30.0:
+      from openpilot.sunnypilot.c3xl import settings as c3xl_settings
       from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.curve_learning import load_a_lat
       self._a_lat, self._a_lat_read = load_a_lat(), now
+      self._ramp_factor = c3xl_settings.curve_ramp_factor()
     return self._a_lat
+
+  def curve_ramp_factor(self) -> float:
+    self.curve_a_lat()
+    return self._ramp_factor
 
   def send_route_sp(self) -> None:
     """snjvirtual C3XL: navRouteSP: the matched position and what the route says lies ahead."""
@@ -441,7 +448,7 @@ class RouteEngineSP(RouteEngine):
       if match.on_route:
         out.speedLimit = model.limit_at(match.progress)
         out.speedLimitAhead, out.speedLimitAheadDistance = model.next_limit(match.progress)
-        targets = model.curve_targets(match.progress, a_lat=self.curve_a_lat())
+        targets = model.curve_targets(match.progress, a_lat=self.curve_a_lat(), ramp_factor=self.curve_ramp_factor())
         out.curveDistances = [d for d, _ in targets]
         out.curveSpeeds = [v for _, v in targets]
       none = NONE_DISTANCE

@@ -6,6 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.nnlc import NeuralNetworkLateralControl
+from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.speed_blend import NnlcSpeedBlend
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_override import LatControlTorqueExtOverride
 
 
@@ -13,6 +14,7 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
   def __init__(self, lac_torque, CP, CP_SP, CI):
     NeuralNetworkLateralControl.__init__(self, lac_torque, CP, CP_SP, CI)
     LatControlTorqueExtOverride.__init__(self, CP)
+    self.speed_blend = NnlcSpeedBlend(lac_torque.dt)  # snjvirtual C3XL: torque at very low speed, NNLC above, smoothly between
 
   def update(self, CS, VM, pid, params, ff, pid_log, setpoint, measurement, calibrated_pose, roll_compensation,
              desired_lateral_accel, actual_lateral_accel, lateral_accel_deadzone, gravity_adjusted_lateral_accel,
@@ -31,8 +33,18 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
     self._steer_limited_by_safety = steer_limited_by_safety
     self._output_torque = output_torque
 
+    torque_error = self._pid_log.error
+
     self.update_calculations(CS, VM, desired_lateral_accel)
     self.update_jerk_aware_torque_control(CS, roll_compensation, gravity_adjusted_lateral_accel)
+    torque_output = self._output_torque  # what torque control (or its jerk-aware version) asked for
     self.update_neural_network_feedforward(CS, params, calibrated_pose)
+
+    if self.nnlc_active:
+      weight = self.speed_blend.update(CS.vEgo)
+      if weight < 1.0:
+        self._output_torque = NnlcSpeedBlend.mix(self._output_torque, torque_output, weight)
+        if weight < 0.5:
+          self._pid_log.error = torque_error  # the log shows the controller that mostly steers
 
     return self._pid_log, self._output_torque

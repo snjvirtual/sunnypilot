@@ -45,6 +45,7 @@ class NeuralNetworkLateralControl(LatControlTorqueJerkAware):
     # Past value is computed using previous desired lat accel and observed roll
     self.model = NNTorqueModel(model_path) if self.has_nn_model else None
 
+    self.nnlc_active = False
     self.pitch = FirstOrderFilter(0.0, 0.5, 0.01)
     self.pitch_last = 0.0
 
@@ -88,6 +89,7 @@ class NeuralNetworkLateralControl(LatControlTorqueJerkAware):
                                              FRICTION_THRESHOLD, self.torque_params)
 
   def update_neural_network_feedforward(self, CS, params, calibrated_pose) -> None:
+    self.nnlc_active = False  # snjvirtual C3XL: set once this frame's NNLC output is computed (the speed blend mixes it with torque)
     if not self._nnlc_enabled or self.model is None or self.model_v2 is None:
       return
 
@@ -158,3 +160,4 @@ class NeuralNetworkLateralControl(LatControlTorqueJerkAware):
       self._pid_log.error += get_friction(friction_input, self._lateral_accel_deadzone, FRICTION_THRESHOLD, self.torque_params)
 
     self.update_output_torque(CS)
+    self.nnlc_active = True

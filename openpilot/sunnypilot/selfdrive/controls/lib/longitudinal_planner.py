@@ -4,12 +4,14 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import time
 
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.curve_learning import CurveLearner
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
@@ -19,6 +21,7 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
+CURVE_SETTINGS_REFRESH_S = 5.0
 
 
 class NoCurveSpeed:
@@ -45,6 +48,7 @@ class LongitudinalPlannerSP:
 
     self.output_v_target = 0.
     self.output_a_target = 0.
+    self._slow_in, self._slow_in_read = c3xl_settings.curve_slow_in_s(), time.monotonic()
     self.curve_learner = CurveLearner()  # snjvirtual C3XL: the curve speed this car's steering holds (curve_learning.py)
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
@@ -99,8 +103,16 @@ class LongitudinalPlannerSP:
       self.curve_learner.update(sm.logMonoTime['modelV2'] * 1e-9, bool(cc.latActive), v, float(ctrl.desiredCurvature) * v * v, measured,
                                 saturated, bool(cs.steeringPressed))
     except Exception:
-      return
+      pass
     self.scc.vision.a_lat_max = self.curve_learner.a_lat
+    self.scc.vision.slow_in_s = self._curve_slow_in()
+
+  def _curve_slow_in(self) -> float:
+    """Settings > Steering > Curve Slow-In (s), read again every few seconds."""
+    now = time.monotonic()
+    if now - self._slow_in_read >= CURVE_SETTINGS_REFRESH_S:
+      self._slow_in, self._slow_in_read = c3xl_settings.curve_slow_in_s(), now
+    return self._slow_in
 
   def update(self, sm: messaging.SubMaster) -> None:
     self._update_curve_speed()
