@@ -28,6 +28,7 @@ from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings  # snjvirtual C3XL
+from openpilot.sunnypilot.c3xl.long_pause import mismatch_count
 from openpilot.sunnypilot import get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.controller import IntelligentCruiseButtonManagement
@@ -583,13 +584,12 @@ class SelfdriveD:
     # we want to disengage openpilot. However the status from the panda goes through
     # another socket other than the CAN messages and one can arrive earlier than the other.
     # Therefore we allow a mismatch for two samples, then we trigger the disengagement.
-    if not self.enabled:
-      self.mismatch_counter = 0
-
     # All pandas not in silent mode must have controlsAllowed when openpilot is enabled
-    if self.enabled and any(not ps.controlsAllowed for ps in self.sm['pandaStates']
-           if ps.safetyModel not in IGNORED_SAFETY_MODES):
-      self.mismatch_counter += 1
+    # (snjvirtual C3XL: except while a brake press pauses long control: the panda takes control away on purpose then)
+    self.mismatch_counter = mismatch_count(self.mismatch_counter, self.enabled,
+                                           any(not ps.controlsAllowed for ps in self.sm['pandaStates']
+                                               if ps.safetyModel not in IGNORED_SAFETY_MODES),
+                                           self.brake_pause_long and CS.brakePressed)
 
     return CS
 

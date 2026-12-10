@@ -29,6 +29,15 @@ class BrakeResume:
     return bool(enabled and not brake and not gas and not should_stop and not cruise_enabled and now < self._until)
 
 
+def mismatch_count(counter: int, enabled: bool, panda_not_allowed: bool, brake_paused: bool) -> int:
+  """selfdrived's count of frames where openpilot is enabled but a panda does not allow control. A brake pause of long is such a state
+  on purpose (the panda takes control away at the press and gives it back at the release), so it is not counted and clears the count;
+  the count restarts at the release, so a panda that does not give control back still ends in the mismatch event after 2 s."""
+  if not enabled or brake_paused:
+    return 0
+  return counter + 1 if panda_not_allowed else counter
+
+
 def turn_signals(model_left: bool, model_right: bool, test_side: str | None, standstill: bool, enabled: bool) -> tuple[bool, bool]:
   """(left, right) requests for the car's turn signal. The test only when stopped and not engaged; the openpilot lane change request
   only when Settings allows it."""

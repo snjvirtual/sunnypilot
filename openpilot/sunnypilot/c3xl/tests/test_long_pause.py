@@ -83,3 +83,29 @@ def test_brake_pause_is_on_unless_switched_off_and_the_lane_signal_is_off_unless
   assert c3xl_settings.turn_signal_control_enabled()
   c3xl_settings.set_turn_signal_control_enabled(False)
   assert not c3xl_settings.turn_signal_control_enabled()
+
+
+def test_a_brake_pause_is_not_a_controls_mismatch():
+  from openpilot.sunnypilot.c3xl.long_pause import mismatch_count
+  n = 0
+  for _ in range(500):  # 5 s of braking: the panda has control off on purpose
+    n = mismatch_count(n, True, True, True)
+  assert n == 0
+  for _ in range(10):  # the release: the panda gives control back within a few frames
+    n = mismatch_count(n, True, True, False)
+  assert n == 10
+
+
+def test_a_panda_that_does_not_give_control_back_still_ends_in_the_mismatch():
+  from openpilot.sunnypilot.c3xl.long_pause import mismatch_count
+  n = 0
+  for _ in range(200):
+    n = mismatch_count(n, True, True, False)
+  assert n >= 200  # selfdrived raises controlsMismatch at 200
+
+
+def test_the_mismatch_count_is_as_before_otherwise():
+  from openpilot.sunnypilot.c3xl.long_pause import mismatch_count
+  assert mismatch_count(5, False, True, False) == 0  # disengaged: cleared
+  assert mismatch_count(5, True, False, False) == 5  # agreeing again: kept (as upstream)
+  assert mismatch_count(5, True, True, False) == 6
