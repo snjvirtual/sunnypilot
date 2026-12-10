@@ -309,7 +309,7 @@ class SelfdriveD:
       if self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and self.brake_pause_long and \
          self.resume_watch.update(time.monotonic(), self.enabled, CS.brakePressed, CS.gasPressed, CS.cruiseState.enabled, CS.standstill):
         self.events.add(EventName.pedalPressed)  # the cruise did not come back after the brake pause: long control ends (chime)
-      if brake_pause and CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill):
+      if brake_pause and CS.brakePressed:  # every frame while braking, also stopped: the car's cruise state follows our ACC message
         self.events.add(EventName.gasPressedOverride)  # the brake pause of long: an override (this event has no alert), not a disengage
 
       # Audible alert when stock cruise was already on at startup, since openpilot will cancel it
