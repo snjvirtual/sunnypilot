@@ -107,10 +107,24 @@ class TestHyundaiCanfdPauseBlinker(unittest.TestCase):
     self._rx(self._brake(False))
     self.assertFalse(self.safety.get_controls_allowed())
 
+  def _blinker_buses(self):
+    return [b for b in TX_BUSES if self._tx(self._blinker(BLINK_LEFT, b))]
+
+  def test_turn_signal_goes_out_on_the_car_bus_only(self):
+    """The car bus (ECAN) is 0 for LFA steering (the Sportage) and 1 for LKA steering; the camera bus 2 is never allowed."""
+    self.safety.set_controls_allowed(1)
+    self.assertEqual(self._blinker_buses(), [0])
+    self.set_mode(HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ALT_BUTTONS)
+    self.safety.set_controls_allowed(1)
+    self.assertEqual(self._blinker_buses(), [0])  # the Sportage's mode
+    self.set_mode(HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CANFD_LKA_STEER_MSG)
+    self.safety.set_controls_allowed(1)
+    self.assertEqual(self._blinker_buses(), [1])
+
   def test_turn_signal_values_only_while_controlled_or_stopped(self):
     self._engaged_and_moving()
-    allowed = [b for b in TX_BUSES if self._tx(self._blinker(BLINK_LEFT, b))]
-    self.assertTrue(allowed, "SPAS2 is not in the CAN-FD transmit list on any bus")
+    allowed = self._blinker_buses()
+    self.assertEqual(allowed, [0])
     for b in allowed:
       self.assertTrue(self._tx(self._blinker(BLINK_RIGHT, b)))
       self.assertTrue(self._tx(self._blinker(BLINK_OFF, b)))

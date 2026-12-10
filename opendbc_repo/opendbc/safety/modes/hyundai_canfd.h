@@ -5,7 +5,6 @@
 
 #define HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(bus) \
   {0x1CF, bus, 8, .check_relay = false},  /* CRUISE_BUTTON */   \
-  {0x16A, bus, 32, .check_relay = false},  /* SPAS2 BLINKER_CONTROL: turn signal request, checked in the tx hook */ \
 
 #define HYUNDAI_CANFD_CRUISE_BUTTON_ALT_TX_MSGS(bus) \
   {0x1AA, bus, 16, .check_relay = false},  /* CRUISE_BUTTONS_ALT */ \
@@ -20,7 +19,9 @@
   {0x110, a_can, 32, .check_relay = (a_can) == 0},  /* LKAS_ALT */  \
   {0x362, a_can, 32, .check_relay = (a_can) == 0},  /* CAM_0x362 */ \
 
+// SPAS2 BLINKER_CONTROL (turn signal request) goes out on the car bus (ECAN: 0 for LFA steering, 1 for LKA steering), checked in the tx hook
 #define HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(e_can)  \
+  {0x16A, e_can, 32, .check_relay = false},  /* SPAS2 BLINKER_CONTROL */ \
   {0x12A, e_can, 16, .check_relay = (e_can) == 0},  /* LFA */            \
   {0x1E0, e_can, 16, .check_relay = (e_can) == 0},  /* LFAHDA_CLUSTER */ \
 
