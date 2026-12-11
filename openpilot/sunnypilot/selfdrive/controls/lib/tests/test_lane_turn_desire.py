@@ -188,12 +188,14 @@ def test_the_route_turn_confirms_a_matching_blinker_up_to_20_mph():
   c.update_lane_turn(False, False, False, True, v)
   assert c.get_turn_direction() == TurnDirection.none  # 15 mph, no route: above the 10 mph setting
   c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 40.0))
-  assert c.get_turn_direction() == TurnDirection.turnRight  # the route turns right in 40 m: a turn
-  c.update_lane_turn(False, False, True, False, v, RouteTurn(TurnDirection.turnRight, 40.0))
+  assert c.get_turn_direction() == TurnDirection.none  # the route turns right in 40 m: too early to steer into it
+  c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 12.0))
+  assert c.get_turn_direction() == TurnDirection.turnRight  # in 12 m: a turn
+  c.update_lane_turn(False, False, True, False, v, RouteTurn(TurnDirection.turnRight, 12.0))
   assert c.get_turn_direction() == TurnDirection.none  # the other blinker: the route doesn't help
   c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 300.0))
   assert c.get_turn_direction() == TurnDirection.none  # still far
-  c.update_lane_turn(False, False, False, True, 25 * CV.MPH_TO_MS, RouteTurn(TurnDirection.turnRight, 40.0))
+  c.update_lane_turn(False, False, False, True, 25 * CV.MPH_TO_MS, RouteTurn(TurnDirection.turnRight, 12.0))
   assert c.get_turn_direction() == TurnDirection.none  # above 20 mph: a lane change, as always
 
 
@@ -281,7 +283,7 @@ def test_the_turn_ends_when_the_gyro_says_the_car_has_turned():
     c.update_lane_turn(False, False, False, True, 4.0, RouteTurn(TurnDirection.turnRight, distance, 90.0), bearing_rate=0.0)
     assert c.get_turn_direction() == TurnDirection.none
   c.update_lane_turn(False, False, False, False, 4.0, None)
-  c.update_lane_turn(False, False, False, True, 4.0, RouteTurn(TurnDirection.turnRight, 30.0, 90.0), bearing_rate=0.0)
+  c.update_lane_turn(False, False, False, True, 4.0, RouteTurn(TurnDirection.turnRight, 10.0, 90.0), bearing_rate=0.0)
   assert c.get_turn_direction() == TurnDirection.turnRight  # a new blinker: a new turn
 
 
@@ -318,5 +320,30 @@ def test_an_assist_requested_blinker_waits_for_the_route_turn_window():
   c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 200.0), False, True)
   assert c.get_turn_direction() == TurnDirection.none
   # close to the turn the signal counts as before
-  c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 40.0), False, True)
+  c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 12.0), False, True)
   assert c.get_turn_direction() == TurnDirection.turnRight
+
+
+def test_the_turn_desire_starts_only_close_to_the_turn_point_and_a_left_turn_later_than_a_right_one():
+  """Dec 11 drive: the model began steering left 26-37 m (3-4 s) before a junction, cut the corner into the oncoming lane."""
+  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import RouteTurn, TurnDirection
+  v = 8.8  # about 32 km/h
+  for distance, left, right in ((48.0, False, False), (30.0, False, False), (18.0, False, True), (13.0, True, True), (12.0, True, True)):
+    c = make_controller()
+    c.update_lane_turn(False, False, True, False, v, RouteTurn(TurnDirection.turnLeft, distance))
+    assert (c.get_turn_direction() == TurnDirection.turnLeft) == left, (distance, "left")
+    c = make_controller()
+    c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, distance))
+    assert (c.get_turn_direction() == TurnDirection.turnRight) == right, (distance, "right")
+  c = make_controller()  # standing, the start is at the junction point
+  c.update_lane_turn(False, False, True, False, 0.0, RouteTurn(TurnDirection.turnLeft, 28.0))
+  assert c.get_turn_direction() == TurnDirection.none
+  c.update_lane_turn(False, False, True, False, 0.0, RouteTurn(TurnDirection.turnLeft, 4.0))
+  assert c.get_turn_direction() == TurnDirection.turnLeft
+
+
+def test_a_blinker_for_another_road_than_the_route_turn_is_not_held_back():
+  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import RouteTurn, TurnDirection
+  c = make_controller()
+  c.update_lane_turn(False, False, True, False, 3.0, RouteTurn(TurnDirection.turnRight, 40.0))  # the route turns right, the blinker is left
+  assert c.get_turn_direction() == TurnDirection.turnLeft

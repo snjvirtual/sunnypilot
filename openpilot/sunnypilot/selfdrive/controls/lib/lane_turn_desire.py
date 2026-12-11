@@ -27,7 +27,13 @@ LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 #     blinker still on: the model stops being told to turn and straightens out; it doesn't restart until the blinker goes off;
 # (4) a blinker that drops out mid-turn (the stalk self-cancelling) is bridged for at most ROUTE_TURN_HOLD_FRAMES while the turn
 #     isn't done and its point isn't passed.
+# (5) the turn desire for the route's own turn starts only close to the turn point, not as soon as the blinker is on at low speed: from
+#     TURN_START (base m, seconds of driving) before it. On the Dec 11 drive the model began steering left 26-37 m (3-4 s) before a
+#     junction, cut the corner into the oncoming lane and the driver had to take over. A left turn starts later than a right one, so
+#     the car drives up to the middle of the junction first. Beyond ROUTE_TURN_WATCH m the route's turn is too far to be the turn meant.
 ROUTE_TURN_AHEAD = 60.0  # m before the turn point
+TURN_START = {TurnDirection.turnLeft: (5.0, 1.0), TurnDirection.turnRight: (6.0, 1.5)}
+ROUTE_TURN_WATCH = 150.0
 ROUTE_TURN_PASSED = 15.0  # m after it
 ROUTE_TURN_HOLD_FRAMES = 40  # 2 s at the model's 20 Hz
 BRANCH_BEHIND, BRANCH_AHEAD = 20.0, 50.0  # m: a road to turn into must be this close
@@ -101,6 +107,14 @@ class LaneTurnController:
     branch = route.branch_left if direction == TurnDirection.turnLeft else route.branch_right
     return branch is None or -BRANCH_BEHIND <= branch <= BRANCH_AHEAD
 
+  @staticmethod
+  def _too_early(route: RouteTurn | None, direction: int, v_ego: float) -> bool:
+    """The route's turn that way is ahead but not yet close enough to start steering into it."""
+    if route is None or route.direction != direction or not route.distance <= ROUTE_TURN_WATCH:
+      return False
+    base, seconds = TURN_START[direction]
+    return route.distance > min(ROUTE_TURN_AHEAD, base + seconds * max(v_ego, 0.0))
+
   def update_lane_turn(self, blindspot_left: bool, blindspot_right: bool, left_blinker: bool, right_blinker: bool, v_ego: float,
                        route: RouteTurn | None = None, bearing_rate: float | None = None,
                        assist_left: bool = False, assist_right: bool = False) -> None:
@@ -116,10 +130,12 @@ class LaneTurnController:
       self.done_direction = TurnDirection.none
     previous = self.turn_direction
     if left_blinker and not right_blinker and v_ego < left_limit and not blindspot_left and \
-       self._road_that_way(route, TurnDirection.turnLeft, route_dir) and self.done_direction != TurnDirection.turnLeft:
+       self._road_that_way(route, TurnDirection.turnLeft, route_dir) and self.done_direction != TurnDirection.turnLeft and \
+       not self._too_early(route, TurnDirection.turnLeft, v_ego):
       self.turn_direction = TurnDirection.turnLeft
     elif right_blinker and not left_blinker and v_ego < right_limit and not blindspot_right and \
-         self._road_that_way(route, TurnDirection.turnRight, route_dir) and self.done_direction != TurnDirection.turnRight:
+         self._road_that_way(route, TurnDirection.turnRight, route_dir) and self.done_direction != TurnDirection.turnRight and \
+         not self._too_early(route, TurnDirection.turnRight, v_ego):
       self.turn_direction = TurnDirection.turnRight
     elif (not left_blinker and not right_blinker and self.route_confirmed and previous == route_dir != TurnDirection.none
           and self.hold_frames < ROUTE_TURN_HOLD_FRAMES):
