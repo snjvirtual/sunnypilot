@@ -1,5 +1,6 @@
 snjvirtual C3XL update (2026-12-10, nav-swipe curve speed + NNLC blend)
 ========================
+* Fixed (important): Turn Signal Assist could never signal a highway exit early: the route message only reported the next exit when it was within 600 m, so the 3 km window never started (Dec 11 drive: the exit distance was never set). The route message now reports the next exit up to 3.5 km ahead. The exit-lane logic still only looks at exits within its own range
 * Fixed (important): the car interface (card) crashed and restarted whenever openpilot asked for the Resume press after a brake pause (and in one case without braking): `CS.cruiseState` does not exist, it is `CS.out.cruiseState`. Both long and steering dropped each time (Dec 11 drive, twice). A test now runs the controller with a Resume request
 * Fixed: the car slowed too much in spiral ramps and in long gentle curves with a route on (about 40 km/h where 60-70 is fine, 100 where 115 is fine). Smart Cruise Control's vision curves capped the sideways acceleration at 2.0 m/s^2 and subtracted a fixed 4 seconds of the model's predicted change
 * Settings > Steering (C3XL) now has three curve-speed settings, all taking effect within a few seconds, no restart

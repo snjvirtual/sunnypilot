@@ -161,6 +161,15 @@ def test_the_route_message_carries_junctions_and_exits(engine):
 
 
 
+def test_the_exit_is_reported_far_ahead_for_the_turn_signal_assist(engine):
+  """Dec 11 drive: exitDistance was never set (only within 600 m): the assist's 3 km window could not start."""
+  e, now = engine, 1000.0
+  for t in range(20):
+    drive_step(e, now + t, 0, 25.0 * t)
+  sp = sent(e, "navRouteSP")[-1].navRouteSP
+  assert sp.exitModifier == "slight right" and 1000 < sp.exitDistance <= 3500
+
+
 def test_the_curve_lists_of_the_route_message_take_numpy_numbers():
   """Dec 10 drive: navRouteSP was never published: a route with a traffic light round a bend gave numpy numbers for the curve targets
   and capnp refuses them (the test stand-in for the message accepted anything): the real struct here."""

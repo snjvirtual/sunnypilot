@@ -42,6 +42,7 @@ from openpilot.sunnypilot.navd.route_matcher import (NONE_DISTANCE, GpsFix, Rout
 from openpilot.sunnypilot.navd.status import write_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, param_with_waypoints, waypoints_from_param
 
+EXIT_REPORT_AHEAD = 3500.0  # m: how far ahead navRouteSP reports the next exit (the Turn Signal Assist signals up to 3 km ahead; it was 600 m)
 REROUTE_ACCURACY_FACTOR = 2.0  # off-route only when the car is further than this many GPS accuracies from the route
 REROUTE_MAX_DISTANCE = 150.0   # ... but never wait for more than this
 PASSED_DISTANCE = 50  # meters; at 130 km/h and 1 Hz the ego is sampled every 36 m
@@ -465,7 +466,7 @@ class RouteEngineSP(RouteEngine):
       out.stopSignDistance = float(model.stop_sign_distance(match.progress)) if match.on_route else none
       turn = model.nearest_turn(match.progress) if match.on_route else None
       out.turnDistance, out.turnModifier, out.turnAngle = (float(turn[0]), str(turn[1]), float(turn[2])) if turn is not None else (none, "", 0.0)
-      exit_ = model.nearest_exit(match.progress) if match.on_route else None
+      exit_ = model.nearest_exit(match.progress, ahead=EXIT_REPORT_AHEAD) if match.on_route else None
       out.exitDistance, out.exitModifier = (float(exit_[0]), str(exit_[1])) if exit_ is not None else (none, "")
       if self.step_idx is not None and self.step_idx + 1 < len(model.steps):
         nxt = model.steps[self.step_idx + 1]
