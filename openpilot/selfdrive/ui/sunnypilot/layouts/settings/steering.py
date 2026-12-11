@@ -188,13 +188,6 @@ class SteeringLayout(Widget):
         initial_state=c3xl_settings.brake_pause_long_enabled(),
         callback=c3xl_settings.set_brake_pause_long_enabled,
       )
-      self._turn_signal_control = toggle_item_sp(
-        title=lambda: tr("Turn Signals from openpilot"),
-        description=lambda: tr("Lets openpilot turn on the car's left or right signal for a lane change, through the same signal code " +
-                               "the car uses. Test it first with the Turn Signal Test below. Off: the car's own signals only."),
-        initial_state=c3xl_settings.turn_signal_control_enabled(),
-        callback=c3xl_settings.set_turn_signal_control_enabled,
-      )
       self._turn_signal_assist = toggle_item_sp(
         title=lambda: tr("Turn Signal Assist"),
         description=lambda: tr("With a navigation route, openpilot turns on the car's turn signal for the route's next junction turn, " +
@@ -230,7 +223,7 @@ class SteeringLayout(Widget):
         action_item=NoElideButtonAction(tr("RESTORE"), enabled=True),
         callback=lambda: self._ask_flash("mrone"))
       self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp, self._curve_offset,
-                           self._relaxed_accel, self._brake_pause_long, self._turn_signal_control, self._turn_signal_assist, self._turn_signal_test,
+                           self._relaxed_accel, self._brake_pause_long, self._turn_signal_assist, self._turn_signal_test,
                            LineSeparatorSP(40), self._fw_install, self._fw_restore]
 
     items = [

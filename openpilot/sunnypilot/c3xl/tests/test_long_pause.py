@@ -43,19 +43,19 @@ def test_reset_forgets_a_pending_resume():
   assert not r.update(0.5, False, False, True, False, False)
 
 
-def test_test_side_only_when_stopped_and_not_engaged(extra, monkeypatch):
-  monkeypatch.setattr(long_pause.c3xl_settings, "turn_signal_control_enabled", lambda: False)
-  assert turn_signals(False, False, "left", True, False) == (True, False)
-  assert turn_signals(False, False, "right", True, False) == (False, True)
-  assert turn_signals(False, False, "left", False, False) == (False, False)  # moving
-  assert turn_signals(False, False, "left", True, True) == (False, False)    # engaged
+def test_test_side_only_when_stopped_and_not_engaged():
+  assert turn_signals("left", True, False) == (True, False)
+  assert turn_signals("right", True, False) == (False, True)
+  assert turn_signals("left", False, False) == (False, False)  # moving
+  assert turn_signals("left", True, True) == (False, False)    # engaged
+  assert turn_signals(None, True, False) == (False, False)
 
 
-def test_lane_change_signal_only_when_settings_allow_it(extra):
-  assert turn_signals(True, False, None, False, True) == (False, False)
-  c3xl_settings.set_turn_signal_control_enabled(True)
-  assert turn_signals(True, False, None, False, True) == (True, False)
-  assert turn_signals(False, True, None, False, True) == (False, True)
+def test_no_signal_follows_the_models_lane_change_any_more():
+  """The car reports our own signal as the driver's: a lane-change-following request kept the lane change, and so the signal, alive
+  for ever after the stalk went off."""
+  import inspect
+  assert list(inspect.signature(turn_signals).parameters) == ["test_side", "standstill", "enabled"]
 
 
 def test_turn_signal_test_request_is_fresh_for_a_few_seconds(extra, monkeypatch):

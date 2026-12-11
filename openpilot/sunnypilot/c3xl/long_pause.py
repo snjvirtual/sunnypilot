@@ -8,8 +8,6 @@
   Signal Test (standstill, not engaged) sends one side for a few seconds.
 No openpilot imports beyond settings: unit-testable on its own.
 """
-from openpilot.sunnypilot.c3xl import settings as c3xl_settings
-
 RESUME_HOLD_S = 3.0  # after the brake is released, ask for a Resume press for this long (while the car's cruise is off)
 RESUME_MAX_S = 30.0  # the hold waits out gas presses (the driver is speeding up), but not longer than this after the release
 GIVE_UP_STANDSTILL_S = 1.5  # stopped, the car's cruise still off after the release: end long control (the car would creep)
@@ -72,11 +70,9 @@ def mismatch_count(counter: int, enabled: bool, panda_not_allowed: bool, brake_p
   return counter + 1 if panda_not_allowed else counter
 
 
-def turn_signals(model_left: bool, model_right: bool, test_side: str | None, standstill: bool, enabled: bool) -> tuple[bool, bool]:
-  """(left, right) requests for the car's turn signal. The test only when stopped and not engaged; the openpilot lane change request
-  only when Settings allows it."""
+def turn_signals(test_side: str | None, standstill: bool, enabled: bool) -> tuple[bool, bool]:
+  """(left, right) for the Turn Signal Test: only when stopped and not engaged. (A request that follows the model's lane change was
+  removed: the car reports our own signal as the driver's, which kept the lane change alive and the signal on for ever.)"""
   if test_side is not None and standstill and not enabled:
     return test_side == "left", test_side == "right"
-  if c3xl_settings.turn_signal_control_enabled():
-    return bool(model_left), bool(model_right)
   return False, False

@@ -133,16 +133,13 @@ class Controls(ControlsExt):
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state
 
-    # Turn signal request: a lane change (only if Settings > Steering allows it) or the Turn Signal Test (stopped, not engaged)
-    lane_change = model_v2.meta.laneChangeState != LaneChangeState.off
-    CC.leftBlinker, CC.rightBlinker = turn_signals(lane_change and model_v2.meta.laneChangeDirection == LaneChangeDirection.left,
-                                                   lane_change and model_v2.meta.laneChangeDirection == LaneChangeDirection.right,
-                                                   c3xl_settings.turn_signal_test(), standstill, CC.enabled)
-    # Turn Signal Assist: the route's next exit / fork / junction turn (only while openpilot controls the car, the panda needs that)
+    # Turn signal request: the Turn Signal Test (stopped, not engaged) or Turn Signal Assist below
+    CC.leftBlinker, CC.rightBlinker = turn_signals(c3xl_settings.turn_signal_test(), standstill, CC.enabled)
+    # Turn Signal Assist: the route's next exit / fork / junction turn (only while openpilot controls the car: long or steering only)
     now = time.monotonic()
     if now - self.signal_assist_read >= 1.0:
       self.signal_assist_on, self.signal_assist_read = c3xl_settings.turn_signal_assist_enabled(), now
-    if self.signal_assist_on and CC.enabled:
+    if self.signal_assist_on and (CC.enabled or CC.latActive):
       route_msg = route_message(self.sm, now)
       assist_left, assist_right = self.signal_assist.update(now, route_turn(self.sm, CS.vEgo, now), bool(route_msg and route_msg.motorway),
                                                             CS.vEgo, CS.leftBlinker, CS.rightBlinker)
