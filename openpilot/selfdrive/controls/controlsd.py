@@ -27,7 +27,7 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 from openpilot.sunnypilot.c3xl import settings as c3xl_settings  # snjvirtual C3XL
 from openpilot.sunnypilot.c3xl.long_pause import BrakeResume, turn_signals
-from openpilot.sunnypilot.c3xl.signal_assist import SignalAssist
+from openpilot.sunnypilot.c3xl.signal_assist import SignalAssist, lane_room
 from openpilot.sunnypilot.navd.route_slot import route_message
 from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import route_turn
 
@@ -88,6 +88,11 @@ class Controls(ControlsExt):
       device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
 
+  def lane_rooms(self) -> tuple[bool | None, bool | None]:
+    """Whether the model sees another lane to the left / right (None: no answer): the Turn Signal Assist only moves over while there is one."""
+    m = self.sm['modelV2']
+    return (lane_room(m.roadEdgeStds, m.laneLineProbs, m.roadEdges, True), lane_room(m.roadEdgeStds, m.laneLineProbs, m.roadEdges, False))
+
   def state_control(self):
     CS = self.sm['carState']
 
@@ -143,7 +148,8 @@ class Controls(ControlsExt):
       route_msg = route_message(self.sm, now)
       assist_left, assist_right = self.signal_assist.update(now, route_turn(self.sm, CS.vEgo, now), bool(route_msg and route_msg.motorway),
                                                             CS.vEgo, CS.leftBlinker, CS.rightBlinker,
-                                                            float(route_msg.speedLimit) if route_msg else 0.0)
+                                                            float(route_msg.speedLimit) if route_msg else 0.0,
+                                                            *self.lane_rooms())
       CC.leftBlinker, CC.rightBlinker = CC.leftBlinker or assist_left, CC.rightBlinker or assist_right
     elif self.signal_assist_on:
       self.signal_assist.update(now, None, False, CS.vEgo, CS.leftBlinker, CS.rightBlinker)  # forgets the maneuver
