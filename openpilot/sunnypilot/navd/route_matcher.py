@@ -448,6 +448,7 @@ class RouteModel:
       v_sight = max(CURVE_MIN_V, math.sqrt(2.0 * SIGHT_DECEL * sight))
       if v_sight < CURVE_MAX_V:
         targets.append((max(0.0, at - sight - s), v_sight))
+    targets = [(float(d), float(v)) for d, v in targets]  # numpy numbers (a light round a bend) are refused by capnp
     targets.sort()
     return targets[:32]
 

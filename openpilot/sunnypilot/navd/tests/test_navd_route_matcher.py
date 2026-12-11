@@ -158,3 +158,45 @@ def test_the_route_message_carries_junctions_and_exits(engine):
   assert sp.exitModifier == "slight right" and 0 < sp.exitDistance < 400  # the exit ramp ahead
   assert sp.branchLeftDistance == 10000.0 and sp.branchRightDistance == 10000.0  # a 20 degree exit ramp is not a side road to turn into
   assert sp.signalDistance == 10000.0 and sp.stopSignDistance == 10000.0  # none on this motorway
+
+
+
+def test_the_curve_lists_of_the_route_message_take_numpy_numbers():
+  """Dec 10 drive: navRouteSP was never published: a route with a traffic light round a bend gave numpy numbers for the curve targets
+  and capnp refuses them (the test stand-in for the message accepted anything): the real struct here."""
+  import numpy as np
+  from openpilot.cereal import custom
+  out = custom.NavRouteSP.new_message()
+  m.set_curve_targets(out, [(np.float64(120.5), np.float64(15.0)), (200.0, np.float32(20.0))])
+  assert list(out.curveDistances) == pytest.approx([120.5, 200.0]) and list(out.curveSpeeds) == pytest.approx([15.0, 20.0])
+
+
+def test_curve_targets_are_plain_floats_also_for_a_light_round_a_bend():
+  from openpilot.sunnypilot.navd import route_matcher as rm
+  from openpilot.sunnypilot.navd.tests.test_route_matcher import corner_then_light
+  model = rm.RouteModel.from_legs(corner_then_light())
+  found = False
+  for s in (0, 100, 300, 500):
+    for d, v in model.curve_targets(s, horizon=2000):
+      found = True
+      assert type(d) is float and type(v) is float
+  assert found
+
+
+def test_the_whole_route_message_fills_with_numpy_numbers_everywhere():
+  """Every number that goes into navRouteSP is a plain number, even when the matcher and the model hand over numpy ones."""
+  import numpy as np
+  from openpilot.cereal import custom
+  from openpilot.sunnypilot.navd import route_matcher as rm
+  from openpilot.sunnypilot.navd.tests.test_route_matcher import corner_then_light
+  model = rm.RouteModel.from_legs(corner_then_light())
+  match = NS(on_route=np.bool_(True), dead_reckoning=np.bool_(False), progress=np.float64(100.0), latitude=np.float64(1.0),
+             longitude=np.float64(2.0), bearing=np.float64(3.0), lateral=np.float32(0.5), off_confidence=np.float64(0.1),
+             motorway=np.bool_(False), tunnel=np.bool_(False))
+  out = NS(navRouteSP=custom.NavRouteSP.new_message(), valid=True)
+  engine = NS(route=object(), route_id=np.uint32(3), match=match, route_model=model, step_idx=0, pm=MagicMock(),
+              curve_a_lat=lambda: 2.0, curve_ramp_factor=lambda: 0.9)
+  with patch.object(m.messaging, "new_message", lambda *a, **k: out):
+    m.RouteEngineSP.send_route_sp(engine)
+  sp = engine.pm.send.call_args.args[1].navRouteSP
+  assert sp.active and sp.onRoute and sp.progress == 100.0 and len(sp.curveDistances) == len(sp.curveSpeeds) > 0

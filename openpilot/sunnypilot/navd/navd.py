@@ -127,6 +127,13 @@ CAR_SERVICES = ('carState', 'deviceMotion')  # snjvirtual C3XL: wheel speed and 
 FRESH_S = 2.0
 
 
+def set_curve_targets(out, targets) -> None:
+  """navRouteSP's curve lists: capnp refuses numpy numbers (the whole message was dropped every second on a route with a light round a
+  bend), so they are plain floats."""
+  out.curveDistances = [float(d) for d, _ in targets]
+  out.curveSpeeds = [float(v) for _, v in targets]
+
+
 class RouteEngineSP(RouteEngine):
   def __init__(self, sm, pm, params=None):
     os.environ.setdefault("MAPBOX_TOKEN", "")  # upstream then makes no comma Api client and uses Mapbox's host
@@ -431,38 +438,38 @@ class RouteEngineSP(RouteEngine):
     """snjvirtual C3XL: navRouteSP: the matched position and what the route says lies ahead."""
     msg = messaging.new_message('navRouteSP', valid=True)
     out = msg.navRouteSP
-    out.routeId = getattr(self, 'route_id', 0)
+    out.routeId = int(getattr(self, 'route_id', 0))
     out.branchLeftDistance = out.branchRightDistance = out.signalDistance = out.stopSignDistance = NONE_DISTANCE
     out.turnDistance = out.exitDistance = NONE_DISTANCE
     match, model = getattr(self, 'match', None), getattr(self, 'route_model', None)
     if match is not None and model is not None and self.route is not None:
       out.active = True
-      out.onRoute = match.on_route
-      out.deadReckoning = match.dead_reckoning
-      out.progress = match.progress
-      out.distanceRemaining = max(0.0, model.length - match.progress)
-      out.latitude, out.longitude, out.bearingDeg = match.latitude, match.longitude, match.bearing
-      out.lateralOffset = match.lateral
-      out.offRouteConfidence = match.off_confidence
-      out.motorway, out.tunnel = match.motorway, match.tunnel
+      out.onRoute = bool(match.on_route)
+      out.deadReckoning = bool(match.dead_reckoning)
+      out.progress = float(match.progress)
+      out.distanceRemaining = float(max(0.0, model.length - match.progress))
+      out.latitude, out.longitude, out.bearingDeg = float(match.latitude), float(match.longitude), float(match.bearing)
+      out.lateralOffset = float(match.lateral)
+      out.offRouteConfidence = float(match.off_confidence)
+      out.motorway, out.tunnel = bool(match.motorway), bool(match.tunnel)
       if match.on_route:
-        out.speedLimit = model.limit_at(match.progress)
-        out.speedLimitAhead, out.speedLimitAheadDistance = model.next_limit(match.progress)
+        out.speedLimit = float(model.limit_at(match.progress))
+        limit_ahead = model.next_limit(match.progress)
+        out.speedLimitAhead, out.speedLimitAheadDistance = float(limit_ahead[0]), float(limit_ahead[1])
         targets = model.curve_targets(match.progress, a_lat=self.curve_a_lat(), ramp_factor=self.curve_ramp_factor())
-        out.curveDistances = [d for d, _ in targets]
-        out.curveSpeeds = [v for _, v in targets]
+        set_curve_targets(out, targets)
       none = NONE_DISTANCE
-      out.branchLeftDistance = model.branch_distance(match.progress, "left") if match.on_route else none
-      out.branchRightDistance = model.branch_distance(match.progress, "right") if match.on_route else none
-      out.signalDistance = model.signal_distance(match.progress) if match.on_route else none
-      out.stopSignDistance = model.stop_sign_distance(match.progress) if match.on_route else none
+      out.branchLeftDistance = float(model.branch_distance(match.progress, "left")) if match.on_route else none
+      out.branchRightDistance = float(model.branch_distance(match.progress, "right")) if match.on_route else none
+      out.signalDistance = float(model.signal_distance(match.progress)) if match.on_route else none
+      out.stopSignDistance = float(model.stop_sign_distance(match.progress)) if match.on_route else none
       turn = model.nearest_turn(match.progress) if match.on_route else None
-      out.turnDistance, out.turnModifier, out.turnAngle = turn if turn is not None else (none, "", 0.0)
+      out.turnDistance, out.turnModifier, out.turnAngle = (float(turn[0]), str(turn[1]), float(turn[2])) if turn is not None else (none, "", 0.0)
       exit_ = model.nearest_exit(match.progress) if match.on_route else None
-      out.exitDistance, out.exitModifier = exit_ if exit_ is not None else (none, "")
+      out.exitDistance, out.exitModifier = (float(exit_[0]), str(exit_[1])) if exit_ is not None else (none, "")
       if self.step_idx is not None and self.step_idx + 1 < len(model.steps):
         nxt = model.steps[self.step_idx + 1]
-        out.maneuverDistance = max(0.0, model.steps[self.step_idx].end - match.progress)
+        out.maneuverDistance = float(max(0.0, model.steps[self.step_idx].end - match.progress))
         out.maneuverType, out.maneuverModifier = nxt.maneuver_type, nxt.modifier
     self.pm.send('navRouteSP', msg)
 
