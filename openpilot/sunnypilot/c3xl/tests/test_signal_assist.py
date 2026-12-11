@@ -20,35 +20,48 @@ def route(turn=(N, NONE_DISTANCE), exit_=(N, NONE_DISTANCE)):
   return RouteTurn(direction=turn[0], distance=turn[1], exit_direction=exit_[0], exit_distance=exit_[1])
 
 
-def test_a_motorway_exit_is_signalled_in_time_to_get_into_the_lane():
-  v = 27.0  # ~100 km/h: 15 s = 405 m
-  assert wanted(route(exit_=(R, 500.0)), True, v) is None
-  assert wanted(route(exit_=(R, 400.0)), True, v) == ("exit", R)
+def test_a_motorway_exit_is_signalled_up_to_3_km_ahead():
+  v = 27.0  # ~100 km/h
+  assert wanted(route(exit_=(R, 3500.0)), True, v) is None
+  assert wanted(route(exit_=(R, 2900.0)), True, v) == ("exit", R)
   assert wanted(route(exit_=(R, 5.0)), True, v) == ("exit", R)
   assert wanted(route(exit_=(R, -30.0)), True, v) == ("exit", R)  # still on the ramp's point
   assert wanted(route(exit_=(R, -50.0)), True, v) is None         # passed
 
 
-def test_the_window_has_limits_and_a_road_exit_is_shorter():
-  assert wanted(route(exit_=(R, 790.0)), True, 60.0) == ("exit", R)   # at 216 km/h: capped at 800 m
-  assert wanted(route(exit_=(R, 850.0)), True, 60.0) is None
-  assert wanted(route(exit_=(R, 350.0)), False, 15.0) is None          # a road exit: 10 s = 150 m
-  assert wanted(route(exit_=(R, 140.0)), False, 15.0) == ("exit", R)
-  assert wanted(route(exit_=(R, 100.0)), True, 2.0) is None            # almost stopped: no exit signal
+def test_a_road_with_a_limit_of_90_or_more_counts_as_a_highway_too():
+  kph = 1 / 3.6
+  assert wanted(route(exit_=(R, 2900.0)), False, 25.0, limit_mps=100 * kph) == ("exit", R)
+  assert wanted(route(exit_=(R, 2900.0)), False, 25.0, limit_mps=89 * kph) is None  # a slower expressway: 1-1.5 km
+  assert wanted(route(exit_=(R, 900.0)), False, 25.0, limit_mps=80 * kph) == ("exit", R)  # 20 s at 90 km/h, min 1 km
+  assert wanted(route(exit_=(R, 1400.0)), False, 25.0, limit_mps=80 * kph) is None
+  assert wanted(route(exit_=(R, 1100.0)), False, 15.0, limit_mps=70 * kph) is None  # 20 s at 15 m/s = 300 m: the minimum is 1 km
+  assert wanted(route(exit_=(R, 950.0)), False, 15.0, limit_mps=70 * kph) == ("exit", R)
 
 
-def test_a_junction_turn_waits_for_the_route_turn_window_when_slow():
-  assert wanted(route(turn=(L, 70.0)), False, 5.0) is None            # slow: the turn desire is in play: wait for 60 m
-  assert wanted(route(turn=(L, 50.0)), False, 5.0) == ("turn", L)
-  assert wanted(route(turn=(L, 0.0)), False, 0.0) == ("turn", L)      # waiting at the junction
-  assert wanted(route(turn=(L, 100.0)), False, 14.0) == ("turn", L)  # faster: 8 s ahead
+def test_a_city_road_exit_is_signalled_300_to_600_m_ahead_and_almost_stopped_never():
+  assert wanted(route(exit_=(R, 350.0)), False, 10.0, limit_mps=50 / 3.6) is None
+  assert wanted(route(exit_=(R, 280.0)), False, 10.0, limit_mps=50 / 3.6) == ("exit", R)
+  assert wanted(route(exit_=(R, 290.0)), False, 20.0) == ("exit", R)  # unknown limit: a road; 14 s at 20 m/s = 280 m, at least 300
+  assert wanted(route(exit_=(R, 550.0)), False, 40.0) == ("exit", R)  # 14 s at 40 m/s = 560 m (60 km/h+ would be an expressway if the limit were known)
+  assert wanted(route(exit_=(R, 550.0)), False, 20.0) is None
+  assert wanted(route(exit_=(R, 100.0)), True, 2.0) is None           # almost stopped: no exit signal
+
+
+def test_a_junction_turn_is_signalled_about_200_m_ahead():
+  assert wanted(route(turn=(L, 130.0)), False, 5.0) is None          # slow: 14 s * 5 m/s = 70 -> the 120 m minimum
+  assert wanted(route(turn=(L, 100.0)), False, 5.0) == ("turn", L)
+  assert wanted(route(turn=(L, 0.0)), False, 0.0) == ("turn", L)     # waiting at the junction
+  assert wanted(route(turn=(L, 190.0)), False, 14.0) == ("turn", L)  # ~50 km/h: about 200 m
+  assert wanted(route(turn=(L, 250.0)), False, 14.0) is None
+  assert wanted(route(turn=(L, 290.0)), False, 25.0) == ("turn", L)  # faster: up to 300 m
   assert wanted(route(turn=(L, -9.0)), False, 5.0) == ("turn", L)
   assert wanted(route(turn=(L, -12.0)), False, 5.0) is None
 
 
 def test_the_nearest_maneuver_wins_and_no_route_means_nothing():
   assert wanted(route(turn=(L, 50.0), exit_=(R, 200.0)), True, 20.0) == ("turn", L)
-  assert wanted(route(turn=(L, 150.0), exit_=(R, 100.0)), True, 20.0) == ("exit", R)
+  assert wanted(route(turn=(L, 250.0), exit_=(R, 100.0)), True, 20.0) == ("exit", R)
   assert wanted(None, True, 20.0) is None
   assert SignalAssist().update(0.0, None, True, 20.0, False, False) == (False, False)
 
@@ -76,7 +89,7 @@ def test_the_stalk_the_other_way_ends_it_and_so_does_a_long_signal():
   assert a.update(2.0, route(exit_=(R, 260.0)), True, 27.0, False, False) == (False, False)
   b = SignalAssist()
   assert b.update(0.0, route(turn=(L, 0.0)), False, 0.0, False, False) == (True, False)
-  assert b.update(sa.MAX_SIGNAL_S + 1.0, route(turn=(L, 0.0)), False, 0.0, False, False) == (False, False)  # waited too long
+  assert b.update(sa.MAX_SIGNAL_S["turn"] + 1.0, route(turn=(L, 0.0)), False, 0.0, False, False) == (False, False)  # waited too long
 
 
 def test_the_signal_that_flashes_after_we_stop_is_not_taken_for_the_drivers():

@@ -481,7 +481,8 @@ def main(demo=False):
       left_edge, right_edge = RELC.update_and_fill(modelv2_send.modelV2, mdv2sp_send.modelDataV2SP, v_ego)
       gyro = sm['deviceMotion'].angularVelocityDevice  # z points down: a right turn is positive (snjvirtual C3XL: the turn's progress)
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob, left_edge, right_edge,
-                route_turn=route_turn(sm, v_ego), bearing_rate=float(gyro.z) if sm.alive['deviceMotion'] and gyro.valid else None)
+                route_turn=route_turn(sm, v_ego), bearing_rate=float(gyro.z) if sm.alive['deviceMotion'] and gyro.valid else None,
+                assist_left=bool(sm['carControl'].leftBlinker), assist_right=bool(sm['carControl'].rightBlinker))  # Turn Signal Assist's request
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       mdv2sp_send.valid = modelv2_send.valid

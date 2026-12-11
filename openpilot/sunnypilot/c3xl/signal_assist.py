@@ -1,5 +1,5 @@
 """snjvirtual C3XL: Turn Signal Assist. With a navigation route, openpilot turns on the car's turn signal for the route's next exit /
-fork (on a motorway early enough to get into the exit lane) and the route's next junction turn, and turns it off once it is passed.
+fork (3 km ahead on a motorway or a road with a limit of 90 km/h or more, 1-1.5 km on slower expressways, 300-600 m in the city, so there is time to get into the exit lane) and the route's next junction turn, and turns it off once it is passed.
 
 It is only an indicator request (the same SPAS2 message as the Turn Signal Test). Whether the car then changes lane is up to the Lane
 Change settings: with Nudge it waits for you, with Auto it may start the lane change itself. The route-aware turn and exit-keep logic
@@ -19,14 +19,16 @@ if TYPE_CHECKING:  # the route reader needs the device's params library: only fo
 
 TurnDirection = custom.ModelDataV2SP.TurnDirection
 
-EXIT_MOTORWAY = (15.0, 300.0, 800.0)  # seconds ahead, min m, max m: the signal starts this far before a motorway exit / fork
-EXIT_ROAD = (10.0, 100.0, 400.0)
+HIGHWAY_EXIT_M = 3000.0  # a motorway, or a road with a limit of 90 km/h or more: the signal (and the lane changes it starts) from this far
+EXPRESSWAY_LIMIT = 60.0 / 3.6  # m/s: a road with a limit of at least this (60 km/h) but under 90 is a slower expressway
+HIGHWAY_LIMIT = 90.0 / 3.6
+EXPRESSWAY_EXIT = (20.0, 1000.0, 1500.0)  # seconds ahead, min m, max m
+ROAD_EXIT = (14.0, 300.0, 600.0)  # a city road
 EXIT_PASSED = 40.0  # m after the exit point: the signal ends
 EXIT_MIN_SPEED = 5.0  # m/s: not when (almost) stopped
-TURN_WINDOW = (8.0, 60.0, 150.0)  # seconds, min m, max m for a junction turn
+TURN_WINDOW = (14.0, 120.0, 300.0)  # seconds, min m, max m for a junction turn (about 200 m at 50 km/h)
 TURN_PASSED = 10.0  # m after the turn point
-LOW_SPEED = 9.0  # m/s (20 mph): slower, the lane-turn logic is in play, and the signal waits for the route's own 60 m turn window
-MAX_SIGNAL_S = 40.0  # one maneuver is never signalled longer than this
+MAX_SIGNAL_S = {"exit": 240.0, "turn": 90.0}  # one maneuver is never signalled longer than this (3 km at 50 km/h is a bit over 3 min)
 GRACE_S = 1.0  # after we stop, the car's signal flashes on for a moment: it is not the driver's
 FORGET_S = 3.0  # a maneuver that is gone this long is a new one next time
 
@@ -35,20 +37,26 @@ def _clamp(value: float, low: float, high: float) -> float:
   return min(max(value, low), high)
 
 
-def wanted(route: RouteTurn | None, motorway: bool, v_ego: float) -> tuple[str, int] | None:
-  """('exit' or 'turn', TurnDirection) of the maneuver to signal now, or None."""
+def exit_window(motorway: bool, limit_mps: float, v: float) -> float:
+  """How far ahead of an exit / fork the signal starts: 3 km on a motorway or where the limit is 90 km/h or more."""
+  if motorway or limit_mps >= HIGHWAY_LIMIT:
+    return HIGHWAY_EXIT_M
+  seconds, low, high = EXPRESSWAY_EXIT if limit_mps >= EXPRESSWAY_LIMIT else ROAD_EXIT
+  return _clamp(seconds * v, low, high)
+
+
+def wanted(route: RouteTurn | None, motorway: bool, v_ego: float, limit_mps: float = 0.0) -> tuple[str, int] | None:
+  """('exit' or 'turn', TurnDirection) of the maneuver to signal now, or None. limit_mps: the route's speed limit here (0 unknown)."""
   if route is None:
     return None
   v = max(v_ego, 0.0)
   options = []
   if route.exit_direction != TurnDirection.none and v >= EXIT_MIN_SPEED:
-    seconds, low, high = EXIT_MOTORWAY if motorway else EXIT_ROAD
-    if -EXIT_PASSED <= route.exit_distance <= _clamp(seconds * v, low, high):
+    if -EXIT_PASSED <= route.exit_distance <= exit_window(motorway, limit_mps, v):
       options.append((max(route.exit_distance, 0.0), ("exit", route.exit_direction)))
   if route.direction != TurnDirection.none:
     seconds, low, high = TURN_WINDOW
-    window = low if v < LOW_SPEED else _clamp(seconds * v, low, high)
-    if -TURN_PASSED <= route.distance <= window:
+    if -TURN_PASSED <= route.distance <= _clamp(seconds * v, low, high):
       options.append((max(route.distance, 0.0), ("turn", route.direction)))
   return min(options)[1] if options else None
 
@@ -67,9 +75,10 @@ class SignalAssist:
       self._stopped_at = now
     self._sending = False
 
-  def update(self, now: float, route: RouteTurn | None, motorway: bool, v_ego: float, left_blinker: bool, right_blinker: bool) -> tuple[bool, bool]:
+  def update(self, now: float, route: RouteTurn | None, motorway: bool, v_ego: float, left_blinker: bool, right_blinker: bool,
+             limit_mps: float = 0.0) -> tuple[bool, bool]:
     """(left, right) turn signal requests."""
-    want = wanted(route, motorway, v_ego)
+    want = wanted(route, motorway, v_ego, limit_mps)
     if want is None:
       self._stop(now)
       self._current = None
@@ -98,7 +107,7 @@ class SignalAssist:
     elif (left_blinker or right_blinker) and not grace:  # a signal that is not ours: leave it alone
       self._inhibited = want
       return False, False
-    if now - self._started > MAX_SIGNAL_S:
+    if now - self._started > MAX_SIGNAL_S[want[0]]:
       self._inhibited = want
       self._stop(now)
       return False, False

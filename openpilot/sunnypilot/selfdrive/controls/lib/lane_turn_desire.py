@@ -102,9 +102,13 @@ class LaneTurnController:
     return branch is None or -BRANCH_BEHIND <= branch <= BRANCH_AHEAD
 
   def update_lane_turn(self, blindspot_left: bool, blindspot_right: bool, left_blinker: bool, right_blinker: bool, v_ego: float,
-                       route: RouteTurn | None = None, bearing_rate: float | None = None) -> None:
+                       route: RouteTurn | None = None, bearing_rate: float | None = None,
+                       assist_left: bool = False, assist_right: bool = False) -> None:
     near = route is not None and -ROUTE_TURN_PASSED <= route.distance <= ROUTE_TURN_AHEAD
     route_dir = route.direction if near else TurnDirection.none
+    # snjvirtual C3XL: a signal that Turn Signal Assist asked for, for a junction or an exit that is still far, is not a turn yet
+    left_blinker = left_blinker and not (assist_left and route_dir != TurnDirection.turnLeft)
+    right_blinker = right_blinker and not (assist_right and route_dir != TurnDirection.turnRight)
     left_limit = max(self.lane_turn_value, LANE_CHANGE_SPEED_MIN) if route_dir == TurnDirection.turnLeft else self.lane_turn_value
     right_limit = max(self.lane_turn_value, LANE_CHANGE_SPEED_MIN) if route_dir == TurnDirection.turnRight else self.lane_turn_value
     if (self.done_direction == TurnDirection.turnLeft and not left_blinker) or \

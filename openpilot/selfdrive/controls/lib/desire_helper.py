@@ -37,7 +37,7 @@ class DesireHelper:
     return LaneChangeDirection.left if CS.leftBlinker else LaneChangeDirection.right
 
   def update(self, carstate, lateral_active, lane_change_prob, left_edge_detected=False, right_edge_detected=False,
-             route_turn: RouteTurn | None = None, bearing_rate: float | None = None):
+             route_turn: RouteTurn | None = None, bearing_rate: float | None = None, assist_left: bool = False, assist_right: bool = False):
     self.alc.update_params()
     self.lane_turn_controller.update_params()
     v_ego = carstate.vEgo
@@ -47,7 +47,8 @@ class DesireHelper:
     # Lane turn controller update
     self.lane_turn_controller.update_lane_turn(blindspot_left=carstate.leftBlindspot, blindspot_right=carstate.rightBlindspot,
                                                left_blinker=carstate.leftBlinker, right_blinker=carstate.rightBlinker, v_ego=v_ego,
-                                               route=route_turn, bearing_rate=bearing_rate)  # snjvirtual C3XL: the route's turn
+                                               route=route_turn, bearing_rate=bearing_rate,  # snjvirtual C3XL: the route's turn
+                                               assist_left=assist_left, assist_right=assist_right)  # and Turn Signal Assist's signal
     self.lane_turn_direction = self.lane_turn_controller.get_turn_direction()
 
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or self.alc.lane_change_set_timer == AutoLaneChangeMode.OFF:

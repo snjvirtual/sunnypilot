@@ -307,3 +307,16 @@ def test_the_route_exit_asks_the_model_to_keep_to_that_side():
   assert dh.desire == log.Desire.none
   dh.update(cs(right=True), True, 0.0, route_turn=None)
   assert dh.desire == log.Desire.none  # no route: as before
+
+
+def test_an_assist_requested_blinker_waits_for_the_route_turn_window():
+  from openpilot.common.constants import CV
+  from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import RouteTurn, TurnDirection
+  c = make_controller()
+  v = 15 * CV.MPH_TO_MS
+  # the assist's own signal 200 m before the turn is not a turn request
+  c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 200.0), False, True)
+  assert c.get_turn_direction() == TurnDirection.none
+  # close to the turn the signal counts as before
+  c.update_lane_turn(False, False, False, True, v, RouteTurn(TurnDirection.turnRight, 40.0), False, True)
+  assert c.get_turn_direction() == TurnDirection.turnRight
