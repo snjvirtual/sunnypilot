@@ -133,8 +133,15 @@ class TestHyundaiCanfdPauseBlinker(unittest.TestCase):
       self.assertFalse(self._tx(self._blinker(5, b)))
     # not controlled and moving: refused
     self.safety.set_controls_allowed(0)
+    self.safety.set_controls_allowed_lateral(0)
     for b in allowed:
       self.assertFalse(self._tx(self._blinker(BLINK_LEFT, b)))
+    # steering only (MADS lateral control allowed, long off): allowed while moving
+    self.safety.set_controls_allowed_lateral(1)
+    for b in allowed:
+      self.assertTrue(self._tx(self._blinker(BLINK_LEFT, b)))
+      self.assertFalse(self._tx(self._blinker(2, b)))
+    self.safety.set_controls_allowed_lateral(0)
     # not controlled but stopped (the test in Settings): allowed
     self._rx(self._speed(0))
     for b in allowed:
