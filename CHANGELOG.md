@@ -1,5 +1,6 @@
 snjvirtual C3XL update (2026-12-10, nav-swipe curve speed + NNLC blend)
 ========================
+* Fixed (important): the car interface (card) crashed and restarted whenever openpilot asked for the Resume press after a brake pause (and in one case without braking): `CS.cruiseState` does not exist, it is `CS.out.cruiseState`. Both long and steering dropped each time (Dec 11 drive, twice). A test now runs the controller with a Resume request
 * Fixed: the car slowed too much in spiral ramps and in long gentle curves with a route on (about 40 km/h where 60-70 is fine, 100 where 115 is fine). Smart Cruise Control's vision curves capped the sideways acceleration at 2.0 m/s^2 and subtracted a fixed 4 seconds of the model's predicted change
 * Settings > Steering (C3XL) now has three curve-speed settings, all taking effect within a few seconds, no restart
   * Curve Speed: the most sideways acceleration to plan for, 2.0 / 2.4 / 2.8 / 3.2 / 3.6 m/s^2 (default 2.8, was a fixed 2.0)
