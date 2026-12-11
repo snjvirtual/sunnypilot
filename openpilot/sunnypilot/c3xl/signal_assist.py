@@ -32,7 +32,7 @@ EXIT_PASSED = 40.0  # m after the exit point: the signal ends
 EXIT_MIN_SPEED = 5.0  # m/s: not when (almost) stopped
 TURN_WINDOW = (14.0, 120.0, 300.0)  # seconds, min m, max m for a junction turn (about 200 m at 50 km/h)
 TURN_PASSED = 10.0  # m after the turn point
-MAX_SIGNAL_S = {"exit": 90.0, "turn": 90.0}  # one maneuver is never signalled longer than this
+MAX_SIGNAL_S = {"exit": 90.0, "turn": 180.0}  # one maneuver is never signalled longer than this
 # the signal for the ramp itself only starts this far ahead (seconds, min m, max m): a highway / limit of 90+, an expressway, a city road
 FINAL_HIGHWAY = (10.0, 200.0, 300.0)
 FINAL_EXPRESSWAY = (8.0, 150.0, 250.0)
@@ -45,8 +45,13 @@ LANE_GAP_FAST = (30.0, 400.0)
 LANE_GAP_FAST_NEAR = (15.0, 200.0)  # under 1.5 km to go
 LANE_GAP_FAST_LAST = (10.0, 100.0)  # under 1 km to go
 LANE_GAP_SLOW = (10.0, 50.0)  # roads under 60 km/h: 10 s between pulses (50 m is under 10 s of driving above 18 km/h)
-ROOM_STABLE_S = 1.5  # another lane on that side has to be seen this long before a pulse starts
-NO_ROOM_STABLE_S = 1.5
+# The model's road-edge test flickers (Dec 11 drive: 190 flips in 167 s; five right lane changes began while it read "no lane"), so a
+# single reading decides nothing: no pulse only when it said "no lane" for NO_ROOM_SHARE of the last ROOM_WINDOW_S, or when
+# MAX_IDLE_PULSES pulses in a row were followed by no lane change at all (the car is already in the lane it can reach).
+ROOM_WINDOW_S = 10.0
+ROOM_MIN_COVERAGE_S = 5.0
+NO_ROOM_SHARE = 0.9
+MAX_IDLE_PULSES = 2
 GRACE_S = 1.0  # after we stop, the car's signal flashes on for a moment: it is not the driver's
 FORGET_S = 3.0  # a maneuver that is gone this long is a new one next time
 
@@ -132,8 +137,8 @@ class SignalAssist:
     self._pulse_start = -1e9
     self._pulse_end = -1e9
     self._pulse_end_odo = -1e9
-    self._room_since: float | None = None
-    self._no_room_since: float | None = None
+    self._room_hist: list[tuple[float, bool]] = []
+    self._idle_pulses = 0
 
   def _stop(self, now: float) -> None:
     if self._sending:
@@ -147,16 +152,11 @@ class SignalAssist:
     if key != self._lane_key:  # a new exit: no earlier pulse counts
       self._lane_key = key
       self._pulse_until = self._pulse_end = self._pulse_end_odo = -1e9
-      self._room_since = self._no_room_since = None
-    # how long the model has (not) seen another lane on that side
-    if room is True:
-      self._no_room_since = None
-      self._room_since = now if self._room_since is None else self._room_since
-    elif room is False:
-      self._room_since = None
-      self._no_room_since = now if self._no_room_since is None else self._no_room_since
-    else:
-      self._room_since = self._no_room_since = None
+      self._room_hist = []
+      self._idle_pulses = 0
+    if room is not None:
+      self._room_hist.append((now, room))
+    self._room_hist = [(t, r) for t, r in self._room_hist if now - t <= ROOM_WINDOW_S]
     if now < self._pulse_until:
       if now - self._pulse_start >= GRACE_S and (right_blinker if left else left_blinker):  # the other stalk: the driver decides
         self._pulse_until, self._pulse_end, self._pulse_end_odo = -1e9, now, self._odo
@@ -171,22 +171,30 @@ class SignalAssist:
     if (left_blinker or right_blinker) and not now - self._stopped_at < GRACE_S:  # the driver's own signal: it counts as a pulse
       self._pulse_end, self._pulse_end_odo = now, self._odo
       return False, False
-    if self._room_since is None or now - self._room_since < ROOM_STABLE_S:
+    if not self._room_hist or now - self._room_hist[0][0] < ROOM_MIN_COVERAGE_S:  # no answer (yet): no guessing
+      return False, False
+    if sum(1 for _, r in self._room_hist if not r) >= NO_ROOM_SHARE * len(self._room_hist):  # the model is sure: no lane that side
+      return False, False
+    if self._idle_pulses >= MAX_IDLE_PULSES:  # pulses with no lane change after them: nothing to move into
       return False, False
     gap_s, gap_m = lane_gap(motorway, limit_mps, max(v_ego, 0.0), max(route.exit_distance, 0.0))
     if now - self._pulse_end < gap_s or self._odo - self._pulse_end_odo < gap_m:
       return False, False
     self._pulse_until, self._pulse_start = now + PULSE_S, now
+    self._idle_pulses += 1  # reset by any lane change
     self._pulse_end, self._pulse_end_odo = now, self._odo  # replaced by the end of the pulse when it is over
     self._sending = True
     return left, not left
 
   def update(self, now: float, route: RouteTurn | None, motorway: bool, v_ego: float, left_blinker: bool, right_blinker: bool,
-             limit_mps: float = 0.0, room_left: bool | None = None, room_right: bool | None = None) -> tuple[bool, bool]:
+             limit_mps: float = 0.0, room_left: bool | None = None, room_right: bool | None = None,
+             lane_changing: bool = False) -> tuple[bool, bool]:
     """(left, right) turn signal requests. room_left / room_right: whether the model sees another lane on that side (lane_room)."""
     if self._last_now is not None:
       self._odo += max(v_ego, 0.0) * min(max(now - self._last_now, 0.0), 1.0)
     self._last_now = now
+    if lane_changing:
+      self._idle_pulses = 0
     want = wanted(route, motorway, v_ego, limit_mps)
     if want is not None and want[0] == "lane" and route is not None:
       self._current = None

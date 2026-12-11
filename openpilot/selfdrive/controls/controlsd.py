@@ -149,7 +149,7 @@ class Controls(ControlsExt):
       assist_left, assist_right = self.signal_assist.update(now, route_turn(self.sm, CS.vEgo, now), bool(route_msg and route_msg.motorway),
                                                             CS.vEgo, CS.leftBlinker, CS.rightBlinker,
                                                             float(route_msg.speedLimit) if route_msg else 0.0,
-                                                            *self.lane_rooms())
+                                                            *self.lane_rooms(), self.sm['modelV2'].meta.laneChangeState != 0)
       CC.leftBlinker, CC.rightBlinker = CC.leftBlinker or assist_left, CC.rightBlinker or assist_right
     elif self.signal_assist_on:
       self.signal_assist.update(now, None, False, CS.vEgo, CS.leftBlinker, CS.rightBlinker)  # forgets the maneuver

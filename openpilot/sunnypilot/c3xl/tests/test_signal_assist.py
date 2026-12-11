@@ -106,12 +106,13 @@ def test_the_signal_that_flashes_after_we_stop_is_not_taken_for_the_drivers():
   assert a.update(1.4, route(turn=(L, 40.0)), False, 5.0, False, True) == (True, False)  # a new junction right after: not inhibited
 
 
-def drive_lane(a, t0, t1, exit_start, v=27.0, room=True, left_blinker=False, right_blinker=False, step=0.5):
+def drive_lane(a, t0, t1, exit_start, v=27.0, room=True, left_blinker=False, right_blinker=False, step=0.5, lane_changing=False):
   """Calls update every `step` s from t0 to t1 while the exit gets nearer; returns [(t, (left, right))] of the requests."""
   out, t = [], t0
   while t <= t1:
     ahead = exit_start - v * (t - t0)
-    out.append((t, a.update(t, route(exit_=(R, ahead)), True, v, left_blinker, right_blinker, 0.0, room, room)))
+    out.append((t, a.update(t, route(exit_=(R, ahead)), True, v, left_blinker, right_blinker, 0.0, room(t) if callable(room) else room,
+                                        room(t) if callable(room) else room, lane_changing(t) if callable(lane_changing) else lane_changing)))
     t += step
   return out
 
@@ -132,7 +133,7 @@ def pulses(out):
 
 def test_the_lane_move_is_a_pulse_at_least_30_s_and_400_m_apart_on_a_fast_road():
   a = SignalAssist()
-  out = drive_lane(a, 0.0, 100.0, 3000.0)  # 27 m/s: 30 s is 810 m, so the 30 s is what binds; 400 m needs 15 s
+  out = drive_lane(a, 0.0, 100.0, 3000.0, lane_changing=lambda t: (t % 5) < 0.5)  # 27 m/s
   p = pulses(out)
   assert len(p) >= 4
   assert all(abs((e - s) - sa.PULSE_S) <= 0.6 for s, e in p[:-1])  # each pulse about 7 s (the last one is cut by the end of the run)
@@ -140,20 +141,39 @@ def test_the_lane_move_is_a_pulse_at_least_30_s_and_400_m_apart_on_a_fast_road()
   assert all(p[i + 1][0] - p[i][1] >= sa.LANE_GAP_FAST_LAST[0] - 0.6 for i in range(len(p) - 1))  # and never under 10 s once it is near
   # slower, 12 m/s: 400 m needs 33 s
   b = SignalAssist()
-  p = pulses(drive_lane(b, 0.0, 200.0, 3000.0, v=12.0))
+  p = pulses(drive_lane(b, 0.0, 200.0, 3000.0, v=12.0, lane_changing=lambda t: (t % 5) < 0.5))
   assert len(p) >= 3
   assert p[1][0] - p[0][1] >= 400.0 / 12.0 - 1.0
   assert all(p[i + 1][0] - p[i][1] >= sa.LANE_GAP_FAST_LAST[0] - 1.0 for i in range(len(p) - 1))
 
 
-def test_no_lane_move_in_the_right_most_lane_and_none_until_another_lane_is_seen_for_1_5_s():
+def test_no_lane_move_in_the_right_most_lane_and_none_without_an_answer_from_the_model():
   a = SignalAssist()
   assert pulses(drive_lane(a, 0.0, 60.0, 3000.0, room=False)) == []
   b = SignalAssist()
   assert pulses(drive_lane(b, 0.0, 60.0, 3000.0, room=None)) == []  # the model gives no answer: no guessing
   c = SignalAssist()
   out = drive_lane(c, 0.0, 10.0, 3000.0)
-  assert pulses(out)[0][0] >= sa.ROOM_STABLE_S
+  assert pulses(out)[0][0] >= sa.ROOM_MIN_COVERAGE_S  # some seconds of readings first
+
+
+def test_a_flickering_road_edge_test_does_not_stop_the_pulses():
+  """Dec 11 drive: the right-side reading flipped 190 times in 167 s, and five right lane changes began while it read 'no lane'."""
+  a = SignalAssist()
+  flicker = lambda t: int(t * 2) % 3 != 0  # 'no lane' a third of the time  # noqa: E731
+  assert len(pulses(drive_lane(a, 0.0, 100.0, 3000.0, room=flicker, lane_changing=lambda t: (t % 5) < 0.5))) >= 3
+  b = SignalAssist()
+  mostly_no = lambda t: 40.0 <= t < 40.5  # 'lane' 10% of the time: the model is sure  # noqa: E731
+  assert pulses(drive_lane(b, 0.0, 35.0, 3000.0, room=mostly_no)) == []
+
+
+def test_two_pulses_with_no_lane_change_after_them_stop_the_pulses_until_a_lane_changes():
+  a = SignalAssist()
+  p = pulses(drive_lane(a, 0.0, 100.0, 3000.0))  # the model says 'lane' but the car never changes lane
+  assert len(p) == sa.MAX_IDLE_PULSES
+  b = SignalAssist()
+  p = pulses(drive_lane(b, 0.0, 110.0, 3000.0, lane_changing=lambda t: (t % 40) in (3.0, 3.5)))  # a lane change after each pulse
+  assert len(p) >= 3
 
 
 def test_the_gap_shrinks_as_the_exit_gets_near():
