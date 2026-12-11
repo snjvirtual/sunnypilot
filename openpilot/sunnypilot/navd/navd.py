@@ -42,7 +42,7 @@ from openpilot.sunnypilot.navd.route_matcher import (NONE_DISTANCE, GpsFix, Rout
 from openpilot.sunnypilot.navd.status import write_status
 from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM, param_with_waypoints, waypoints_from_param
 
-EXIT_REPORT_AHEAD = 3500.0  # m: how far ahead navRouteSP reports the next exit (the Turn Signal Assist signals up to 3 km ahead; it was 600 m)
+EXIT_REPORT_AHEAD = 4200.0  # m: how far ahead navRouteSP reports the next exit (the Turn Signal Assist signals up to 3 km ahead; it was 600 m)
 REROUTE_ACCURACY_FACTOR = 2.0  # off-route only when the car is further than this many GPS accuracies from the route
 REROUTE_MAX_DISTANCE = 150.0   # ... but never wait for more than this
 PASSED_DISTANCE = 50  # meters; at 130 km/h and 1 Hz the ego is sampled every 36 m

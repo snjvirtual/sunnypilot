@@ -20,48 +20,49 @@ def route(turn=(N, NONE_DISTANCE), exit_=(N, NONE_DISTANCE)):
   return RouteTurn(direction=turn[0], distance=turn[1], exit_direction=exit_[0], exit_distance=exit_[1])
 
 
-def test_a_motorway_exit_is_a_lane_move_up_to_3_km_ahead_then_the_ramp_signal_in_the_last_200_to_300_m():
-  v = 27.0  # ~100 km/h: 10 s = 270 m
-  assert wanted(route(exit_=(R, 3500.0)), True, v) is None
-  assert wanted(route(exit_=(R, 2900.0)), True, v) == ("lane", R)
-  assert wanted(route(exit_=(R, 280.0)), True, v) == ("lane", R)
-  assert wanted(route(exit_=(R, 260.0)), True, v) == ("exit", R)
+def test_a_motorway_exit_is_a_lane_move_up_to_3750_m_ahead_then_the_ramp_signal_in_the_last_300_to_450_m():
+  v = 27.0  # ~100 km/h: 15 s = 405 m
+  assert wanted(route(exit_=(R, 4200.0)), True, v) is None
+  assert wanted(route(exit_=(R, 3700.0)), True, v) == ("lane", R)
+  assert wanted(route(exit_=(R, 410.0)), True, v) == ("lane", R)
+  assert wanted(route(exit_=(R, 400.0)), True, v) == ("exit", R)
   assert wanted(route(exit_=(R, 5.0)), True, v) == ("exit", R)
   assert wanted(route(exit_=(R, -30.0)), True, v) == ("exit", R)  # still on the ramp's point
   assert wanted(route(exit_=(R, -50.0)), True, v) is None         # passed
-  assert wanted(route(exit_=(R, 190.0)), True, 11.0) == ("exit", R) and wanted(route(exit_=(R, 230.0)), True, 11.0) == ("lane", R)  # slow: at least 200 m
-  assert wanted(route(exit_=(R, 150.0)), True, 40.0) == ("exit", R) and wanted(route(exit_=(R, 310.0)), True, 40.0) == ("lane", R)
+  assert wanted(route(exit_=(R, 290.0)), True, 11.0) == ("exit", R) and wanted(route(exit_=(R, 310.0)), True, 11.0) == ("lane", R)  # slow: 300 m
+  assert wanted(route(exit_=(R, 440.0)), True, 40.0) == ("exit", R) and wanted(route(exit_=(R, 460.0)), True, 40.0) == ("lane", R)  # fast: 450 m
 
 
 def test_a_road_with_a_limit_of_90_or_more_counts_as_a_highway_too():
   kph = 1 / 3.6
-  assert wanted(route(exit_=(R, 2900.0)), False, 25.0, limit_mps=100 * kph) == ("lane", R)
-  assert wanted(route(exit_=(R, 2900.0)), False, 25.0, limit_mps=89 * kph) is None  # a slower expressway: 1-1.5 km
-  assert wanted(route(exit_=(R, 900.0)), False, 25.0, limit_mps=80 * kph) == ("lane", R)  # 20 s at 90 km/h, min 1 km
-  assert wanted(route(exit_=(R, 200.0)), False, 25.0, limit_mps=80 * kph) == ("exit", R)  # 8 s = 200 m, 150-250 m
-  assert wanted(route(exit_=(R, 1400.0)), False, 25.0, limit_mps=80 * kph) is None
-  assert wanted(route(exit_=(R, 1100.0)), False, 15.0, limit_mps=70 * kph) is None  # 20 s at 15 m/s = 300 m: the minimum is 1 km
-  assert wanted(route(exit_=(R, 950.0)), False, 15.0, limit_mps=70 * kph) == ("lane", R)
+  assert wanted(route(exit_=(R, 3700.0)), False, 25.0, limit_mps=100 * kph) == ("lane", R)
+  assert wanted(route(exit_=(R, 3700.0)), False, 25.0, limit_mps=89 * kph) is None  # a slower expressway: 1.25-1.9 km
+  assert wanted(route(exit_=(R, 1200.0)), False, 25.0, limit_mps=80 * kph) == ("lane", R)  # 25 s at 90 km/h, min 1.25 km
+  assert wanted(route(exit_=(R, 290.0)), False, 25.0, limit_mps=80 * kph) == ("exit", R)  # 12 s = 300 m, 225-375 m
+  assert wanted(route(exit_=(R, 1900.0)), False, 25.0, limit_mps=80 * kph) is None
+  assert wanted(route(exit_=(R, 1300.0)), False, 15.0, limit_mps=70 * kph) is None  # 25 s at 15 m/s = 375 m: the minimum is 1.25 km
+  assert wanted(route(exit_=(R, 1200.0)), False, 15.0, limit_mps=70 * kph) == ("lane", R)
 
 
-def test_a_city_road_exit_is_a_lane_move_300_to_600_m_ahead_then_the_ramp_signal_100_to_200_m_ahead():
-  assert wanted(route(exit_=(R, 350.0)), False, 10.0, limit_mps=50 / 3.6) is None
-  assert wanted(route(exit_=(R, 280.0)), False, 10.0, limit_mps=50 / 3.6) == ("lane", R)
-  assert wanted(route(exit_=(R, 90.0)), False, 10.0, limit_mps=50 / 3.6) == ("exit", R)   # 8 s at 10 m/s = 80 m, at least 100
-  assert wanted(route(exit_=(R, 150.0)), False, 20.0) == ("exit", R)                      # 8 s at 20 m/s = 160 m
-  assert wanted(route(exit_=(R, 290.0)), False, 20.0) == ("lane", R)
-  assert wanted(route(exit_=(R, 550.0)), False, 40.0) == ("lane", R)
+def test_a_city_road_exit_is_a_lane_move_375_to_750_m_ahead_then_the_ramp_signal_150_to_300_m_ahead():
+  assert wanted(route(exit_=(R, 400.0)), False, 10.0, limit_mps=50 / 3.6) is None
+  assert wanted(route(exit_=(R, 370.0)), False, 10.0, limit_mps=50 / 3.6) == ("lane", R)
+  assert wanted(route(exit_=(R, 140.0)), False, 10.0, limit_mps=50 / 3.6) == ("exit", R)   # 12 s at 10 m/s = 120 m, at least 150
+  assert wanted(route(exit_=(R, 230.0)), False, 20.0) == ("exit", R)                      # 12 s at 20 m/s = 240 m
+  assert wanted(route(exit_=(R, 250.0)), False, 20.0) == ("lane", R)
+  assert wanted(route(exit_=(R, 690.0)), False, 40.0) == ("lane", R)
   assert wanted(route(exit_=(R, 550.0)), False, 20.0) is None
   assert wanted(route(exit_=(R, 100.0)), True, 2.0) is None           # almost stopped: no exit signal
 
 
-def test_a_junction_turn_is_signalled_about_200_m_ahead():
-  assert wanted(route(turn=(L, 130.0)), False, 5.0) is None          # slow: 14 s * 5 m/s = 70 -> the 120 m minimum
-  assert wanted(route(turn=(L, 100.0)), False, 5.0) == ("turn", L)
+def test_a_junction_turn_is_signalled_about_300_m_ahead():
+  assert wanted(route(turn=(L, 190.0)), False, 5.0) is None          # slow: 21 s * 5 m/s = 105 -> the 180 m minimum
+  assert wanted(route(turn=(L, 170.0)), False, 5.0) == ("turn", L)
   assert wanted(route(turn=(L, 0.0)), False, 0.0) == ("turn", L)     # waiting at the junction
-  assert wanted(route(turn=(L, 190.0)), False, 14.0) == ("turn", L)  # ~50 km/h: about 200 m
-  assert wanted(route(turn=(L, 250.0)), False, 14.0) is None
-  assert wanted(route(turn=(L, 290.0)), False, 25.0) == ("turn", L)  # faster: up to 300 m
+  assert wanted(route(turn=(L, 290.0)), False, 14.0) == ("turn", L)  # ~50 km/h: about 300 m
+  assert wanted(route(turn=(L, 330.0)), False, 14.0) is None
+  assert wanted(route(turn=(L, 440.0)), False, 25.0) == ("turn", L)  # faster: up to 450 m
+  assert wanted(route(turn=(L, 460.0)), False, 25.0) is None
   assert wanted(route(turn=(L, -9.0)), False, 5.0) == ("turn", L)
   assert wanted(route(turn=(L, -12.0)), False, 5.0) is None
 
@@ -133,7 +134,7 @@ def pulses(out):
 
 def test_the_lane_move_is_a_pulse_at_least_30_s_and_400_m_apart_on_a_fast_road():
   a = SignalAssist()
-  out = drive_lane(a, 0.0, 100.0, 3000.0, lane_changing=lambda t: (t % 5) < 0.5)  # 27 m/s
+  out = drive_lane(a, 0.0, 90.0, 3000.0, lane_changing=lambda t: (t % 5) < 0.5)  # 27 m/s
   p = pulses(out)
   assert len(p) >= 4
   assert all(abs((e - s) - sa.PULSE_S) <= 0.6 for s, e in p[:-1])  # each pulse about 7 s (the last one is cut by the end of the run)
@@ -169,7 +170,7 @@ def test_a_flickering_road_edge_test_does_not_stop_the_pulses():
 
 def test_two_pulses_with_no_lane_change_after_them_stop_the_pulses_until_a_lane_changes():
   a = SignalAssist()
-  p = pulses(drive_lane(a, 0.0, 100.0, 3000.0))  # the model says 'lane' but the car never changes lane
+  p = pulses(drive_lane(a, 0.0, 90.0, 3000.0))  # the model says 'lane' but the car never changes lane
   assert len(p) == sa.MAX_IDLE_PULSES
   b = SignalAssist()
   p = pulses(drive_lane(b, 0.0, 110.0, 3000.0, lane_changing=lambda t: (t % 40) in (3.0, 3.5)))  # a lane change after each pulse

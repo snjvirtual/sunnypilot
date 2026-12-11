@@ -1,9 +1,9 @@
 """snjvirtual C3XL: Turn Signal Assist. With a navigation route openpilot turns on the car's turn signal for the route's next exit /
 fork and the route's next junction turn, and turns it off once it is passed.
 
-An exit has two phases. Far out (3 km on a motorway or where the limit is 90 km/h or more, 1-1.5 km on a slower expressway, 300-600 m
-in the city) the signal is a pulse of PULSE_S to move over, repeated with a gap (30 s and 400 m on fast roads, shorter as the exit
-gets near; 10 s on roads under 60 km/h) and only while the model sees another lane on that side. In the last 100-300 m the signal
+An exit has two phases. Far out (3.75 km on a motorway or where the limit is 90 km/h or more, 1.25-1.9 km on a slower expressway,
+375-750 m in the city) the signal is a pulse of PULSE_S to move over, repeated with a gap (30 s and 400 m on fast roads, shorter as the exit
+gets near; 10 s on roads under 60 km/h) and only while the model sees another lane on that side. In the last 150-450 m the signal
 for the ramp itself is continuous.
 
 It is only an indicator request (the same SPAS2 message as the Turn Signal Test). Whether the car then changes lane is up to the Lane
@@ -23,20 +23,20 @@ if TYPE_CHECKING:  # the route reader needs the device's params library: only fo
 
 TurnDirection = custom.ModelDataV2SP.TurnDirection
 
-HIGHWAY_EXIT_M = 3000.0  # a motorway, or a road with a limit of 90 km/h or more: the signal (and the lane changes it starts) from this far
+HIGHWAY_EXIT_M = 3750.0  # a motorway, or a road with a limit of 90 km/h or more: the signal (and the lane changes it starts) from this far
 EXPRESSWAY_LIMIT = 60.0 / 3.6  # m/s: a road with a limit of at least this (60 km/h) but under 90 is a slower expressway
 HIGHWAY_LIMIT = 90.0 / 3.6
-EXPRESSWAY_EXIT = (20.0, 1000.0, 1500.0)  # seconds ahead, min m, max m
-ROAD_EXIT = (14.0, 300.0, 600.0)  # a city road
+EXPRESSWAY_EXIT = (25.0, 1250.0, 1875.0)  # seconds ahead, min m, max m
+ROAD_EXIT = (17.5, 375.0, 750.0)  # a city road
 EXIT_PASSED = 40.0  # m after the exit point: the signal ends
 EXIT_MIN_SPEED = 5.0  # m/s: not when (almost) stopped
-TURN_WINDOW = (14.0, 120.0, 300.0)  # seconds, min m, max m for a junction turn (about 200 m at 50 km/h)
+TURN_WINDOW = (21.0, 180.0, 450.0)  # seconds, min m, max m for a junction turn (about 300 m at 50 km/h)
 TURN_PASSED = 10.0  # m after the turn point
 MAX_SIGNAL_S = {"exit": 90.0, "turn": 180.0}  # one maneuver is never signalled longer than this
 # the signal for the ramp itself only starts this far ahead (seconds, min m, max m): a highway / limit of 90+, an expressway, a city road
-FINAL_HIGHWAY = (10.0, 200.0, 300.0)
-FINAL_EXPRESSWAY = (8.0, 150.0, 250.0)
-FINAL_ROAD = (8.0, 100.0, 200.0)
+FINAL_HIGHWAY = (15.0, 300.0, 450.0)
+FINAL_EXPRESSWAY = (12.0, 225.0, 375.0)
+FINAL_ROAD = (12.0, 150.0, 300.0)
 # the lane phase: from the exit window down to the final window the signal is a pulse to move over, only while the model sees another
 # lane on that side; never two pulses closer than the gap (seconds, metres driven), shorter as the exit gets near so the car is in
 # the exit lane about 1 km before it, with some room for waiting on traffic in the next lane
@@ -61,7 +61,7 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 def exit_window(motorway: bool, limit_mps: float, v: float) -> float:
-  """How far ahead of an exit / fork the signal starts: 3 km on a motorway or where the limit is 90 km/h or more."""
+  """How far ahead of an exit / fork the signal starts: 3.75 km on a motorway or where the limit is 90 km/h or more."""
   if motorway or limit_mps >= HIGHWAY_LIMIT:
     return HIGHWAY_EXIT_M
   seconds, low, high = EXPRESSWAY_EXIT if limit_mps >= EXPRESSWAY_LIMIT else ROAD_EXIT
@@ -69,7 +69,7 @@ def exit_window(motorway: bool, limit_mps: float, v: float) -> float:
 
 
 def final_window(motorway: bool, limit_mps: float, v: float) -> float:
-  """How far ahead of the exit the signal for the ramp itself starts (100-300 m): before it only the lane pulses."""
+  """How far ahead of the exit the signal for the ramp itself starts (150-450 m): before it only the lane pulses."""
   if motorway or limit_mps >= HIGHWAY_LIMIT:
     seconds, low, high = FINAL_HIGHWAY
   elif limit_mps >= EXPRESSWAY_LIMIT:
