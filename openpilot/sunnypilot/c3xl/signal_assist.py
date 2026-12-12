@@ -114,10 +114,20 @@ def wanted(route: RouteTurn | None, motorway: bool, v_ego: float, limit_mps: flo
     if -EXIT_PASSED <= route.exit_distance <= exit_window(motorway, limit_mps, v):
       kind = "exit" if route.exit_distance <= final_window(motorway, limit_mps, v) else "lane"
       options.append((route.exit_distance, (kind, route.exit_direction)))
+  # the maneuver after the first of each kind (a quick second fork or turn): ahead of the first one's end it already counts, so the
+  # signal switches the moment the first is passed
+  next_exit_direction = getattr(route, "next_exit_direction", TurnDirection.none)
+  next_exit_distance = getattr(route, "next_exit_distance", 10000.0)
+  if next_exit_direction != TurnDirection.none and v >= EXIT_MIN_SPEED and 0 <= next_exit_distance <= final_window(motorway, limit_mps, v):
+    options.append((next_exit_distance, ("exit", next_exit_direction)))
   if route.direction != TurnDirection.none:
     seconds, low, high = TURN_WINDOW
     if -TURN_PASSED <= route.distance <= _clamp(seconds * v, low, high):
       options.append((route.distance, ("turn", route.direction)))
+  next_direction = getattr(route, "next_direction", TurnDirection.none)
+  next_distance = getattr(route, "next_distance", 10000.0)
+  if next_direction != TurnDirection.none and 0 <= next_distance <= _clamp(TURN_WINDOW[0] * v, TURN_WINDOW[1], TURN_WINDOW[2]):
+    options.append((next_distance, ("turn", next_direction)))
   # a maneuver still ahead beats one that is passed (the next fork on a ramp: the signal switches sides in time)
   return min(options, key=lambda option: (option[0] < 0, abs(option[0])))[1] if options else None
 

@@ -232,7 +232,8 @@ def test_route_turn_reads_navroutesp():
   def bus(**msg):
     fields = {"active": True, "onRoute": True, "turnDistance": NONE_DISTANCE, "turnModifier": "", "turnAngle": 0.0,
               "branchLeftDistance": NONE_DISTANCE,
-              "branchRightDistance": NONE_DISTANCE, "exitDistance": NONE_DISTANCE, "exitModifier": ""}
+              "branchRightDistance": NONE_DISTANCE, "exitDistance": NONE_DISTANCE, "exitModifier": "",
+              "nextTurnDistance": NONE_DISTANCE, "nextTurnModifier": "", "nextExitDistance": NONE_DISTANCE, "nextExitModifier": ""}
     fields.update(msg)
     return NS(data={"navRouteSP": NS(**fields)}, recv_time={"navRouteSP": 100.0}, __getitem__=None)
 
@@ -245,6 +246,10 @@ def test_route_turn_reads_navroutesp():
       return self.data[key]
   turn = route_turn(Bus(turnDistance=50.0, turnModifier="left", turnAngle=-90.0, branchLeftDistance=50.0), 10.0, now=100.5)
   assert turn == RouteTurn(TurnDirection.turnLeft, 45.0, -90.0, 45.0, NONE_DISTANCE, TurnDirection.none, NONE_DISTANCE)
+  second = route_turn(Bus(turnDistance=50.0, turnModifier="right", nextTurnDistance=110.0, nextTurnModifier="left",
+                          exitDistance=200.0, exitModifier="slight right", nextExitDistance=700.0, nextExitModifier="slight left"), 10.0, now=100.5)
+  assert second.next_direction == TurnDirection.turnLeft and second.next_distance == 105.0
+  assert second.next_exit_direction == TurnDirection.turnLeft and second.next_exit_distance == 695.0
   assert route_turn(Bus(), 10.0, now=100.5).direction == TurnDirection.none  # on the route, no turn near: still says so
   exit_ = route_turn(Bus(exitDistance=300.0, exitModifier="slight right"), 25.0, now=100.0)
   assert exit_.exit_direction == TurnDirection.turnRight and exit_.exit_distance == 300.0

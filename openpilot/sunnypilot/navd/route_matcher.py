@@ -365,38 +365,43 @@ class RouteModel:
   def stop_sign_distance(self, s: float) -> float:
     return self._next(self.stop_signs, s)
 
+  def _turns(self, s: float, behind: float, ahead: float) -> list[tuple[float, str, float]]:
+    """(signed metres, modifier, angle deg right positive) of the route's left/right turns in range, in route order."""
+    found = []
+    for step in self.steps:
+      if step.maneuver_type in TURN_TYPES and step.modifier in TURN_MODIFIERS and -behind <= step.start - s <= ahead:
+        angle = (step.bearing_after - step.bearing_before + 540.0) % 360.0 - 180.0 if not (
+          math.isnan(step.bearing_after) or math.isnan(step.bearing_before)) else (90.0 if 'right' in step.modifier else -90.0)
+        found.append((step.start - s, step.modifier, angle))
+    return found
+
+  def _exits(self, s: float, behind: float, ahead: float) -> list[tuple[float, str]]:
+    return [(step.start - s, step.modifier) for step in self.steps
+            if step.maneuver_type in ("off ramp", "fork") and ("left" in step.modifier or "right" in step.modifier)
+            and -behind <= step.start - s <= ahead]
+
   def nearest_turn(self, s: float, behind: float = 50.0, ahead: float = 500.0) -> tuple[float, str, float] | None:
     """(signed metres to it, modifier, angle turned in deg, right positive) of the route's next left/right turn, None. Reported from
     `ahead` m before it (the Turn Signal Assist signals up to 450 m ahead; it was 80 m). A turn just passed (up to 15 m) is kept
     while the next one is still more than 30 m away; with a quick second turn (the other way, a few tens of metres on) that one is
     reported instead, so the signal and the turn desire switch in time."""
-    upcoming = passed = None
-    for step in self.steps:
-      if step.maneuver_type in TURN_TYPES and step.modifier in TURN_MODIFIERS and -behind <= step.start - s <= ahead:
-        distance = step.start - s
-        if distance >= 0:
-          if upcoming is None or distance < upcoming[0]:
-            upcoming = (distance, step)
-        elif passed is None or distance > passed[0]:
-          passed = (distance, step)
+    found = self._turns(s, behind, ahead)
+    upcoming = min((t for t in found if t[0] >= 0), default=None, key=lambda t: t[0])
+    passed = max((t for t in found if t[0] < 0), default=None, key=lambda t: t[0])
     if upcoming is not None and passed is not None and passed[0] >= -15.0 and upcoming[0] > 30.0:
-      chosen = passed
-    else:
-      chosen = upcoming or passed
-    if chosen is None:
-      return None
-    distance, step = chosen
-    angle = (step.bearing_after - step.bearing_before + 540.0) % 360.0 - 180.0 if not (
-      math.isnan(step.bearing_after) or math.isnan(step.bearing_before)) else (90.0 if 'right' in step.modifier else -90.0)
-    return distance, step.modifier, angle
+      return passed
+    return upcoming or passed
+
+  def following_turn(self, s: float, after: float, ahead: float = 1500.0) -> tuple[float, str, float] | None:
+    """The route's left/right turn after the one `after` m from s (the nearest one further on), None."""
+    later = [t for t in self._turns(s, 0.0, ahead) if t[0] > after + 1.0]
+    return min(later, key=lambda t: t[0]) if later else None
 
   def nearest_exit(self, s: float, behind: float = 150.0, ahead: float = 600.0, quick_fork: float = 500.0) -> tuple[float, str] | None:
     """(signed metres to it, modifier) of the route's next exit ramp or fork (from `behind` m after it), None. A ramp often forks
     again soon: while the car is still past the first one (negative distance), a second one within `quick_fork` m ahead is reported
     instead, so the signal can switch sides in time."""
-    found = [(step.start - s, step.modifier) for step in self.steps
-             if step.maneuver_type in ("off ramp", "fork") and ("left" in step.modifier or "right" in step.modifier)
-             and -behind <= step.start - s <= ahead]
+    found = self._exits(s, behind, ahead)
     if not found:
       return None
     if found[0][0] < 0:
@@ -404,6 +409,11 @@ class RouteModel:
         if 0 <= distance <= quick_fork:
           return distance, modifier
     return found[0]
+
+  def following_exit(self, s: float, after: float, ahead: float = 1500.0) -> tuple[float, str] | None:
+    """The route's exit or fork after the one `after` m from s, None."""
+    later = [e for e in self._exits(s, 0.0, ahead) if e[0] > after + 1.0]
+    return min(later, key=lambda e: e[0]) if later else None
 
   def sight_distance(self, at: float) -> float:
     """How far before `at` the road runs straight enough to see it (up to SIGHT_MAX): the road turning more than SIGHT_TURN_DEG

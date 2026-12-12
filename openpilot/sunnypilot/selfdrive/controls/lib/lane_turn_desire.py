@@ -55,6 +55,10 @@ class RouteTurn:
   branch_right: float | None = None
   exit_direction: int = TurnDirection.none  # the route's next exit ramp or fork, for the keep desire
   exit_distance: float = NONE_DISTANCE
+  next_direction: int = TurnDirection.none  # the turn / exit after those (a quick second one): Turn Signal Assist prepares for it
+  next_distance: float = NONE_DISTANCE
+  next_exit_direction: int = TurnDirection.none
+  next_exit_distance: float = NONE_DISTANCE
 
 
 def _side(modifier: str) -> int:
@@ -75,7 +79,11 @@ def route_turn(sm, v_ego: float, now: float | None = None) -> RouteTurn | None:
   direction = ROUTE_TURN_MODIFIERS.get(msg.turnModifier, TurnDirection.none) if float(msg.turnDistance) < NONE_DISTANCE else TurnDirection.none
   return RouteTurn(direction, dist(msg.turnDistance), float(msg.turnAngle) or 90.0, dist(msg.branchLeftDistance),
                    dist(msg.branchRightDistance), _side(msg.exitModifier) if float(msg.exitDistance) < NONE_DISTANCE else TurnDirection.none,
-                   dist(msg.exitDistance))
+                   dist(msg.exitDistance),
+                   ROUTE_TURN_MODIFIERS.get(msg.nextTurnModifier, TurnDirection.none) if float(msg.nextTurnDistance) < NONE_DISTANCE else TurnDirection.none,
+                   dist(msg.nextTurnDistance),
+                   _side(msg.nextExitModifier) if float(msg.nextExitDistance) < NONE_DISTANCE else TurnDirection.none,
+                   dist(msg.nextExitDistance))
 
 
 class LaneTurnController:

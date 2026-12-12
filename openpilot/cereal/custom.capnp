@@ -554,6 +554,11 @@ struct NavRouteSP @0xb057204d7deadf3f {
   turnAngle @27 :Float32;            # deg the route turns there, right positive
   exitDistance @28 :Float32;         # signed m to the route's next exit ramp or fork (from 150 m after it)
   exitModifier @29 :Text;            # "slight right", "left", ...
+  # the maneuver after the ones above (a quick second turn or fork), same conventions; 10000 = none
+  nextTurnDistance @30 :Float32;
+  nextTurnModifier @31 :Text;
+  nextExitDistance @32 :Float32;
+  nextExitModifier @33 :Text;
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {

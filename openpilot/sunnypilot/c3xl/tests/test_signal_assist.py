@@ -230,3 +230,23 @@ def test_a_quick_second_fork_switches_the_signal_at_once():
   assert a.update(3.0, route(exit_=(L, 70.0)), True, v, True, False) == (True, False)
   # a maneuver ahead beats one that is passed, whichever kind
   assert wanted(route(turn=(L, 30.0), exit_=(R, -10.0)), False, v) == ("turn", L)
+
+
+def test_the_maneuver_after_the_first_counts_as_soon_as_the_first_is_passed():
+  @dataclass(frozen=True)
+  class Route2(RouteTurn):
+    next_direction: int = N
+    next_distance: float = NONE_DISTANCE
+    next_exit_direction: int = N
+    next_exit_distance: float = NONE_DISTANCE
+  v = 14.0
+  # a right turn at its point, a left turn 60 m on: the left is signalled from the moment the right is passed, not from the midpoint
+  assert wanted(Route2(R, 1.0, N, NONE_DISTANCE, L, 61.0), False, v) == ("turn", R)    # the first is still ahead
+  assert wanted(Route2(R, -1.0, N, NONE_DISTANCE, L, 59.0), False, v) == ("turn", L)   # passed: the second
+  assert wanted(Route2(R, -1.0, N, NONE_DISTANCE), False, v) == ("turn", R)            # no second: the first until it is 10 m behind
+  # a second fork far ahead is not signalled yet
+  assert wanted(Route2(N, NONE_DISTANCE, R, 10.0, N, NONE_DISTANCE, L, 1000.0), True, 27.0) == ("exit", R)
+  assert wanted(Route2(N, NONE_DISTANCE, R, -5.0, N, NONE_DISTANCE, L, 90.0), True, 27.0) == ("exit", L)
+  a = SignalAssist()
+  assert a.update(0.0, Route2(N, NONE_DISTANCE, R, 10.0, N, NONE_DISTANCE, L, 90.0), True, 27.0, False, False) == (False, True)
+  assert a.update(1.0, Route2(N, NONE_DISTANCE, R, -17.0, N, NONE_DISTANCE, L, 73.0), True, 27.0, False, True) == (True, False)

@@ -213,35 +213,71 @@ def test_the_whole_route_message_fills_with_numpy_numbers_everywhere():
 
 def test_a_quick_second_fork_is_reported_while_the_first_is_passed():
   from types import SimpleNamespace as NS
-  from openpilot.sunnypilot.navd import route_matcher as rm
   steps = [NS(maneuver_type="off ramp", modifier="slight right", start=1000.0),
            NS(maneuver_type="fork", modifier="slight left", start=1150.0),
            NS(maneuver_type="fork", modifier="slight right", start=3000.0)]
-  model = NS(steps=steps)
-  assert rm.RouteModel.nearest_exit(model, 400.0) == (600.0, "slight right")      # the first, still ahead
-  assert rm.RouteModel.nearest_exit(model, 1060.0, ahead=600.0) == (90.0, "slight left")  # 60 m past the first: the second one
-  assert rm.RouteModel.nearest_exit(model, 1300.0) == (-150.0, "slight left")     # past both: the last one passed
-  assert rm.RouteModel.nearest_exit(model, 1700.0, ahead=3000.0) == (1300.0, "slight right")
+  model = _fake_model(steps)
+  assert model.nearest_exit(400.0) == (600.0, "slight right")      # the first, still ahead
+  assert model.nearest_exit(1060.0, ahead=600.0) == (90.0, "slight left")  # 60 m past the first: the second one
+  assert model.nearest_exit(1300.0) == (-150.0, "slight left")     # past both: the last one passed
+  assert model.nearest_exit(1700.0, ahead=3000.0) == (1300.0, "slight right")
 
 
 def test_the_next_turn_is_reported_far_ahead_and_a_quick_second_turn_takes_over_from_the_passed_one():
   import math
   from types import SimpleNamespace as NS
-  from openpilot.sunnypilot.navd import route_matcher as rm
 
   def turn(start, modifier):
     return NS(maneuver_type="turn", modifier=modifier, start=start, bearing_before=math.nan, bearing_after=math.nan)
-  model = NS(steps=[turn(1000.0, "right"), turn(1060.0, "left"), turn(2000.0, "right")])
-  assert rm.RouteModel.nearest_turn(model, 700.0)[:2] == (300.0, "right")      # 300 m ahead: reported (80 m before)
-  assert rm.RouteModel.nearest_turn(model, 995.0)[:2] == (5.0, "right")
-  assert rm.RouteModel.nearest_turn(model, 1005.0)[:2] == (-5.0, "right")       # 5 m past the first: still its turn
-  assert rm.RouteModel.nearest_turn(model, 1016.0)[:2] == (44.0, "left")        # 16 m past it: the second, 44 m on
-  assert rm.RouteModel.nearest_turn(model, 1035.0)[:2] == (25.0, "left")
-  far = NS(steps=[turn(1000.0, "right"), turn(1100.0, "left")])
-  assert rm.RouteModel.nearest_turn(far, 1008.0)[:2] == (-8.0, "right")         # 8 m past the first: its turn, the second is 92 m on
-  assert rm.RouteModel.nearest_turn(far, 1020.0)[:2] == (80.0, "left")          # 20 m past it: the second
-  near = NS(steps=[turn(1000.0, "right"), turn(1025.0, "left")])
-  assert rm.RouteModel.nearest_turn(near, 1008.0)[:2] == (17.0, "left")          # 25 m on: the second is within 30 m, it takes over
-  assert rm.RouteModel.nearest_turn(near, 1000.0)[:2] == (0.0, "right")
-  assert rm.RouteModel.nearest_turn(near, 995.0)[:2] == (5.0, "right")
-  assert rm.RouteModel.nearest_turn(near, 1012.0)[:2] == (13.0, "left")         # the second is within 30 m: it takes over from the first
+  model = _fake_model([turn(1000.0, "right"), turn(1060.0, "left"), turn(2000.0, "right")])
+  assert model.nearest_turn(700.0)[:2] == (300.0, "right")      # 300 m ahead: reported (80 m before)
+  assert model.nearest_turn(995.0)[:2] == (5.0, "right")
+  assert model.nearest_turn(1005.0)[:2] == (-5.0, "right")       # 5 m past the first: still its turn
+  assert model.nearest_turn(1016.0)[:2] == (44.0, "left")        # 16 m past it: the second, 44 m on
+  assert model.nearest_turn(1035.0)[:2] == (25.0, "left")
+  far = _fake_model([turn(1000.0, "right"), turn(1100.0, "left")])
+  assert far.nearest_turn(1008.0)[:2] == (-8.0, "right")         # 8 m past the first: its turn, the second is 92 m on
+  assert far.nearest_turn(1020.0)[:2] == (80.0, "left")          # 20 m past it: the second
+  near = _fake_model([turn(1000.0, "right"), turn(1025.0, "left")])
+  assert near.nearest_turn(1008.0)[:2] == (17.0, "left")          # 25 m on: the second is within 30 m, it takes over
+  assert near.nearest_turn(1000.0)[:2] == (0.0, "right")
+  assert near.nearest_turn(995.0)[:2] == (5.0, "right")
+  assert near.nearest_turn(1012.0)[:2] == (13.0, "left")         # the second is within 30 m: it takes over from the first
+
+
+def test_the_maneuver_after_the_next_one_is_found():
+  import math
+  from types import SimpleNamespace as NS
+
+  def turn(start, modifier):
+    return NS(maneuver_type="turn", modifier=modifier, start=start, bearing_before=math.nan, bearing_after=math.nan)
+
+  def ramp(start, modifier, kind="fork"):
+    return NS(maneuver_type=kind, modifier=modifier, start=start, bearing_before=math.nan, bearing_after=math.nan)
+  model = _fake_model([turn(1000.0, "right"), turn(1060.0, "left"), turn(1400.0, "right"), ramp(2000.0, "slight right", "off ramp"),
+                       ramp(2100.0, "slight left")])
+  first = model.nearest_turn(900.0)
+  assert first[:2] == (100.0, "right")
+  assert model.following_turn(900.0, first[0])[:2] == (160.0, "left")
+  assert model.following_turn(1500.0, 0.0) is None
+  exit_ = model.nearest_exit(1500.0, ahead=3000.0)
+  assert exit_ == (500.0, "slight right")
+  assert model.following_exit(1500.0, exit_[0]) == (600.0, "slight left")
+
+
+def test_the_route_message_has_a_slot_for_the_next_maneuver():
+  from openpilot.cereal import custom
+  out = custom.NavRouteSP.new_message()
+  out.nextTurnDistance, out.nextTurnModifier = 60.0, "left"
+  out.nextExitDistance, out.nextExitModifier = 90.0, "slight left"
+  assert out.nextTurnModifier == "left" and out.nextExitDistance == 90.0
+
+
+def _fake_model(steps):
+  """A route model with only the steps (the turn / exit lookups need nothing else)."""
+  from openpilot.sunnypilot.navd import route_matcher as rm
+
+  class FakeModel(rm.RouteModel):
+    def __init__(self, steps):
+      self.steps = steps
+  return FakeModel(steps)
