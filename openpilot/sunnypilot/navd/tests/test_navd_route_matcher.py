@@ -209,3 +209,16 @@ def test_the_whole_route_message_fills_with_numpy_numbers_everywhere():
     m.RouteEngineSP.send_route_sp(engine)
   sp = engine.pm.send.call_args.args[1].navRouteSP
   assert sp.active and sp.onRoute and sp.progress == 100.0 and len(sp.curveDistances) == len(sp.curveSpeeds) > 0
+
+
+def test_a_quick_second_fork_is_reported_while_the_first_is_passed():
+  from types import SimpleNamespace as NS
+  from openpilot.sunnypilot.navd import route_matcher as rm
+  steps = [NS(maneuver_type="off ramp", modifier="slight right", start=1000.0),
+           NS(maneuver_type="fork", modifier="slight left", start=1150.0),
+           NS(maneuver_type="fork", modifier="slight right", start=3000.0)]
+  model = NS(steps=steps)
+  assert rm.RouteModel.nearest_exit(model, 400.0) == (600.0, "slight right")      # the first, still ahead
+  assert rm.RouteModel.nearest_exit(model, 1060.0, ahead=600.0) == (90.0, "slight left")  # 60 m past the first: the second one
+  assert rm.RouteModel.nearest_exit(model, 1300.0) == (-150.0, "slight left")     # past both: the last one passed
+  assert rm.RouteModel.nearest_exit(model, 1700.0, ahead=3000.0) == (1300.0, "slight right")

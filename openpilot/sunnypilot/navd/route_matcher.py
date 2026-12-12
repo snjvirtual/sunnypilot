@@ -376,13 +376,20 @@ class RouteModel:
           best = (step.start - s, step.modifier, angle)
     return best
 
-  def nearest_exit(self, s: float, behind: float = 150.0, ahead: float = 600.0) -> tuple[float, str] | None:
-    """(signed metres to it, modifier) of the route's next exit ramp or fork (from `behind` m after it), None."""
-    for step in self.steps:
-      if step.maneuver_type in ("off ramp", "fork") and ("left" in step.modifier or "right" in step.modifier) and \
-         -behind <= step.start - s <= ahead:
-        return step.start - s, step.modifier
-    return None
+  def nearest_exit(self, s: float, behind: float = 150.0, ahead: float = 600.0, quick_fork: float = 500.0) -> tuple[float, str] | None:
+    """(signed metres to it, modifier) of the route's next exit ramp or fork (from `behind` m after it), None. A ramp often forks
+    again soon: while the car is still past the first one (negative distance), a second one within `quick_fork` m ahead is reported
+    instead, so the signal can switch sides in time."""
+    found = [(step.start - s, step.modifier) for step in self.steps
+             if step.maneuver_type in ("off ramp", "fork") and ("left" in step.modifier or "right" in step.modifier)
+             and -behind <= step.start - s <= ahead]
+    if not found:
+      return None
+    if found[0][0] < 0:
+      for distance, modifier in found[1:]:
+        if 0 <= distance <= quick_fork:
+          return distance, modifier
+    return found[0]
 
   def sight_distance(self, at: float) -> float:
     """How far before `at` the road runs straight enough to see it (up to SIGHT_MAX): the road turning more than SIGHT_TURN_DEG

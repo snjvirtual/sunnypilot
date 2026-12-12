@@ -217,3 +217,16 @@ def test_the_setting_is_a_file_off_by_default(tmp_path, monkeypatch):
   assert c3xl_settings.turn_signal_assist_enabled()
   c3xl_settings.set_turn_signal_assist_enabled(False)
   assert not c3xl_settings.turn_signal_assist_enabled()
+
+
+def test_a_quick_second_fork_switches_the_signal_at_once():
+  v = 20.0
+  # still 60 m past the ramp's first fork (right), the next fork (left) 90 m ahead: the one ahead wins
+  assert wanted(route(exit_=(L, 90.0)), True, v) == ("exit", L)
+  a = SignalAssist()
+  assert a.update(0.0, route(exit_=(R, -20.0)), True, v, False, False) == (False, True)
+  assert a.update(1.0, route(exit_=(R, -40.0)), True, v, False, True) == (False, True)
+  assert a.update(2.0, route(exit_=(L, 90.0)), True, v, False, True) == (True, False)  # the car's own signal still shows the old side
+  assert a.update(3.0, route(exit_=(L, 70.0)), True, v, True, False) == (True, False)
+  # a maneuver ahead beats one that is passed, whichever kind
+  assert wanted(route(turn=(L, 30.0), exit_=(R, -10.0)), False, v) == ("turn", L)

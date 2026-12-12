@@ -113,12 +113,13 @@ def wanted(route: RouteTurn | None, motorway: bool, v_ego: float, limit_mps: flo
   if route.exit_direction != TurnDirection.none and v >= EXIT_MIN_SPEED:
     if -EXIT_PASSED <= route.exit_distance <= exit_window(motorway, limit_mps, v):
       kind = "exit" if route.exit_distance <= final_window(motorway, limit_mps, v) else "lane"
-      options.append((max(route.exit_distance, 0.0), (kind, route.exit_direction)))
+      options.append((route.exit_distance, (kind, route.exit_direction)))
   if route.direction != TurnDirection.none:
     seconds, low, high = TURN_WINDOW
     if -TURN_PASSED <= route.distance <= _clamp(seconds * v, low, high):
-      options.append((max(route.distance, 0.0), ("turn", route.direction)))
-  return min(options)[1] if options else None
+      options.append((route.distance, ("turn", route.direction)))
+  # a maneuver still ahead beats one that is passed (the next fork on a ramp: the signal switches sides in time)
+  return min(options, key=lambda option: (option[0] < 0, abs(option[0])))[1] if options else None
 
 
 class SignalAssist:
