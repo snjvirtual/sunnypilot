@@ -328,7 +328,7 @@ def test_the_turn_desire_starts_only_close_to_the_turn_point_and_a_left_turn_lat
   """Dec 11 drive: the model began steering left 26-37 m (3-4 s) before a junction, cut the corner into the oncoming lane."""
   from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import RouteTurn, TurnDirection
   v = 8.8  # about 32 km/h
-  for distance, left, right in ((48.0, False, False), (30.0, False, False), (18.0, False, True), (13.0, True, True), (12.0, True, True)):
+  for distance, left, right in ((48.0, False, False), (30.0, False, False), (25.0, True, False), (18.0, True, True), (12.0, True, True)):
     c = make_controller()
     c.update_lane_turn(False, False, True, False, v, RouteTurn(TurnDirection.turnLeft, distance))
     assert (c.get_turn_direction() == TurnDirection.turnLeft) == left, (distance, "left")

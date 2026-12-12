@@ -29,10 +29,12 @@ LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 #     isn't done and its point isn't passed.
 # (5) the turn desire for the route's own turn starts only close to the turn point, not as soon as the blinker is on at low speed: from
 #     TURN_START (base m, seconds of driving) before it. On the Dec 11 drive the model began steering left 26-37 m (3-4 s) before a
-#     junction, cut the corner into the oncoming lane and the driver had to take over. A left turn starts later than a right one, so
-#     the car drives up to the middle of the junction first. Beyond ROUTE_TURN_WATCH m the route's turn is too far to be the turn meant.
+#     junction (about 40 m before the route's turn point, in front of the stop line), cut the corner into the oncoming lane and the
+#     driver had to take over. The route's turn point is on the exit side of the junction; the owner's own left turn starts to turn
+#     about 19 m (3 s, 22 km/h) before it, level with the middle of the junction, and is 45 degrees round 1.5 m before it.
+#     Beyond ROUTE_TURN_WATCH m the route's turn is too far to be the turn meant.
 ROUTE_TURN_AHEAD = 60.0  # m before the turn point
-TURN_START = {TurnDirection.turnLeft: (5.0, 1.0), TurnDirection.turnRight: (6.0, 1.5)}
+TURN_START = {TurnDirection.turnLeft: (5.0, 2.5), TurnDirection.turnRight: (6.0, 1.5)}
 ROUTE_TURN_WATCH = 150.0
 ROUTE_TURN_PASSED = 15.0  # m after it
 ROUTE_TURN_HOLD_FRAMES = 40  # 2 s at the model's 20 Hz
