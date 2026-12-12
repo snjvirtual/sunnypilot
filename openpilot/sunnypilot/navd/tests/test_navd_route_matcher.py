@@ -222,3 +222,26 @@ def test_a_quick_second_fork_is_reported_while_the_first_is_passed():
   assert rm.RouteModel.nearest_exit(model, 1060.0, ahead=600.0) == (90.0, "slight left")  # 60 m past the first: the second one
   assert rm.RouteModel.nearest_exit(model, 1300.0) == (-150.0, "slight left")     # past both: the last one passed
   assert rm.RouteModel.nearest_exit(model, 1700.0, ahead=3000.0) == (1300.0, "slight right")
+
+
+def test_the_next_turn_is_reported_far_ahead_and_a_quick_second_turn_takes_over_from_the_passed_one():
+  import math
+  from types import SimpleNamespace as NS
+  from openpilot.sunnypilot.navd import route_matcher as rm
+
+  def turn(start, modifier):
+    return NS(maneuver_type="turn", modifier=modifier, start=start, bearing_before=math.nan, bearing_after=math.nan)
+  model = NS(steps=[turn(1000.0, "right"), turn(1060.0, "left"), turn(2000.0, "right")])
+  assert rm.RouteModel.nearest_turn(model, 700.0)[:2] == (300.0, "right")      # 300 m ahead: reported (80 m before)
+  assert rm.RouteModel.nearest_turn(model, 995.0)[:2] == (5.0, "right")
+  assert rm.RouteModel.nearest_turn(model, 1005.0)[:2] == (-5.0, "right")       # 5 m past the first: still its turn
+  assert rm.RouteModel.nearest_turn(model, 1016.0)[:2] == (44.0, "left")        # 16 m past it: the second, 44 m on
+  assert rm.RouteModel.nearest_turn(model, 1035.0)[:2] == (25.0, "left")
+  far = NS(steps=[turn(1000.0, "right"), turn(1100.0, "left")])
+  assert rm.RouteModel.nearest_turn(far, 1008.0)[:2] == (-8.0, "right")         # 8 m past the first: its turn, the second is 92 m on
+  assert rm.RouteModel.nearest_turn(far, 1020.0)[:2] == (80.0, "left")          # 20 m past it: the second
+  near = NS(steps=[turn(1000.0, "right"), turn(1025.0, "left")])
+  assert rm.RouteModel.nearest_turn(near, 1008.0)[:2] == (17.0, "left")          # 25 m on: the second is within 30 m, it takes over
+  assert rm.RouteModel.nearest_turn(near, 1000.0)[:2] == (0.0, "right")
+  assert rm.RouteModel.nearest_turn(near, 995.0)[:2] == (5.0, "right")
+  assert rm.RouteModel.nearest_turn(near, 1012.0)[:2] == (13.0, "left")         # the second is within 30 m: it takes over from the first

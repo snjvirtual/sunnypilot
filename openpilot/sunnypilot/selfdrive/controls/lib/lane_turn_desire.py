@@ -35,7 +35,7 @@ LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 #     Beyond ROUTE_TURN_WATCH m the route's turn is too far to be the turn meant.
 ROUTE_TURN_AHEAD = 60.0  # m before the turn point
 TURN_START = {TurnDirection.turnLeft: (5.0, 2.5), TurnDirection.turnRight: (6.0, 1.5)}
-ROUTE_TURN_WATCH = 150.0
+ROUTE_TURN_WATCH = 500.0
 ROUTE_TURN_PASSED = 15.0  # m after it
 ROUTE_TURN_HOLD_FRAMES = 40  # 2 s at the model's 20 Hz
 BRANCH_BEHIND, BRANCH_AHEAD = 20.0, 50.0  # m: a road to turn into must be this close
