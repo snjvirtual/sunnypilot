@@ -28,7 +28,8 @@ def test_a_motorway_exit_is_a_lane_move_up_to_3750_m_ahead_then_the_ramp_signal_
   assert wanted(route(exit_=(R, 400.0)), True, v) == ("exit", R)
   assert wanted(route(exit_=(R, 5.0)), True, v) == ("exit", R)
   assert wanted(route(exit_=(R, -30.0)), True, v) == ("exit", R)  # still on the ramp's point
-  assert wanted(route(exit_=(R, -50.0)), True, v) is None         # passed
+  assert wanted(route(exit_=(R, -100.0)), True, v) == ("exit", R)  # the ramp is entered: the signal stays on (the exit-keep desire needs it)
+  assert wanted(route(exit_=(R, -130.0)), True, v) is None         # passed
   assert wanted(route(exit_=(R, 290.0)), True, 11.0) == ("exit", R) and wanted(route(exit_=(R, 310.0)), True, 11.0) == ("lane", R)  # slow: 300 m
   assert wanted(route(exit_=(R, 440.0)), True, 40.0) == ("exit", R) and wanted(route(exit_=(R, 460.0)), True, 40.0) == ("lane", R)  # fast: 450 m
 
