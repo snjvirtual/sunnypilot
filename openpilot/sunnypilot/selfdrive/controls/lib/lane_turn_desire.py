@@ -59,6 +59,8 @@ class RouteTurn:
   next_distance: float = NONE_DISTANCE
   next_exit_direction: int = TurnDirection.none
   next_exit_distance: float = NONE_DISTANCE
+  merge_direction: int = TurnDirection.none  # the merge onto another road (the end of an on-ramp): Turn Signal Assist signals it
+  merge_distance: float = NONE_DISTANCE
 
 
 def _side(modifier: str) -> int:
@@ -83,7 +85,9 @@ def route_turn(sm, v_ego: float, now: float | None = None) -> RouteTurn | None:
                    ROUTE_TURN_MODIFIERS.get(msg.nextTurnModifier, TurnDirection.none) if float(msg.nextTurnDistance) < NONE_DISTANCE else TurnDirection.none,
                    dist(msg.nextTurnDistance),
                    _side(msg.nextExitModifier) if float(msg.nextExitDistance) < NONE_DISTANCE else TurnDirection.none,
-                   dist(msg.nextExitDistance))
+                   dist(msg.nextExitDistance),
+                   _side(msg.mergeModifier) if float(msg.mergeDistance) < NONE_DISTANCE else TurnDirection.none,
+                   dist(msg.mergeDistance))
 
 
 class LaneTurnController:

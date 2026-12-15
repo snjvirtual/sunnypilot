@@ -250,3 +250,20 @@ def test_the_maneuver_after_the_first_counts_as_soon_as_the_first_is_passed():
   a = SignalAssist()
   assert a.update(0.0, Route2(N, NONE_DISTANCE, R, 10.0, N, NONE_DISTANCE, L, 90.0), True, 27.0, False, False) == (False, True)
   assert a.update(1.0, Route2(N, NONE_DISTANCE, R, -17.0, N, NONE_DISTANCE, L, 73.0), True, 27.0, False, True) == (True, False)
+
+
+def test_a_merge_is_signalled_from_150_to_450_m_ahead_until_60_m_past():
+  @dataclass(frozen=True)
+  class Route3(RouteTurn):
+    merge_direction: int = N
+    merge_distance: float = NONE_DISTANCE
+  v = 25.0  # 12 s = 300 m
+  assert wanted(Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, L, 400.0), False, v) is None
+  assert wanted(Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, L, 290.0), False, v) == ("merge", L)
+  assert wanted(Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, L, -50.0), False, v) == ("merge", L)
+  assert wanted(Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, L, -70.0), False, v) is None
+  assert wanted(Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, R, 460.0), False, 40.0) is None and \
+         wanted(Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, R, 440.0), False, 40.0) == ("merge", R)  # up to 450 m
+  assert wanted(Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, L, 100.0), False, 1.0) is None  # standing still: no merge
+  a = SignalAssist()
+  assert a.update(0.0, Route3(N, NONE_DISTANCE, N, NONE_DISTANCE, L, 200.0), False, v, False, False) == (True, False)
