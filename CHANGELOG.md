@@ -1,3 +1,14 @@
+snjvirtual C3XL update (2026-12-15, c3xl-dev-nav-radar: radar anticipation on the nav-swipe line)
+========================
+* New branch c3xl-dev-nav-radar = c3xl-sp-nav-swipe + the radar work of c3xl-dev-radar. Everything is off by default; start in Shadow mode (see docs/RADAR_ANTICIPATION.md)
+* Settings > Cruise > Radar Anticipation (rows only on cars that can use them):
+  * Hyundai/Kia CAN FD Radar Tracks: radard gets the radar's 32 tracks (0x210-0x21F) instead of the camera's single cruise-control lead; when the tracks stop for 0.25 s the single lead comes back by itself. Applied when the car starts
+  * Radar Lead Guards: radard's camera-to-radar matching caps the camera lead's uncertainty and never matches a moving camera lead to a track that has never moved
+  * Radar Anticipation (Shadow / Caps / Caps + Braking): caution (no acceleration for at least 1.5 s) for the car ahead of the lead braking, a vehicle moving into our lane, or a confirmed standing vehicle; a stop-point speed cap (at most 1.0 m/s^2) behind a confirmed standing vehicle; the Cut-in Safety Exception
+  * Standstill Gap (6 / 7 / 8 / 9 m) and Faster Pull-away (a 0.5 m/s^2 start request when the stopped lead moves away)
+* What it logs: longitudinalPlanSP.anticipation, also in Shadow mode
+* Not ported from c3xl-dev-radar: the traffic-light parts (older vision base)
+* Not tested on the car
 snjvirtual C3XL update (2026-12-10, nav-swipe curve speed + NNLC blend)
 ========================
 * The route message carries a second slot: the turn and the exit or fork after the next ones (nextTurnDistance / nextTurnModifier, nextExitDistance / nextExitModifier, up to 1.5 km ahead). Turn Signal Assist uses it: with two maneuvers close together (a right turn and a left a few tens of metres on, a ramp that forks again) the signal switches to the second one's side the moment the first one's point is passed, instead of waiting until the first is 10-15 m behind. Old logs and older builds have no such fields

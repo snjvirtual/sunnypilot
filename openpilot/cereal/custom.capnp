@@ -206,6 +206,9 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
   aTarget @5 :Float32;
   events @6 :List(OnroadEventSP.Event);
   e2eAlerts @7 :E2eAlerts;
+  # snjvirtual/sp: radar anticipation (sunnypilot/anticipation). Here and not in a service of its own because this prebuilt
+  # build's loggerd only logs the services it was built with: longitudinalPlanSP is one of them.
+  anticipation @8 :Anticipation;
 
   deprecated :group {
     dec @0 :DynamicExperimentalControlDEPRECATED;
@@ -306,11 +309,45 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
     sccVision @1;
     sccMap @2;
     speedLimitAssist @3;
+    anticipation @4;
   }
 
   struct E2eAlerts {
     greenLightAlert @0 :Bool;
     leadDepartAlert @1 :Bool;
+  }
+
+  struct Anticipation {
+    active @0 :Bool;          # a limit below acts on the plan now (engaged, not shadow, gas not pressed)
+    vCap @1 :Float32;         # m/s, the lowest speed cap of the sources; 0 = none
+    aMaxCap @2 :Float32;      # m/s^2, the lowest acceleration cap of the sources; 0 = none (see aMaxCapped)
+    aMaxCapped @3 :Bool;
+    source @4 :Text;          # the source of the limit that won, "" for none
+    governorLevel @5 :UInt8;  # unused here (the camera-network governor of c3xl-dev-radar); the slot keeps logs compatible
+    radar @6 :RadarAnticipation;
+    # @7 is the traffic-light block of c3xl-dev-radar; not used on this branch
+
+    struct RadarAnticipation {
+      enabled @0 :Bool;
+      mode @1 :UInt8;               # 0 shadow (log only), 1 acceleration caps, 2 caps + gentle braking
+      tracks @2 :UInt16;            # radar tracks this cycle
+      laneKnown @3 :Bool;           # both lane lines confident: lane offsets usable
+      caution @4 :Bool;             # acceleration capped at 0
+      cautionReason @5 :Text;
+      cutInTrackId @6 :Int32;       # -1 none
+      promoteTrackId @7 :Int32;     # -1 none: the safety exception's close incoming vehicle
+      standingDist @8 :Float32;     # m, a standing vehicle in our lane, 0 none
+      standingConfirmed @9 :Bool;   # by the model's lead, its plan or leadOne
+      vCap @10 :Float32;            # m/s, 0 none
+      aMaxCap @11 :Float32;
+      aMaxCapped @12 :Bool;
+      leadTwoAheadDecel @13 :Float32;  # m/s^2, the car ahead of the lead, 0 when none
+      goEnabled @14 :Bool;          # faster pull-away switch (acts only when on; logged either way)
+      goState @15 :UInt8;           # 0 idle, 1 armed (stopped behind a lead), 2 the lead is pulling away
+      goLeadGap @16 :Float32;       # m, the standing/departing lead's gap, 0 none
+      goLeadSpeed @17 :Float32;     # m/s, its speed
+      gapOffset @18 :Float32;       # m added to the planner's lead obstacles: < 0 standstill gap, > 0 pull-away
+    }
   }
 }
 

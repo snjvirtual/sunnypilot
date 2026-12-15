@@ -19,6 +19,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
+from openpilot.sunnypilot.anticipation.planner import AnticipationPlanner
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 CURVE_SETTINGS_REFRESH_S = 5.0
@@ -45,6 +46,7 @@ class LongitudinalPlannerSP:
     self.source = LongitudinalPlanSource.cruise
     self.e2e_alerts_helper = E2EAlertsHelper()
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
+    self.anticipation = AnticipationPlanner(CP, CP_SP)  # snjvirtual/sp: radar anticipation, traffic lights
 
     self.output_v_target = 0.
     self.output_a_target = 0.
@@ -73,11 +75,15 @@ class LongitudinalPlannerSP:
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
                     self.resolver.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp)
 
+    # snjvirtual/sp: a stop-point speed cap from radar anticipation / traffic lights (none unless enabled and engaged)
+    self.anticipation.update(sm)
+
     targets = {
       LongitudinalPlanSource.cruise: (v_cruise, a_ego),
       LongitudinalPlanSource.sccVision: (self.scc.vision.output_v_target, self.scc.vision.output_a_target),
       LongitudinalPlanSource.sccMap: (self.scc.map.output_v_target, self.scc.map.output_a_target),
       LongitudinalPlanSource.speedLimitAssist: (self.sla.output_v_target, self.sla.output_a_target),
+      LongitudinalPlanSource.anticipation: (self.anticipation.v_target(v_cruise), a_ego),
     }
 
     self.source = min(targets, key=lambda k: targets[k][0])
@@ -113,6 +119,26 @@ class LongitudinalPlannerSP:
     if now - self._slow_in_read >= CURVE_SETTINGS_REFRESH_S:
       self._slow_in, self._slow_in_read = c3xl_settings.curve_slow_in_s(), now
     return self._slow_in
+
+  def radar_state_anticipation(self, sm: messaging.SubMaster):
+    """snjvirtual/sp: radarState for the MPC, with the radar's cut-in safety exception as leadTwo when it applies. Also
+    sets the MPC's lead-gap offset (extra standstill gap, faster pull-away)."""
+    v_ego = sm['carState'].vEgo
+    self.mpc.lead_gap_offset = self.anticipation.lead_gap_offset(v_ego)
+    return self.anticipation.radar_state_for_mpc(sm['radarState'], v_ego)
+
+  def start_kick_anticipation(self, a_target: float, should_stop: bool, v_ego: float) -> tuple[float, bool]:
+    """snjvirtual/sp: during a faster pull-away, until the car rolls, a firm start request instead of the planner's slow
+    ramp (the car only leaves its standstill hold at about 0.4 m/s^2)."""
+    return self.anticipation.start_kick(a_target, should_stop, v_ego)
+
+  def candidates_anticipation(self, candidates: list, e2e_source) -> list:
+    """snjvirtual/sp: during a faster pull-away the driving model's slower candidate is left out."""
+    return self.anticipation.filter_candidates(candidates, e2e_source)
+
+  def cap_accel_anticipation(self, a_target: float) -> float:
+    """snjvirtual/sp: the acceleration cap of radar anticipation / traffic lights (caution: 0), else a_target."""
+    return self.anticipation.cap_accel(a_target)
 
   def update(self, sm: messaging.SubMaster) -> None:
     self._update_curve_speed()
@@ -174,5 +200,8 @@ class LongitudinalPlannerSP:
     e2eAlerts = longitudinalPlanSP.e2eAlerts
     e2eAlerts.greenLightAlert = self.e2e_alerts_helper.green_light_alert
     e2eAlerts.leadDepartAlert = self.e2e_alerts_helper.lead_depart_alert
+
+    # snjvirtual/sp: radar anticipation / traffic lights, also what they would have done in shadow mode
+    self.anticipation.fill(longitudinalPlanSP.anticipation)
 
     pm.send('longitudinalPlanSP', plan_sp_send)
