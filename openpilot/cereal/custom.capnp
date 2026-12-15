@@ -596,6 +596,9 @@ struct NavRouteSP @0xb057204d7deadf3f {
   nextTurnModifier @31 :Text;
   nextExitDistance @32 :Float32;
   nextExitModifier @33 :Text;
+  # the merge onto a road (Mapbox "merge" maneuver: the end of an on-ramp, a lane that ends), signed m, 10000 = none
+  mergeDistance @34 :Float32;
+  mergeModifier @35 :Text;          # "slight left", "right", ...
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {

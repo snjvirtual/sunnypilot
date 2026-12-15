@@ -69,6 +69,8 @@ SIGHT_MAX = 150.0  # m: a junction this far along a straight approach is in view
 SIGHT_TURN_DEG = 30.0  # the road turning this much before a junction hides it
 SIGHT_DECEL = 2.5  # m/s^2: slow enough to stop from where it comes into view (a queue or a red light just round the corner)
 TURN_TYPES = ("turn", "end of road")
+EXIT_TYPES = ("off ramp", "fork", "on ramp")  # leaving the road for a ramp, a fork, or taking the ramp onto a motorway
+MERGE_TYPE = "merge"
 TURN_MODIFIERS = ("left", "right", "sharp left", "sharp right")
 NONE_DISTANCE = 10000.0  # "none" in navRouteSP's distances
 
@@ -377,7 +379,7 @@ class RouteModel:
 
   def _exits(self, s: float, behind: float, ahead: float) -> list[tuple[float, str]]:
     return [(step.start - s, step.modifier) for step in self.steps
-            if step.maneuver_type in ("off ramp", "fork") and ("left" in step.modifier or "right" in step.modifier)
+            if step.maneuver_type in EXIT_TYPES and ("left" in step.modifier or "right" in step.modifier)
             and -behind <= step.start - s <= ahead]
 
   def nearest_turn(self, s: float, behind: float = 50.0, ahead: float = 500.0) -> tuple[float, str, float] | None:
@@ -409,6 +411,15 @@ class RouteModel:
         if 0 <= distance <= quick_fork:
           return distance, modifier
     return found[0]
+
+  def nearest_merge(self, s: float, behind: float = 60.0, ahead: float = 600.0) -> tuple[float, str] | None:
+    """(signed metres to it, modifier) of the route's next merge onto another road (Mapbox "merge" with a left or right side:
+    the end of an on-ramp, a lane that ends), None."""
+    found = [(step.start - s, step.modifier) for step in self.steps
+             if step.maneuver_type == MERGE_TYPE and ("left" in step.modifier or "right" in step.modifier)
+             and -behind <= step.start - s <= ahead]
+    upcoming = [m for m in found if m[0] >= 0]
+    return min(upcoming) if upcoming else (max(found) if found else None)
 
   def following_exit(self, s: float, after: float, ahead: float = 1500.0) -> tuple[float, str] | None:
     """The route's exit or fork after the one `after` m from s, None."""

@@ -1,5 +1,5 @@
 """snjvirtual C3XL: Turn Signal Assist. With a navigation route openpilot turns on the car's turn signal for the route's next exit /
-fork and the route's next junction turn, and turns it off once it is passed.
+fork, the merge onto another road and the route's next junction turn, and turns it off once it is passed.
 
 An exit has two phases. Far out (3.75 km on a motorway or where the limit is 90 km/h or more, 1.25-1.9 km on a slower expressway,
 375-750 m in the city) the signal is a pulse of PULSE_S to move over, repeated with a gap (30 s and 400 m on fast roads, shorter as the exit
@@ -32,11 +32,14 @@ EXIT_PASSED = 120.0  # m after the exit point: the signal ends (it was 40 m: the
 EXIT_MIN_SPEED = 5.0  # m/s: not when (almost) stopped
 TURN_WINDOW = (21.0, 180.0, 450.0)  # seconds, min m, max m for a junction turn (about 300 m at 50 km/h)
 TURN_PASSED = 10.0  # m after the turn point
-MAX_SIGNAL_S = {"exit": 90.0, "turn": 180.0}  # one maneuver is never signalled longer than this
+MAX_SIGNAL_S = {"exit": 90.0, "turn": 180.0, "merge": 90.0}  # one maneuver is never signalled longer than this
 # the signal for the ramp itself only starts this far ahead (seconds, min m, max m): a highway / limit of 90+, an expressway, a city road
 FINAL_HIGHWAY = (15.0, 300.0, 450.0)
 FINAL_EXPRESSWAY = (12.0, 225.0, 375.0)
 FINAL_ROAD = (12.0, 150.0, 300.0)
+MERGE_WINDOW = (12.0, 150.0, 450.0)  # seconds, min m, max m before the merge point (the end of an on-ramp, a lane that ends)
+MERGE_PASSED = 60.0  # m after it: the signal ends
+MERGE_MIN_SPEED = 3.0
 # the lane phase: from the exit window down to the final window the signal is a pulse to move over, only while the model sees another
 # lane on that side; never two pulses closer than the gap (seconds, metres driven), shorter as the exit gets near so the car is in
 # the exit lane about 1 km before it, with some room for waiting on traffic in the next lane
@@ -114,6 +117,12 @@ def wanted(route: RouteTurn | None, motorway: bool, v_ego: float, limit_mps: flo
     if -EXIT_PASSED <= route.exit_distance <= exit_window(motorway, limit_mps, v):
       kind = "exit" if route.exit_distance <= final_window(motorway, limit_mps, v) else "lane"
       options.append((route.exit_distance, (kind, route.exit_direction)))
+  merge_direction = getattr(route, "merge_direction", TurnDirection.none)
+  merge_distance = getattr(route, "merge_distance", 10000.0)
+  if merge_direction != TurnDirection.none and v >= MERGE_MIN_SPEED:
+    seconds, low, high = MERGE_WINDOW
+    if -MERGE_PASSED <= merge_distance <= _clamp(seconds * v, low, high):
+      options.append((merge_distance, ("merge", merge_direction)))
   # the maneuver after the first of each kind (a quick second fork or turn): ahead of the first one's end it already counts, so the
   # signal switches the moment the first is passed
   next_exit_direction = getattr(route, "next_exit_direction", TurnDirection.none)

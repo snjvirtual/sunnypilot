@@ -233,7 +233,8 @@ def test_route_turn_reads_navroutesp():
     fields = {"active": True, "onRoute": True, "turnDistance": NONE_DISTANCE, "turnModifier": "", "turnAngle": 0.0,
               "branchLeftDistance": NONE_DISTANCE,
               "branchRightDistance": NONE_DISTANCE, "exitDistance": NONE_DISTANCE, "exitModifier": "",
-              "nextTurnDistance": NONE_DISTANCE, "nextTurnModifier": "", "nextExitDistance": NONE_DISTANCE, "nextExitModifier": ""}
+              "nextTurnDistance": NONE_DISTANCE, "nextTurnModifier": "", "nextExitDistance": NONE_DISTANCE, "nextExitModifier": "",
+              "mergeDistance": NONE_DISTANCE, "mergeModifier": ""}
     fields.update(msg)
     return NS(data={"navRouteSP": NS(**fields)}, recv_time={"navRouteSP": 100.0}, __getitem__=None)
 
@@ -250,6 +251,8 @@ def test_route_turn_reads_navroutesp():
                           exitDistance=200.0, exitModifier="slight right", nextExitDistance=700.0, nextExitModifier="slight left"), 10.0, now=100.5)
   assert second.next_direction == TurnDirection.turnLeft and second.next_distance == 105.0
   assert second.next_exit_direction == TurnDirection.turnLeft and second.next_exit_distance == 695.0
+  merging = route_turn(Bus(mergeDistance=300.0, mergeModifier="slight left"), 10.0, now=100.5)
+  assert merging.merge_direction == TurnDirection.turnLeft and merging.merge_distance == 295.0
   assert route_turn(Bus(), 10.0, now=100.5).direction == TurnDirection.none  # on the route, no turn near: still says so
   exit_ = route_turn(Bus(exitDistance=300.0, exitModifier="slight right"), 25.0, now=100.0)
   assert exit_.exit_direction == TurnDirection.turnRight and exit_.exit_distance == 300.0

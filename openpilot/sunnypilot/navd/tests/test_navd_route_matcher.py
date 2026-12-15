@@ -281,3 +281,17 @@ def _fake_model(steps):
     def __init__(self, steps):
       self.steps = steps
   return FakeModel(steps)
+
+
+def test_a_merge_is_found_and_an_on_ramp_counts_as_an_exit():
+  import math
+  from types import SimpleNamespace as NS
+
+  def step(kind, modifier, start):
+    return NS(maneuver_type=kind, modifier=modifier, start=start, bearing_before=math.nan, bearing_after=math.nan)
+  model = _fake_model([step("on ramp", "slight right", 1000.0), step("merge", "slight left", 1800.0), step("merge", "straight", 2500.0)])
+  assert model.nearest_exit(500.0, ahead=1000.0) == (500.0, "slight right")      # taking the on-ramp is like leaving by an exit
+  assert model.nearest_merge(1500.0) == (300.0, "slight left")
+  assert model.nearest_merge(1830.0) == (-30.0, "slight left")                    # just passed
+  assert model.nearest_merge(2300.0) is None                                      # "straight" has no side
+  assert model.nearest_merge(900.0) is None                                       # more than 600 m away

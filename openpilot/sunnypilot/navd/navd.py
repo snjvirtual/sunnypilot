@@ -441,7 +441,7 @@ class RouteEngineSP(RouteEngine):
     out = msg.navRouteSP
     out.routeId = int(getattr(self, 'route_id', 0))
     out.branchLeftDistance = out.branchRightDistance = out.signalDistance = out.stopSignDistance = NONE_DISTANCE
-    out.turnDistance = out.exitDistance = out.nextTurnDistance = out.nextExitDistance = NONE_DISTANCE
+    out.turnDistance = out.exitDistance = out.nextTurnDistance = out.nextExitDistance = out.mergeDistance = NONE_DISTANCE
     match, model = getattr(self, 'match', None), getattr(self, 'route_model', None)
     if match is not None and model is not None and self.route is not None:
       out.active = True
@@ -468,6 +468,9 @@ class RouteEngineSP(RouteEngine):
       out.turnDistance, out.turnModifier, out.turnAngle = (float(turn[0]), str(turn[1]), float(turn[2])) if turn is not None else (none, "", 0.0)
       exit_ = model.nearest_exit(match.progress, ahead=EXIT_REPORT_AHEAD) if match.on_route else None
       out.exitDistance, out.exitModifier = (float(exit_[0]), str(exit_[1])) if exit_ is not None else (none, "")
+      merge = model.nearest_merge(match.progress) if match.on_route else None
+      if merge is not None:
+        out.mergeDistance, out.mergeModifier = float(merge[0]), str(merge[1])
       if match.on_route and turn is not None:  # the maneuver after these (a quick second turn or fork): the signal can prepare for it
         following = model.following_turn(match.progress, turn[0])
         if following is not None:
