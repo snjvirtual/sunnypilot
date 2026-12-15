@@ -189,11 +189,21 @@ def set_turn_signal_control_enabled(on: bool) -> None:
 TURN_SIGNAL_TEST_S = 4.0  # a test request counts for this long after the button press
 
 
-def turn_signal_test() -> str | None:
-  """'left' or 'right' while a Turn Signal Test request is fresh; None otherwise (including 'off')."""
+def _boot_id() -> str:
+  """This boot's id: a stamp from an earlier boot never counts (the monotonic clock starts again at every boot, so a stamp of
+  51 s replayed the 4 s test at 51-55 s of uptime of every later boot)."""
   try:
-    side, stamp = (EXTRA / "TurnSignalTest").read_text().split()
-    if side in ("left", "right") and 0.0 <= time.monotonic() - float(stamp) <= TURN_SIGNAL_TEST_S:
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+  except OSError:
+    return "unknown"
+
+
+def turn_signal_test() -> str | None:
+  """'left' or 'right' while a Turn Signal Test request is fresh (same boot, within TURN_SIGNAL_TEST_S); None otherwise
+  (including 'off' and any request left over from an earlier boot)."""
+  try:
+    side, stamp, boot = (EXTRA / "TurnSignalTest").read_text().split()
+    if side in ("left", "right") and boot == _boot_id() and 0.0 <= time.monotonic() - float(stamp) <= TURN_SIGNAL_TEST_S:
       return side
   except (OSError, ValueError):
     pass
@@ -206,7 +216,7 @@ def set_turn_signal_test(side: str) -> None:
     return
   EXTRA.mkdir(parents=True, exist_ok=True)
   tmp = EXTRA / "TurnSignalTest.tmp"
-  tmp.write_text(f"{side} {time.monotonic():.3f}")
+  tmp.write_text(f"{side} {time.monotonic():.3f} {_boot_id()}")
   os.replace(tmp, EXTRA / "TurnSignalTest")
 
 

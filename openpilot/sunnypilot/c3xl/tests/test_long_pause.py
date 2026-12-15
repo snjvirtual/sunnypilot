@@ -171,3 +171,17 @@ def test_the_watch_does_not_count_the_gas_and_ignores_a_normal_engage():
   # engaging with the stock cruise still coming up (no brake pause happened) never trips the watch
   for t in range(20):
     assert not w2.update(float(t), True, False, False, False, True)
+
+
+def test_a_turn_signal_test_request_from_an_earlier_boot_never_replays(extra, monkeypatch):
+  """Dec 11 logs: the stamp 'left 51.119' of an earlier boot replayed the 4 s test at 51-55 s of uptime of every later boot."""
+  monkeypatch.setattr(c3xl_settings.time, "monotonic", lambda: 51.5)
+  (extra / "TurnSignalTest").write_text("left 51.119")  # the old format, no boot id
+  assert c3xl_settings.turn_signal_test() is None
+  (extra / "TurnSignalTest").write_text("left 51.119 some-other-boot")
+  assert c3xl_settings.turn_signal_test() is None
+  monkeypatch.setattr(c3xl_settings, "_boot_id", lambda: "this-boot")
+  c3xl_settings.set_turn_signal_test("left")
+  assert c3xl_settings.turn_signal_test() == "left"
+  monkeypatch.setattr(c3xl_settings, "_boot_id", lambda: "next-boot")  # the same stamp, the next boot
+  assert c3xl_settings.turn_signal_test() is None
