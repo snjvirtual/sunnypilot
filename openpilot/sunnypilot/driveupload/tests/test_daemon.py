@@ -62,19 +62,13 @@ class CPStub:
     self.notCar = notCar
 
 
-def test_logging_starts_with_comma_on_the_c3xl_even_parked(monkeypatch):
-  monkeypatch.setattr(pc, "C3XL", True)
-  assert pc.logging(False, P(DisableLogging=False), CPStub())  # parked, car off: still logging
-  assert pc.logging(True, P(DisableLogging=False), CPStub())
-  assert not pc.logging(False, P(DisableLogging=True), CPStub(notCar=True))  # the existing DisableLogging switch still wins
-  assert pc.started_or_c3xl(False, P(), CPStub()) and pc.started_or_c3xl(True, P(), CPStub())
-
-
-def test_logging_elsewhere_is_unchanged(monkeypatch):
-  monkeypatch.setattr(pc, "C3XL", False)
-  assert not pc.logging(False, P(DisableLogging=False), CPStub())
-  assert pc.logging(True, P(DisableLogging=False), CPStub())
-  assert not pc.started_or_c3xl(False, P(), CPStub())
+def test_nothing_is_logged_parked_or_without_a_car_on_the_c3xl_too(monkeypatch):
+  for c3xl in (True, False):
+    monkeypatch.setattr(pc, "C3XL", c3xl)
+    assert not pc.logging(False, P(DisableLogging=False), CPStub())  # parked / car off / no car connected: no logging
+    assert pc.logging(True, P(DisableLogging=False), CPStub())
+    assert not pc.logging(True, P(DisableLogging=True), CPStub(notCar=True))  # the existing DisableLogging switch still wins
+    assert not pc.started_or_c3xl(False, P(), CPStub()) and pc.started_or_c3xl(True, P(), CPStub())
 
 
 def test_cameras_and_encoders_stay_onroad_only():

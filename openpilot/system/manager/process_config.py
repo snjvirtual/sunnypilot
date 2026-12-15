@@ -28,12 +28,12 @@ def iscar(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def logging(started: bool, params: Params, CP: car.CarParams) -> bool:
   run = (not CP.notCar) or not params.get_bool("DisableLogging")
-  # snjvirtual C3XL: log from the moment comma starts, parked too (loggerd rotates segments on a timer without cameras)
-  return (started or C3XL) and run
+  # snjvirtual C3XL: only while the car is on (started): nothing is logged parked, with the car off, or with no car connected
+  return started and run
 
 def started_or_c3xl(started: bool, params: Params, CP: car.CarParams) -> bool:
-  """C3XL: the system-side logs (process stats, journal) run all the time, so a parked log has them too."""
-  return started or C3XL
+  """The system-side logs (process stats, journal) run only while the car is on, like the rest of the logs."""
+  return started
 
 def ublox_available() -> bool:
   return os.path.exists('/dev/ttyHS0') and not os.path.exists('/persist/comma/use-quectel-gps')
