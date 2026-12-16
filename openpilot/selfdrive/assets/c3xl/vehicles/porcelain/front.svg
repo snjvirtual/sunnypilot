@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 145" width="512" height="412">
+<defs>
+ <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F9FA"/><stop offset="1" stop-color="#D5DBE0"/></linearGradient>
+ <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F2F4F6"/><stop offset="1" stop-color="#E2E6EA"/></linearGradient>
+ <linearGradient id="flank" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4E8EC"/><stop offset="1" stop-color="#BFC6CD"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A3ACB5"/><stop offset="1" stop-color="#7C8690"/></linearGradient>
+ <linearGradient id="refl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.45"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+</defs>
+<rect x="14" y="124" width="26" height="21" rx="5" fill="#565D66"/><rect x="140" y="124" width="26" height="21" rx="5" fill="#565D66"/>
+<path d="M34 78 C38 42 52 22 70 20 L110 20 C128 22 142 42 146 78 Z" fill="url(#roof)"/><rect x="4" y="74" width="172" height="62" rx="21" fill="url(#body)"/>
+<path d="M40 74 C44 46 56 30 72 28 L108 28 C124 30 136 46 140 74 Z" fill="url(#glass)"/><path d="M52 68 C55 50 62 40 72 38 L84 38 L60 68 Z" fill="url(#refl)"/>
+<rect x="12" y="78" width="156" height="5" rx="2.5" fill="#FFFFFF" opacity="0.6"/>
+<path d="M14 90 L52 87 Q55 87 55 90 L54 94 L17 98 Q13 98 13 94 Z" fill="#FFFFFF" stroke="#B4BCC4" stroke-width="1"/>
+<path d="M166 90 L128 87 Q125 87 125 90 L126 94 L163 98 Q167 98 167 94 Z" fill="#FFFFFF" stroke="#B4BCC4" stroke-width="1"/>
+<rect x="62" y="104" width="56" height="11" rx="5.5" fill="#AEB6BE"/><rect x="30" y="121" width="120" height="8" rx="4" fill="#C4CAD0"/>
+</svg>

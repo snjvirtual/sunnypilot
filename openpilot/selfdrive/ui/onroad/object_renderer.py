@@ -25,7 +25,7 @@ TYRE = (15, 18, 20)
 class ObjectRenderer:
   def __init__(self):
     self.view = ObjectView()
-    self.style = "soft"  # flat / soft / glow / halo / pebble / capsule / line / silk / graphite / frost / wedge
+    self.style = "soft"  # flat / soft / glow / halo / pebble / capsule / line / silk / graphite / frost / wedge / img_porcelain / img_ink / img_studio
     self._sock = None
     self._points = []
     self._points_t = -1e9
@@ -342,6 +342,55 @@ class ObjectRenderer:
     rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.06, b.y + b.height * 0.74, w * 0.88, b.height * 0.18), 1.0, 10, self._c(tone, a, 0.78))
     if obj.lead:
       self._underline(x0, base, w, h, a, self.MINT)
+
+  # ------------------------------------------------------------------ image sets (selfdrive/assets/c3xl/vehicles/<set>/)
+  # Light neutral art, tinted per state with the calm palette (raylib's tint multiplies). Front view for oncoming cars,
+  # three-quarter views for close cars in the side lanes; the shadow and the lead's mint line are drawn shapes under it.
+  IMG_W, IMG_H = 512, 412  # the art's canvas is the car's 1.8 x 1.45 m box seen from behind
+
+  def _vehicle_texture(self, vset: str, view: str):
+    cache = self.__dict__.setdefault("_vehicle_tex", {})
+    key = (vset, view)
+    if key not in cache:
+      from openpilot.system.ui.lib.application import gui_app
+      tex = gui_app.texture(f"c3xl/vehicles/{vset}/{view}.png", self.IMG_W, self.IMG_H)
+      try:  # mipmaps keep the art clean when it is drawn a few pixels wide
+        rl.gen_texture_mipmaps(tex)
+        rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+      except Exception:
+        pass
+      cache[key] = tex
+    return cache[key]
+
+  @staticmethod
+  def _view_for(obj) -> str:
+    if obj.motion == ONCOMING:
+      return "front"
+    if obj.d < 25.0 and abs(obj.y) > 2.5:
+      return "rear_left" if obj.y > 0 else "rear_right"
+    return "rear"
+
+  def _draw_image(self, vset, x0, base, w, h, a, obj, tint=None) -> None:
+    self._soft_shadow(x0, base, w, h, a)
+    tex = self._vehicle_texture(vset, self._view_for(obj))
+    dh = w * self.IMG_H / self.IMG_W  # keep the art's aspect, bottom edge on the road
+    tone = tint or self._calm(obj)
+    rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tex.width, tex.height), rl.Rectangle(x0, base - dh, w, dh), rl.Vector2(0, 0), 0.0,
+                        rl.Color(tone[0], tone[1], tone[2], a))
+    if obj.lead:
+      self._underline(x0, base, w, h, a, self.MINT)
+
+  def _style_img_porcelain(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Porcelain (image): a smooth, toy-like car softly lit from above, tinted by state."""
+    self._draw_image("porcelain", x0, base, w, h, a, obj)
+
+  def _style_img_ink(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Ink (image): a fine light line drawing over a faint fill, tinted by state; the lead is drawn in mint."""
+    self._draw_image("ink", x0, base, w, h, a, obj, self.MINT if obj.lead else None)
+
+  def _style_img_studio(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Studio (image): a modelled car (mirrors, glass reflection, light signatures, diffuser), tinted by state."""
+    self._draw_image("studio", x0, base, w, h, a, obj)
 
   def close(self) -> None:
     self._sock = None

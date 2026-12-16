@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 145" width="512" height="412">
+<defs>
+ <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F9FA"/><stop offset="1" stop-color="#D5DBE0"/></linearGradient>
+ <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F2F4F6"/><stop offset="1" stop-color="#E2E6EA"/></linearGradient>
+ <linearGradient id="flank" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4E8EC"/><stop offset="1" stop-color="#BFC6CD"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A3ACB5"/><stop offset="1" stop-color="#7C8690"/></linearGradient>
+ <linearGradient id="refl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.45"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+</defs>
+<path d="M34 78 C38 42 52 22 70 20 L110 20 C128 22 142 42 146 78 Z" fill="#FFFFFF" fill-opacity="0.16"/><rect x="4" y="74" width="172" height="62" rx="21" fill="#FFFFFF" fill-opacity="0.16"/>
+<path d="M35 75 C38 42 52 22 70 20 L110 20 C128 22 142 42 145 75" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round"/><rect x="4" y="74" width="172" height="62" rx="21" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round"/><path d="M40 74 C44 46 56 30 72 28 L108 28 C124 30 136 46 140 74 Z" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" stroke-opacity="0.75"/>
+<path d="M18 136 L18 142 M38 136 L38 142 M142 136 L142 142 M162 136 L162 142" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" stroke-opacity="0.6"/>
+<path d="M16 92 L52 89 L52 94 L17 97 Z" fill="#FFFFFF"/><path d="M164 92 L128 89 L128 94 L163 97 Z" fill="#FFFFFF"/>
+<rect x="62" y="105" width="56" height="9" rx="4.5" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-opacity="0.75"/>
+</svg>

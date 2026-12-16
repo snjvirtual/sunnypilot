@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 145" width="512" height="412">
+<defs>
+ <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F9FA"/><stop offset="1" stop-color="#D5DBE0"/></linearGradient>
+ <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F2F4F6"/><stop offset="1" stop-color="#E2E6EA"/></linearGradient>
+ <linearGradient id="flank" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4E8EC"/><stop offset="1" stop-color="#BFC6CD"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A3ACB5"/><stop offset="1" stop-color="#7C8690"/></linearGradient>
+ <linearGradient id="refl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.45"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+</defs>
+<rect x="13" y="118" width="28" height="27" rx="6" fill="#565D66"/><rect x="139" y="118" width="28" height="27" rx="6" fill="#565D66"/>
+<path d="M34 78 C38 42 52 22 70 20 L110 20 C128 22 142 42 146 78 Z" fill="url(#roof)"/>
+<ellipse cx="27" cy="76" rx="9" ry="5" fill="#E8ECEF"/><ellipse cx="153" cy="76" rx="9" ry="5" fill="#E8ECEF"/>
+<path d="M4 98 Q4 74 30 72 L150 72 Q176 74 176 98 L176 118 Q176 136 158 136 L22 136 Q4 136 4 118 Z" fill="url(#body)"/>
+<path d="M10 84 Q12 76 30 75 L150 75 Q168 76 170 84 Z" fill="#FFFFFF" opacity="0.55"/>
+<path d="M46 72 C50 47 60 33 74 32 L106 32 C120 33 130 47 134 72 Z" fill="url(#glass)"/><path d="M50 70 C54 50 62 38 74 36 L92 36 L58 70 Z" fill="url(#refl)"/>
+<path d="M98 70 L112 40 L118 42 L106 70 Z" fill="#FFFFFF" opacity="0.18"/>
+<path d="M8 104 Q90 112 172 104" fill="none" stroke="#C2C9D0" stroke-width="1.2"/>
+<path d="M10 86 L44 86 Q48 86 48 90 L48 92 L22 92 L22 98 L12 98 Q9 98 9 95 L9 89 Q9 86 12 86 Z" fill="#FFFFFF" stroke="#B4BCC4" stroke-width="1"/>
+<path d="M170 86 L136 86 Q132 86 132 90 L132 92 L158 92 L158 98 L168 98 Q171 98 171 95 L171 89 Q171 86 168 86 Z" fill="#FFFFFF" stroke="#B4BCC4" stroke-width="1"/>
+<rect x="48" y="89" width="84" height="2.5" rx="1.25" fill="#FFFFFF"/>
+<rect x="70" y="100" width="40" height="12" rx="2.5" fill="#E2E6EA" stroke="#C2C9D0" stroke-width="1"/>
+<path d="M20 122 L160 122 Q164 122 162 126 L156 132 L24 132 L18 126 Q16 122 20 122 Z" fill="#8C949C"/>
+<rect x="44" y="124" width="10" height="5" rx="2.5" fill="#5E666E"/><rect x="126" y="124" width="10" height="5" rx="2.5" fill="#5E666E"/>
+</svg>

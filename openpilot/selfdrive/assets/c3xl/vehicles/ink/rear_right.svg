@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 145" width="512" height="412">
+<defs>
+ <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F9FA"/><stop offset="1" stop-color="#D5DBE0"/></linearGradient>
+ <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F2F4F6"/><stop offset="1" stop-color="#E2E6EA"/></linearGradient>
+ <linearGradient id="flank" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4E8EC"/><stop offset="1" stop-color="#BFC6CD"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A3ACB5"/><stop offset="1" stop-color="#7C8690"/></linearGradient>
+ <linearGradient id="refl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.45"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+</defs>
+<g transform="translate(180 0) scale(-1 1)">
+<path d="M24 80 C28 46 40 26 56 24 L90 24 C104 26 114 46 120 80 Z" fill="#FFFFFF" fill-opacity="0.16"/><path d="M96 24 L134 23 Q144 24 154 42 L169 66 Q177 70 177 79 L176 126 Q176 132 169 132 L110 136 Z" fill="#FFFFFF" fill-opacity="0.10"/><path d="M4 98 Q4 76 24 76 L108 76 Q128 76 128 98 L128 120 Q128 136 112 136 L20 136 Q4 136 4 120 Z" fill="#FFFFFF" fill-opacity="0.16"/>
+<path d="M104 24 L134 23 Q144 24 154 42 L169 66 Q177 70 177 79 L176 126 Q176 132 169 132 L128 135" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" stroke-opacity="0.7"/>
+<path d="M120 31 L133 30 Q140 31 147 44 L160 67 L124 73" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" stroke-opacity="0.5"/>
+<path d="M25 77 C28 46 40 26 56 24 L90 24 C104 26 114 46 119 77" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round"/>
+<path d="M4 98 Q4 76 24 76 L108 76 Q128 76 128 98 L128 120 Q128 136 112 136 L20 136 Q4 136 4 120 Z" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round"/><path d="M34 74 C38 50 46 36 60 35 L86 35 C98 36 106 50 110 74 Z" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" stroke-opacity="0.75"/>
+<rect x="11" y="91" width="26" height="6" rx="3" fill="#FFFFFF"/><rect x="95" y="91" width="26" height="6" rx="3" fill="#FFFFFF"/>
+<path d="M14 136 L14 142 M34 136 L34 142 M100 136 L100 142 M120 136 L120 142" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" stroke-opacity="0.6"/>
+</g>
+</svg>
