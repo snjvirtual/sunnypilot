@@ -17,6 +17,10 @@ checked again before it gets its real name. A file with its real name is always 
   `%APPDATA%\c3xl_receiver\key.txt` and the same text in `/data/params_extra/DriveUploadKey` on the device.
 - Device side: `/data/params_extra/DriveUploadHost` = `<this PC's Tailscale IP>:8765`. Drives are sent when parked;
   Settings > Device > Onroad Uploads also sends them while driving (slowly).
+- Several receivers (e.g. this PC in Windows and in Linux): one per line in `DriveUploadHost`, optionally named
+  (`windows=100.x.y.z:8765`, `linux=100.a.b.c:8765`). Each pass goes to the first one that answers and can take files
+  (the one that worked last is tried first); a paused, full or at-limit receiver is skipped meanwhile. A file verified
+  by either one is never sent again, so drives end up on whichever was running at the time. Use the same pairing key on all.
 
 Default folder: `%USERPROFILE%\c3xl_drives\from_device` (new on purpose: it never mixes with an older manual backup in
 `c3xl_drives\realdata`; a file that already exists under the same name and size counts as received without being re-checked).

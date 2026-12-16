@@ -60,25 +60,36 @@ class DriveUploader:
   def __init__(self, client: Client, root: str | Path, status_path: str | Path | None = None,
                allowed: Callable[[], bool] = lambda: True, rate: Callable[[], float | None] = lambda: None,
                sleep: Callable[[float], None] = time.sleep, mark: Callable[[Path], None] = mark_uploaded,
-               uploaded: Callable[[Path], bool] = is_uploaded, chunk: int = CHUNK, log: Callable[[str], None] = lambda m: None):
+               uploaded: Callable[[Path], bool] = is_uploaded, chunk: int = CHUNK, log: Callable[[str], None] = lambda m: None,
+               pc: str = "", pcs: int = 1):
     self.client, self.root = client, Path(root)
     self.status_path = Path(status_path) if status_path else None
     self.allowed, self.rate, self.sleep = allowed, rate, sleep
     self.mark, self.uploaded, self.chunk, self.log = mark, uploaded, chunk, log
+    self.pc, self.pcs = pc, pcs  # the receiver's name for the UI ("" = unnamed) and how many receivers are set up
     self.failures: dict[str, int] = {}
     self.stats = {"files_uploaded": 0, "bytes_uploaded": 0}
+    self.last_status: tuple[str, dict] | None = None
 
   # ---- status ----------------------------------------------------------------------------------------------------
   def write_status(self, state: str, **extra) -> None:
+    self.last_status = (state, extra)
     if self.status_path is None:
       return
+    where = {"pc": self.pc, "pcs": self.pcs} if (self.pc or self.pcs > 1) else {}
     try:
       self.status_path.parent.mkdir(parents=True, exist_ok=True)
       tmp = self.status_path.with_suffix(".tmp")
-      tmp.write_text(json.dumps({"state": state, "time": time.time(), **self.stats, **extra}))
+      tmp.write_text(json.dumps({"state": state, "time": time.time(), **self.stats, **where, **extra}))
       os.replace(tmp, self.status_path)
     except OSError:
       pass
+
+  def rewrite_status(self) -> None:
+    """Write this uploader's last status again (another receiver's write came after it)."""
+    if self.last_status is not None:
+      state, extra = self.last_status
+      self.write_status(state, **extra)
 
   # ---- what to send ----------------------------------------------------------------------------------------------
   def pending(self, segments: list[str]) -> list[tuple[str, Path]]:

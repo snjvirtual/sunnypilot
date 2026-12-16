@@ -45,11 +45,27 @@ def sidebar(status: dict, now: float | None = None) -> tuple[str, str]:
 
 
 def describe(status: dict, now: float | None = None) -> str:
+  """The Settings sentence. With several receivers (DriveUploadHost lists more than one PC) it names the one concerned."""
   _, _, sentence = classify(status, now)
-  if status.get("state") == "uploading" and classify(status, now) is not OFF:
+  if classify(status, now) is OFF:
+    return sentence
+  state = status.get("state")
+  pc = str(status.get("pc") or "")
+  try:
+    pcs = int(status.get("pcs", 1) or 1)
+  except (TypeError, ValueError):
+    pcs = 1
+  if state == "waiting_pc" and pcs > 1:
+    sentence = f"Waiting for a PC (none of the {pcs} in reach)"
+  elif state in ("idle", "uploaded") and pcs > 1:
+    sentence = "Everything is on the PCs" + (f", last to {pc}" if pc else "")
+  elif pc and state != "not_configured":
+    named = sentence.replace("The PC", pc, 1).replace("the PC", pc, 1)
+    sentence = named if named != sentence else f"{sentence} ({pc})"
+  if state == "uploading":
     files, left = int(status.get("pending_files", 0)), int(status.get("pending_bytes", 0))
     return f"{sentence}: {files} files, {left / 1e6:.0f} MB left"
-  if status.get("state") in ("idle", "uploaded") and classify(status, now) is not OFF:
+  if state in ("idle", "uploaded"):
     total = int(status.get("files_uploaded", 0))
     return sentence if not total else f"{sentence} ({total} files sent since start)"
   return sentence
