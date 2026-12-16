@@ -28,8 +28,9 @@ def env(monkeypatch, tmp_path):
   flag = tmp_path / "REBUILD"
   flag.write_text("yes\n")
   monkeypatch.setattr(nr, "head_sha", lambda: "head1")
+  monkeypatch.setattr(nr, "sources_key", lambda: "src1")
   for name, value in {"REBUILD_FLAG": flag, "SERVICES_PY": services, "LOGGERD": loggerd, "EXTRA": extra, "STATUS_FILE": extra / "s.json",
-                      "BACKUP": extra / "loggerd.backup", "BUILD_DIR": build}.items():
+                      "BACKUP": extra / "loggerd.backup", "BUILD_DIR": build, "BUILT": extra / "loggerd.built"}.items():
     monkeypatch.setattr(nr, name, value)
   return loggerd, build
 
@@ -141,6 +142,20 @@ def test_flag_builds_once_per_update(env):
   assert nr.needs_rebuild()[0] is False  # same update: not again at the next start
   nr.head_sha = lambda: "head2"  # an update brings the shipped binary back: build again
   assert nr.needs_rebuild()[0] is True
+
+
+def test_an_update_with_the_same_logger_sources_reuses_the_last_build(env):
+  loggerd, build = env
+  assert nr.rebuild(run=FakeScons(build, NEW, 0), export=export(build))
+  loggerd.write_bytes(OLD)  # an update: git brings the shipped logger back
+  nr.head_sha = lambda: "head2"
+  assert nr.needs_rebuild()[0] is True
+  assert nr.rebuild(run=lambda *a, **k: pytest.fail("no build"), export=lambda: pytest.fail("no export"))
+  assert loggerd.read_bytes() == NEW and status()["reused"] and status()["built_head"] == "head2"
+  nr.sources_key = lambda: "src2"  # the logger's sources changed: a real build
+  loggerd.write_bytes(OLD)
+  nr.head_sha = lambda: "head3"
+  assert nr.rebuild(run=FakeScons(build, NEW, 0), export=export(build)) and not status().get("reused")
 
 
 def test_flag_rebuilds_even_when_nothing_is_missing(env):

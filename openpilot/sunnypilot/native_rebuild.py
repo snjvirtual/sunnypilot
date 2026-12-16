@@ -32,6 +32,7 @@ LOGGERD = BASEDIR / "openpilot/system/loggerd/loggerd"
 EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
 STATUS_FILE = EXTRA / "NativeRebuild.json"
 BACKUP = EXTRA / "loggerd.backup"
+BUILT = EXTRA / "loggerd.built"  # the last binary built here, reused while the logger's sources stay the same
 BUILD_DIR = Path(os.environ.get("NATIVE_BUILD_DIR", "/data/build/loggerd"))
 SCONSTRUCT = "tools/c3xl_build/SConstruct"
 REBUILD_FLAG = BASEDIR / "tools/c3xl_build/REBUILD"  # "yes" (first word) = this release wants the device to rebuild
@@ -175,8 +176,35 @@ def export_sources() -> None:
   (BUILD_DIR / TARGETS[1]).unlink(missing_ok=True)  # the exported prebuilt binary: only a fresh link may pass
 
 
+def sources_key() -> str:
+  """What the logger is built from, as git sees it in the installed commit (the trees of SOURCES): equal keys, equal binary."""
+  ids = []
+  for path in SOURCES:
+    try:
+      ids.append(subprocess.run(["git", "-C", str(BASEDIR), "rev-parse", f"HEAD:{path}"], capture_output=True, text=True,
+                                check=True).stdout.strip())
+    except (OSError, subprocess.CalledProcessError):
+      return ""
+  return hashlib.sha256("\n".join(ids).encode()).hexdigest()
+
+
+def reuse_built(key: str) -> bool:
+  """An update brings the shipped logger back; when the sources are the ones the last build here used, that build is installed
+  again (a copy, not a build: no compiler running beside the UI and the camera right after an update)."""
+  status = read_status()
+  if not key or status.get("sources_key") != key or not BUILT.exists() or missing_services(BUILT):
+    return False
+  install(BUILT)
+  write_status("rebuilt", binary_sha=sha256(LOGGERD), services=len(service_names()), backup=str(BACKUP), built_head=head_sha(),
+               sources_key=key, reused=True)
+  return True
+
+
 def rebuild(run=subprocess.Popen, export=export_sources) -> bool:
   """One build; True when a new binary that knows every service is installed."""
+  key = sources_key()
+  if reuse_built(key):
+    return True
   missing_before = missing_services()
   write_status("building", missing_before=missing_before)
   try:
@@ -202,8 +230,12 @@ def rebuild(run=subprocess.Popen, export=export_sources) -> bool:
   still_missing = missing_services(built)
   if proc.returncode == 0 and built.exists() and not still_missing:
     install(built)
+    try:
+      shutil.copy2(built, BUILT)
+    except OSError:
+      key = ""  # not kept: the next update builds again
     write_status("rebuilt", binary_sha=sha256(LOGGERD), services=len(service_names()), backup=str(BACKUP),
-                 built_head=head_sha())
+                 built_head=head_sha(), sources_key=key)
     return True
   write_status("failed", returncode=proc.returncode, still_missing=still_missing, built_head=head_sha(),
                log_tail=(output or "")[-1500:])

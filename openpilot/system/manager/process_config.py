@@ -1,6 +1,7 @@
 import os
 import operator
 import platform
+import time
 
 from opendbc.car.structs import car
 from openpilot.cereal import custom
@@ -86,6 +87,16 @@ def nav_full_screen_map(started: bool, params: Params, CP: car.CarParams) -> boo
   from openpilot.sunnypilot.c3xl import settings as c3xl_settings
   return navigation_offroad_too(started, params, CP) and c3xl_settings.nav_fullscreen_enabled()
 
+# C3XL: the manager starts every process it may at once, and each Python one spends a second or two of CPU on its imports. The
+# ones nothing needs right after boot start later, so the UI, the cameras, the panda and the driving stack come up first.
+_MANAGER_START = time.monotonic()
+
+def after_boot(seconds: float, cond):
+  def run(started: bool, params: Params, CP: car.CarParams) -> bool:
+    return time.monotonic() - _MANAGER_START >= seconds and cond(started, params, CP)
+  run.__name__ = f"{cond.__name__}_after_{seconds:.0f}s"
+  return run
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -161,19 +172,19 @@ procs = [
   # snjvirtual C3XL: fills the tile cache of the full-screen navigation map (runs only with the switch in Settings > Display on)
   PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", nav_full_screen_map, enabled=C3XL),
   # destination page on the local network / Tailscale: http://<device>:8099, PIN protected
-  PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too, enabled=C3XL),
+  PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", after_boot(30, navigation_offroad_too), enabled=C3XL),
   # snjvirtual C3XL: Mapbox's speed limit of the road (Map Matching), the fallback of OSM's in the map source
   PythonProcess("mapbox_speed", "openpilot.sunnypilot.navd.mapbox_speed", only_onroad, enabled=C3XL),
   # snjvirtual C3XL: per-second internet / OSM / Mapbox / camera speed-limit record into each segment folder
   PythonProcess("sourcelogd", "openpilot.sunnypilot.navd.sourcelogd", only_onroad, enabled=C3XL),
   # snjvirtual/sunnypilot: rebuilds loggerd on the device (offroad) when services.py has services it doesn't log
-  PythonProcess("native_rebuild", "openpilot.sunnypilot.native_rebuild", only_offroad, enabled=C3XL),
+  PythonProcess("native_rebuild", "openpilot.sunnypilot.native_rebuild", after_boot(120, only_offroad), enabled=C3XL),
   # snjvirtual/sunnypilot: drives and logs to the PC over Tailscale (chunks, checksums, resumable); PC side: tools/c3xl_receiver
-  PythonProcess("driveuploadd", "openpilot.sunnypilot.driveupload.driveuploadd", drive_upload_ok, enabled=C3XL),
+  PythonProcess("driveuploadd", "openpilot.sunnypilot.driveupload.driveuploadd", after_boot(60, drive_upload_ok), enabled=C3XL),
   # snjvirtual/sunnypilot: the power diary (panda voltage/ignition once a second, power-loss detection), parked or driving
   PythonProcess("powerlogd", "openpilot.sunnypilot.c3xl.powerdiary", always_run, enabled=C3XL),
   # snjvirtual C3XL: Taiwan speed-camera warnings (data.gov.tw 7320): list kept up to date whenever online, detection onroad
-  PythonProcess("speedcam_updater", "openpilot.sunnypilot.speedcam.updater", always_run, enabled=C3XL),
+  PythonProcess("speedcam_updater", "openpilot.sunnypilot.speedcam.updater", after_boot(90, always_run), enabled=C3XL),
   PythonProcess("speedcamd", "openpilot.sunnypilot.speedcam.speedcamd", only_onroad, enabled=C3XL),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC) and not C3XL),
   # C3XL: driver monitoring off (as Mr-One's branch): no driver camera model, no wheel-touch policy; the stub publishes
@@ -244,7 +255,7 @@ procs += [
   # snjvirtual C3XL (Mr-One): buzzer on GPIO 42 in place of a speaker
   PythonProcess("c3xl_beep", "openpilot.sunnypilot.c3xl.beep", always_run, enabled=C3XL),
   # snjvirtual C3XL (Mr-One): drive videos and logs for the phone on the same network, http://<device IP>:5088/ (no password)
-  PythonProcess("dashcam", "dashcam", always_run, enabled=C3XL),
+  PythonProcess("dashcam", "dashcam", after_boot(60, always_run), enabled=C3XL),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py") and not C3XL:

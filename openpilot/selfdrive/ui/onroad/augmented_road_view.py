@@ -268,7 +268,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
   def _switch_stream_if_needed(self, sm):
     # snjvirtual (Mr-One): Settings > Visuals > Road Camera View picks Auto (upstream's switch), Wide or Standard
-    mode = c3xl_settings.road_camera_view_mode()
+    now = rl.get_time()  # the setting is a file: read it once a second, not every frame
+    if now - getattr(self, "_camera_mode_read_at", -1e9) > 1.0:
+      self._camera_mode_read_at, self._camera_mode = now, c3xl_settings.road_camera_view_mode()
+    mode = self._camera_mode
     target = c3xl_settings.camera_stream_target(mode, self.stream_type, sm['carState'].vEgo,
                                                 sm['carParams'].openpilotLongitudinalControl, self.available_streams,
                                                 WIDE_CAM, NARROW_ROAD_CAM, WIDE_CAM_MAX_SPEED, ROAD_CAM_MIN_SPEED)
