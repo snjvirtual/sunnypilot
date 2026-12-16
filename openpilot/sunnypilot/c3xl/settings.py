@@ -2,6 +2,7 @@
 snjvirtual C3XL: settings Mr-One keeps as params (RoadCameraViewMode, BeepEnabled) and ours (NavFullScreenMap, NavMapSource), stored as small files instead:
 upstream's prebuilt params library only accepts the keys it was compiled with.
 """
+import functools
 import os
 import time
 from pathlib import Path
@@ -189,6 +190,7 @@ def set_turn_signal_control_enabled(on: bool) -> None:
 TURN_SIGNAL_TEST_S = 4.0  # a test request counts for this long after the button press
 
 
+@functools.cache
 def _boot_id() -> str:
   """This boot's id: a stamp from an earlier boot never counts (the monotonic clock starts again at every boot, so a stamp of
   51 s replayed the 4 s test at 51-55 s of uptime of every later boot)."""
