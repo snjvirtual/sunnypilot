@@ -39,7 +39,8 @@ SOURCES = ["openpilot/common", "openpilot/cereal", "openpilot/system/loggerd", "
            "msgq_repo", SCONSTRUCT]
 TARGETS = ["openpilot/cereal/services.h", "openpilot/system/loggerd/loggerd"]
 BUILD_TIMEOUT_S = 45 * 60
-JOBS = os.environ.get("NATIVE_REBUILD_JOBS", "2")  # gentle: the device stays usable offroad
+JOBS = os.environ.get("NATIVE_REBUILD_JOBS", "1")  # gentle: the device stays usable offroad (it was 2: the UI froze after an update)
+MIN_UPTIME_S = 600.0  # the build waits until the device has been up this long: boot, camera, UI and model start first
 RETRY_FAILED_S = 24 * 3600
 VENDORED = ("capnproto", "ffmpeg", "json11", "zstd")
 
@@ -175,6 +176,24 @@ def export_sources() -> None:
   (BUILD_DIR / TARGETS[1]).unlink(missing_ok=True)  # the exported prebuilt binary: only a fresh link may pass
 
 
+def uptime_s() -> float:
+  try:
+    return float(Path("/proc/uptime").read_text().split()[0])
+  except (OSError, ValueError, IndexError):
+    return MIN_UPTIME_S  # unknown: do not hold the build back
+
+
+def wait_for_quiet_boot(uptime=uptime_s, sleep=time.sleep, min_uptime: float = MIN_UPTIME_S) -> float:
+  """Seconds waited. The compile is heavy on this device's few cores; started at boot (the update's reset brings the old logger
+  back, so every update rebuilds) it starved the UI, camerad and the model while they were starting (Dec 16: the UI sat at
+  5-17 FPS, the map view froze and a restart in the middle of it ended in a boot loop). It starts only after MIN_UPTIME_S."""
+  waited = 0.0
+  while uptime() < min_uptime:
+    sleep(15.0)
+    waited += 15.0
+  return waited
+
+
 def rebuild(run=subprocess.Popen, export=export_sources) -> bool:
   """One build; True when a new binary that knows every service is installed."""
   missing_before = missing_services()
@@ -184,7 +203,8 @@ def rebuild(run=subprocess.Popen, export=export_sources) -> bool:
   except (OSError, subprocess.CalledProcessError) as e:
     write_status("failed", reason=f"could not export sources: {e}", still_missing=missing_before, built_head=head_sha())
     return False
-  proc = run(["nice", "-n", "15", sys.executable, "-m", "SCons", f"-j{JOBS}", *TARGETS], cwd=BUILD_DIR,
+  low = ["nice", "-n", "19", *(["ionice", "-c", "3"] if shutil.which("ionice") else [])]  # the lowest CPU and disk priority
+  proc = run([*low, sys.executable, "-m", "SCons", f"-j{JOBS}", *TARGETS], cwd=BUILD_DIR,
              env=build_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
   def stop(signum, frame):  # going onroad: the manager stops this process; the install wasn't touched
@@ -235,6 +255,10 @@ def main():
       write_status("no_compiler", missing_services=missing, missing_tools=absent, built_head=head_sha())
       cloudlog.warning(f"native_rebuild: rebuild requested, but {absent} not on this device")
     else:
+      if not force:
+        waited = wait_for_quiet_boot()
+        if waited:
+          cloudlog.warning(f"native_rebuild: waited {waited:.0f} s for the boot to settle")
       cloudlog.warning(f"native_rebuild: rebuilding loggerd (missing {missing or 'nothing: requested'})")
       ok = rebuild()
       cloudlog.warning(f"native_rebuild: {'loggerd rebuilt' if ok else 'build failed, old loggerd kept'}")
