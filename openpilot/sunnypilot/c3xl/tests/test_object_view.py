@@ -7,10 +7,10 @@ from openpilot.sunnypilot.c3xl import object_view as ov
 from openpilot.sunnypilot.c3xl.object_view import Detection, ObjectView
 
 
-def run(view, frames, v_ego=20.0, path=((0, 50, 100), (0, 0, 0)), lead=None, t0=100.0, dt=0.05):
+def run(view, frames, v_ego=20.0, path=((0, 50, 100), (0, 0, 0)), lead=None, t0=100.0, dt=0.05, toward=(0, 0)):
   out = None
   for i, dets in enumerate(frames):
-    out = view.update(t0 + i * dt, dets, v_ego, list(path[0]), list(path[1]), lead)
+    out = view.update(t0 + i * dt, dets, v_ego, list(path[0]), list(path[1]), lead, toward)
   return out
 
 
@@ -86,3 +86,21 @@ def test_detections_from_radar_model_and_lead():
   assert model.v_rel == pytest.approx(-2.0)  # the model gives the lead's own speed
   dets, lead_key = ov.detections_from([], [], NS(present=True, dRel=25.0, yRel=0.0, vRel=0.0))
   assert lead_key == "lead" and dets[0].key == "lead"
+
+
+def test_turning_or_moving_toward_a_side_shows_its_oncoming_lanes():
+  oncoming = Detection("o", 40, 9.0, -35.0)  # two and a half lanes left: the oncoming side
+  assert run(ObjectView(), [[oncoming]]) == []  # driving straight: not shown
+  shown = run(ObjectView(), [[oncoming]], toward=(2, 0))
+  assert [(o.key, o.lane, o.motion) for o in shown] == [("o", 2, ov.ONCOMING)]
+  assert run(ObjectView(), [[oncoming]], toward=(0, 2)) == []  # moving right doesn't show the left
+
+
+def test_what_counts_as_moving_toward_a_side():
+  T = ov.TOWARD_EXTRA_LANES
+  assert ov.toward_sides(False, False, "none", [1, 0, 0, 0, 0]) == (0, 0)
+  assert ov.toward_sides(True, False, "none", []) == (T, 0)  # turn signal
+  assert ov.toward_sides(False, False, "right", []) == (0, T)  # lane change under way
+  assert ov.toward_sides(False, False, "none", [0.2, 0.7, 0, 0, 0]) == (T, 0)  # the model wants to turn left (before it moves)
+  assert ov.toward_sides(False, False, "none", [0.5, 0, 0, 0, 0.5]) == (0, T)  # lane change desire right
+  assert ov.toward_sides(False, False, "none", [], (0, 40, 80), (0, -4.0, -12.0)) == (0, T)  # the path bends right
