@@ -1,3 +1,8 @@
+snjvirtual C3XL c3xl-nav-stable (2026-12-16)
+========================
+* A fallback branch: the C3XL navigation build of Dec 5 (07d3709e), from before the later features (full-screen map, route-following controls, stop-light glow, curve learning, brake pause, Turn Signal Assist) and before the drives ran hotter (51-53 C here, 66-75 C from Dec 8 on) and before the UI restart and boot problems
+* One change: the panda firmware builds with the brake pause (installed from Settings on later builds) are run as they are, so switching to this branch keeps the panda working. Settings has no firmware buttons here: to put Mr-One's original firmware back, install it from a later build first, or keep the brake build (this branch never uses the brake pause or turn signal parts)
+
 sunnypilot Version 2026.002.000 (2026-06-28)
 ========================
 * What's Changed (sunnypilot/sunnypilot)

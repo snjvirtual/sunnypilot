@@ -485,3 +485,14 @@ def test_assistnow_is_only_tried_with_a_token_on_c3xl():
   assert 'bool(Params().get("AssistNowToken"))' in pigeond
   thread = pigeond.split("def download_assistnow", 1)[1].split("threading.Thread", 1)[0]
   assert thread.index("assistnow_configured()") < thread.index("get_assistnow_messages()")  # checked before any download
+
+
+def test_stable_runs_every_brake_pause_build(gate, monkeypatch):
+  # c3xl-nav-stable: a panda left on a brake-pause build by a later branch must still run here
+  monkeypatch.setattr(gate, "mrone_signature", lambda: b"mrone")
+  assert len(gate.BRAKE_BUILD_SIGNATURES) == 5 and all(len(s) == 128 for s in gate.BRAKE_BUILD_SIGNATURES)
+  for sig in gate.BRAKE_BUILD_SIGNATURES:
+    assert gate.check_flash(b"\x09", "DEV", sig, b"up") is False
+    assert gate.read_status()["state"] == "mrone_brake_firmware"
+  with pytest.raises(gate.FlashNotAllowed):
+    gate.check_flash(b"\x09", "DEV", b"other", b"up")

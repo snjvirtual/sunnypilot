@@ -34,6 +34,30 @@ ALLOW_FILE = C3XL_DIR / "allow_panda_flash"
 EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
 STATUS_FILE = EXTRA / "C3XLPanda.json"
 MRONE_FIRMWARE = Path(__file__).resolve().parent / "firmware" / "panda_h7_mrone.bin.signed"
+# c3xl-nav-stable: the brake-pause builds of Mr-One's firmware (installed from Settings on later builds) are run as they are: same
+# health and CAN layout, and this build never asks for a brake pause or a turn signal, so the panda behaves as Mr-One's own
+BRAKE_BUILD_SIGNATURES = (
+  # cc48db91
+  bytes.fromhex("05b890a1d2b1ab319b61d52618195e06900e705a2e31ad24d40de86536015f4a92c1d613ea741c1a7acc41" +
+                "7b1104b21076a1170387a10c4c52d29a85a72a9860646820136d09c59ca34a62a3464422d9b65b028e9836" +
+                "dd78b0501a95bd06d6094d647b29b32e731196cde4b78ab04d06d3aef93d4592913ded530e0aa5dcea09"),
+  # c01a0e3e
+  bytes.fromhex("3058577eb57ae9aaa0f30a66dc402c829127dc4f03df5c7c05d0963c33e0105ac2e12216a3a5b5e0c62b09" +
+                "0d3dc76baa9cb1477e83e5c91d9d62a8ee5deba0eb9e689abd4d89e198cb3a7bb1d2d14d794a0bc5b36c67" +
+                "1dfd54dd3c19eaa3ad85be399be2bb0269d70bc81627ab8767d1a19d0d1749db68f511abc08274ea8cc4"),
+  # 4708e99c
+  bytes.fromhex("ad3b9e08c8c1b05db5388aa629d2285788e4efc76d470a8264019ffbd871f83f7cb711e6a8a36ac87ab576" +
+                "09cde1fa382a413858a5f4a1d198744aee5af41ceb5b9b5b6b8af86c5efbab9c8a0adc9d107c1d1bda9e5c" +
+                "4a53ff9a92f5c877d4140a835de7725b06ec110df5cca2e65a02eb7c5e9c561f12e1b79feca65d14d19c"),
+  # 65fe23ae
+  bytes.fromhex("0a333c2a700758a0a362485d6e0f2938f7df61e3a70ca8ccab0b94533add3aea574aea85d1af943a37f233" +
+                "70202e84b8a4dee8749994da7a60e8a3ca032c5f92970702d1019a18d5368deefee543d2b9bbc1b7b44b85" +
+                "c40c6d7212c8b317c9f916b1dec567615ea30dd4fb30766ff4cb3ea22795b146c547a9a376811e69a967"),
+  # 167a0bbc
+  bytes.fromhex("68850c85ea04474128fdec17a5dbeb8cd60cfd085120a0147c34628364814ae8e8edf295f2be80a130488e" +
+                "a4e90495a9ad87c3c8167190f349f7917e9efba0e62f6fb7829434bc0a1ad559a833dbf87e6b24fbd679a4" +
+                "de3388d90edde6908be575d76ae91b092a39a77fd1af36b0e589df99a7a9dc175221b3648ad6b719fbdb"),
+)
 FLASHABLE_TYPES = (b'\x07', b'\x09')  # red panda, tres: boards upstream's detect_board_type accepts
 
 
@@ -79,6 +103,9 @@ def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes)
   if not ALLOW_FILE.exists():
     if signature and signature == mrone_signature():
       write_status("mrone_firmware", **info, note="running Mr-One's panda firmware; upstream's not flashed yet")
+      return False
+    if signature and signature in BRAKE_BUILD_SIGNATURES:
+      write_status("mrone_brake_firmware", **info, note="running Mr-One's panda firmware with the brake pause (run as Mr-One's)")
       return False
     write_status("flash_needed", **info, note="unknown panda firmware: not run, allow the flash to replace it")
     raise FlashNotAllowed("panda flash not allowed yet")
