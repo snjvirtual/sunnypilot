@@ -66,11 +66,26 @@ def path_y(path_x, path_y_pts, d: float) -> float:
   return float(path_y_pts[-1])
 
 
-def lane_of(offset: float) -> int | None:
-  """-1 / 0 / 1 for the lane right / ours / left of the path, None beyond the lanes either side."""
-  if abs(offset) > MAX_SIDE:
+TOWARD_EXTRA_LANES = 2  # turning or changing lanes toward a side: that many more lanes shown there (the oncoming ones)
+
+
+def lane_of(offset: float, extra_left: int = 0, extra_right: int = 0) -> int | None:
+  """-1 / 0 / 1 for the lane right / ours / left of the path (and further out on a side the car turns or moves toward), None
+  beyond."""
+  if offset > MAX_SIDE + extra_left * LANE_W or offset < -(MAX_SIDE + extra_right * LANE_W):
     return None
-  return max(-1, min(1, round(offset / LANE_W)))
+  return max(-1 - extra_right, min(1 + extra_left, round(offset / LANE_W)))
+
+
+def toward_sides(left_blinker: bool, right_blinker: bool, lane_change_dir: str, desire_state, path_x=(), path_y_pts=()) -> tuple[int, int]:
+  """(extra lanes left, extra lanes right): the side the car is turning or moving toward, from the turn signal, the lane change,
+  the model's turn / lane change desire (even before the move starts) or a path that bends that way."""
+  ds = list(desire_state or ())
+  p = lambda i: ds[i] if len(ds) > i else 0.0  # noqa: E731  (none, turnLeft, turnRight, laneChangeLeft, laneChangeRight, ...)
+  bend = path_y(list(path_x), list(path_y_pts), 40.0)
+  left = left_blinker or lane_change_dir == "left" or p(1) > 0.3 or p(3) > 0.3 or bend > 2.5
+  right = right_blinker or lane_change_dir == "right" or p(2) > 0.3 or p(4) > 0.3 or bend < -2.5
+  return (TOWARD_EXTRA_LANES if left else 0, TOWARD_EXTRA_LANES if right else 0)
 
 
 def motion_of(v_rel: float, v_ego: float) -> str:
@@ -102,13 +117,13 @@ class ObjectView:
     self._t: float | None = None
 
   def update(self, now: float, detections: list[Detection], v_ego: float, path_x=(), path_y_pts=(),
-             lead_key: str | None = None) -> list[ShownObject]:
+             lead_key: str | None = None, toward: tuple[int, int] = (0, 0)) -> list[ShownObject]:
     dt = 0.05 if self._t is None else min(max(now - self._t, 0.0), 0.5)
     self._t = now
     # this frame's detections in our lanes, without duplicates (the radar's own lead and the model's lead are often the same car)
     fresh: list[Detection] = []
     for det in sorted(detections, key=lambda x: (x.key.startswith("model"), x.d)):  # radar first: better distance
-      if not (MIN_D < det.d < MAX_D) or lane_of(det.y - path_y(path_x, path_y_pts, det.d)) is None:
+      if not (MIN_D < det.d < MAX_D) or lane_of(det.y - path_y(path_x, path_y_pts, det.d), *toward) is None:
         continue
       if any(_same(det, f) for f in fresh):
         continue
@@ -147,7 +162,7 @@ class ObjectView:
 
     shown = []
     for obj in self.objects.values():
-      lane = lane_of(obj.y - path_y(path_x, path_y_pts, obj.d))
+      lane = lane_of(obj.y - path_y(path_x, path_y_pts, obj.d), *toward)
       if lane is None or not (MIN_D < obj.d < MAX_D):
         continue
       obj.lane, obj.motion, obj.lead = lane, motion_of(obj.v_rel, v_ego), obj.key == lead_key

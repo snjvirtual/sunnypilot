@@ -10,7 +10,7 @@ import time
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.sunnypilot.c3xl.object_view import MOVING, ONCOMING, STOPPED, ObjectView, ShownObject, detections_from
+from openpilot.sunnypilot.c3xl.object_view import MOVING, ONCOMING, STOPPED, ObjectView, ShownObject, detections_from, toward_sides
 
 CAR_W, CAR_H = 1.8, 1.45  # m
 COLORS = {MOVING: (170, 186, 200), STOPPED: (255, 176, 0), ONCOMING: (235, 80, 70)}
@@ -53,7 +53,13 @@ class ObjectRenderer:
     model = sm['modelV2']
     radar = sm['radarState'] if sm.alive['radarState'] else None
     dets, lead_key = detections_from(self._radar_points(now), model.leadsV3, radar.leadOne if radar else None, v_ego)
-    return self.view.update(now, dets, v_ego, list(model.position.x), list(model.position.y), lead_key)
+    cs = sm['carState']
+    px, py = list(model.position.x), list(model.position.y)
+    try:
+      toward = toward_sides(bool(cs.leftBlinker), bool(cs.rightBlinker), str(model.meta.laneChangeDirection), list(model.meta.desireState), px, py)
+    except Exception:
+      toward = (0, 0)
+    return self.view.update(now, dets, v_ego, px, py, lead_key, toward)
 
   def render(self, model_renderer) -> None:
     for obj in self.update():
@@ -117,17 +123,19 @@ class ObjectRenderer:
       rl.draw_rectangle_rounded_lines_ex(b, 0.35, 8, thick, rl.Color(*LEAD_EDGE, a))
       rl.draw_rectangle_rounded_lines_ex(c, 0.45, 8, thick, rl.Color(*LEAD_EDGE, a))
 
-  # ------------------------------------------------------------------ photo: the owner's car picture
+  # ------------------------------------------------------------------ photo: the owner's pictures
 
-  TINTS = {MOVING: (236, 240, 244), STOPPED: (255, 212, 150), ONCOMING: (255, 172, 160)}  # soft: the picture is pearl white
-  SPOT = (96, 214, 168)  # the green spotlight under the car openpilot follows
-  IMAGE_W = 1.02  # the picture's width / the car's projected width (its body fills the picture)
-  IMAGE_BELOW = 0.0  # the tyres sit on the picture's bottom edge
+  IMAGES = {"rear": "images/c3xl_car_rear.png", "front": "images/c3xl_car_front.png",
+            "glow_green": "images/c3xl_glow_green.png", "glow_red": "images/c3xl_glow_red.png"}
+  IMAGE_W = 1.02  # a car picture's width / the car's projected width (its body fills the picture)
+  GLOW_W = 0.78  # a glow's width / the car picture's width (half the first size: owner)
+  GLOW_Y = 0.0  # the glow's centre sits on the road contact line
 
-  def _texture(self):
-    if getattr(self, "_tex", None) is None:
+  def _texture(self, name: str):
+    cache = self.__dict__.setdefault("_textures", {})
+    if name not in cache:
       from openpilot.system.ui.lib.application import ASSETS_DIR
-      tex = rl.load_texture(str(ASSETS_DIR.joinpath("images/c3xl_car_rear.png")))
+      tex = rl.load_texture(str(ASSETS_DIR.joinpath(self.IMAGES[name])))
       try:  # crisp from a few pixels to full size
         rl.gen_texture_mipmaps(tex)
         rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
@@ -136,30 +144,30 @@ class ObjectRenderer:
           rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
         except Exception:
           pass
-      self._tex = tex
-    return self._tex
+      cache[name] = tex
+    return cache[name]
 
-  def _spotlight(self, cx, base, w, a) -> None:
-    """A soft mint pool of light on the road under the car (wide, flat, brightest in the middle)."""
-    for i in range(12):  # many faint layers: a smooth falloff, no bands
-      k = 1.6 - i * 0.09
-      sw, sh, alpha = w * k, w * 0.15 * k, 0.03 + 0.003 * i
-      rl.draw_rectangle_rounded(rl.Rectangle(cx - sw / 2, base - sh * 0.45, sw, sh), 1.0, 20,
-                                rl.Color(self.SPOT[0], self.SPOT[1], self.SPOT[2], int(a * alpha)))
-
-  def _style_photo(self, x0, base, w, h, body, lamp, a, obj) -> None:
-    tex = self._texture()
+  @staticmethod
+  def _blit(tex, cx: float, bottom: float, width: float, a: int, center_y: float | None = None) -> bool:
     tw, th = float(tex.width), float(tex.height)
     if tw <= 0 or th <= 0:
-      return self._style_flat(x0, base, w, h, body, lamp, a, obj)
-    dw = w * self.IMAGE_W
-    dh = dw * th / tw
-    cx = x0 + w / 2
-    if obj.lead:
-      self._spotlight(cx, base, dw, a)
-    tint = (255, 255, 255) if obj.lead else self.TINTS[obj.motion]
-    dst = rl.Rectangle(cx - dw / 2, base - dh * (1 - self.IMAGE_BELOW), dw, dh)
-    rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tw, th), dst, rl.Vector2(0, 0), 0.0, rl.Color(tint[0], tint[1], tint[2], a))
+      return False
+    h = width * th / tw
+    y = (center_y - h / 2) if center_y is not None else (bottom - h)
+    rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tw, th), rl.Rectangle(cx - width / 2, y, width, h), rl.Vector2(0, 0), 0.0,
+                        rl.Color(255, 255, 255, a))
+    return True
+
+  def _style_photo(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """The car from behind, or from the front when it comes toward us; a green glow under the car openpilot follows, a red one
+    under a stopped car."""
+    cx, dw = x0 + w / 2, w * self.IMAGE_W
+    glow = "glow_green" if obj.lead else ("glow_red" if obj.motion == STOPPED else None)
+    if glow is not None:
+      self._blit(self._texture(glow), cx, base, dw * self.GLOW_W, a, center_y=base + dw * self.GLOW_Y)
+    car = self._texture("front" if obj.motion == ONCOMING else "rear")
+    if not self._blit(car, cx, base, dw, a):
+      self._style_flat(x0, base, w, h, body, lamp, a, obj)
 
   def close(self) -> None:
     self._sock = None
