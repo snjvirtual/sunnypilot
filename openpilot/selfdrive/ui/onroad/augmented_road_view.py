@@ -98,6 +98,14 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._fullscreen = c3xl_settings.nav_fullscreen_enabled()
 
   @property
+  def object_renderer(self):
+    """snjvirtual C3XL: the vehicle shapes of Road Camera View "Off" (made, and the radar read, only once that view is used)."""
+    if getattr(self, "_object_renderer", None) is None:
+      from openpilot.selfdrive.ui.onroad.object_renderer import ObjectRenderer
+      self._object_renderer = ObjectRenderer()
+    return self._object_renderer
+
+  @property
   def camera_off(self) -> bool:
     return C3XL and getattr(self, "_camera_mode", None) == c3xl_settings.ROAD_CAMERA_VIEW_OFF
 
@@ -206,7 +214,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         super()._render(self._content_rect)
 
       # Draw all UI overlays
+      self.model_renderer.hide_lead_chevron = self.camera_off  # the vehicle shapes below show the lead then
       self.model_renderer.render(self._content_rect)
+      if self.camera_off:
+        self.object_renderer.render(self.model_renderer)
       AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     if C3XL and not show_map and ui_state.navigation_enabled and ui_state.nav_destination_set:

@@ -939,6 +939,8 @@ def test_road_camera_view_off_draws_no_camera_but_keeps_the_rest(world, window, 
   monkeypatch.setattr(type(view), "_calc_frame_matrix", lambda self, rect: calls.append("matrix"))
   import openpilot.selfdrive.ui.onroad.augmented_road_view as arv
   monkeypatch.setattr(arv, "C3XL", True)
+  view._object_renderer = NS(render=lambda mr: calls.append("objects"))
   view._render(rl.Rectangle(0, 0, 2160, 1080))
   assert "camera" not in calls and "matrix" in calls
+  assert calls.index("model_renderer") < calls.index("objects") < calls.index("_hud_renderer")
   assert calls.index("model_renderer") < calls.index("_hud_renderer") and "alert_renderer" in calls

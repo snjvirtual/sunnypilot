@@ -143,7 +143,7 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     self._draw_path()
     self.blendful.draw(self._rect)
 
-    if render_lead_indicator and radar_state:
+    if render_lead_indicator and radar_state and not getattr(self, "hide_lead_chevron", False):
       self._draw_lead_indicator()
       self.chevron_metrics.draw_lead_status(sm, radar_state, self._rect, self._lead_vehicles)
 

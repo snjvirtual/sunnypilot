@@ -1,0 +1,88 @@
+"""snjvirtual C3XL: the objects of Road Camera View "Off": our lane and the ones beside it, smoothed, held 3 s, one per object."""
+from types import SimpleNamespace as NS
+
+import pytest
+
+from openpilot.sunnypilot.c3xl import object_view as ov
+from openpilot.sunnypilot.c3xl.object_view import Detection, ObjectView
+
+
+def run(view, frames, v_ego=20.0, path=((0, 50, 100), (0, 0, 0)), lead=None, t0=100.0, dt=0.05):
+  out = None
+  for i, dets in enumerate(frames):
+    out = view.update(t0 + i * dt, dets, v_ego, list(path[0]), list(path[1]), lead)
+  return out
+
+
+def test_only_our_lane_and_the_lanes_beside_it():
+  dets = [Detection("a", 30, 0.2, 0), Detection("b", 40, 3.5, 0), Detection("c", 50, -3.7, 0), Detection("far", 60, 9.0, 0)]
+  shown = run(ObjectView(), [dets])
+  assert {o.key: o.lane for o in shown} == {"a": 0, "b": 1, "c": -1}
+
+
+def test_lanes_follow_the_bend_of_the_path():
+  path = ((0, 50, 100), (0, 5.0, 20.0))  # the road bends left: 5 m at 50 m
+  shown = run(ObjectView(), [[Detection("a", 50, 5.2, 0), Detection("b", 50, 1.5, 0)]], path=path)
+  assert {o.key: o.lane for o in shown} == {"a": 0, "b": -1}
+
+
+def test_a_vanished_object_is_held_three_seconds_then_goes():
+  view = ObjectView()
+  run(view, [[Detection("a", 30, 0, 0)]] * 5)
+  held = run(view, [[]] * 40, t0=100.25)  # 2 s later
+  assert [o.key for o in held] == ["a"] and held[0].alpha == pytest.approx(1.0)
+  fading = run(view, [[]] * 16, t0=102.25)  # 2.8 s
+  assert fading and fading[0].alpha < 1.0
+  assert run(view, [[]] * 10, t0=103.1) == []  # past 3 s
+
+
+def test_a_held_object_coasts_with_its_speed():
+  view = ObjectView()
+  run(view, [[Detection("a", 30, 0, 2.0)]] * 40)  # 2 s: the speed filter has settled
+  held = run(view, [[]] * 20, t0=102.0)  # 1 s without it
+  assert held[0].d == pytest.approx(32.0, abs=0.6)
+
+
+def test_something_else_in_its_place_ends_the_hold():
+  view = ObjectView()
+  run(view, [[Detection("a", 30, 0, 0)]] * 5)
+  shown = run(view, [[Detection("b", 32, 0.3, 0)]], t0=100.5)
+  assert [o.key for o in shown] == ["b"]
+
+
+def test_a_renumbered_track_keeps_its_smoothed_place():
+  view = ObjectView()
+  run(view, [[Detection("r1", 30, 0, 0)]] * 40)
+  shown = run(view, [[Detection("r7", 33, 0.5, 0)]], t0=102.0)  # same car, new id, a jumpy reading
+  assert [o.key for o in shown] == ["r7"] and shown[0].d < 31.5  # glides from 30, doesn't jump to 33
+
+
+def test_a_jump_is_smoothed_and_reached_without_overshoot():
+  view = ObjectView()
+  run(view, [[Detection("a", 30, 0, 0)]] * 20)
+  first = run(view, [[Detection("a", 34, 0, 0)]], t0=101.0)[0].d
+  assert 30 < first < 31.5
+  ds = [run(view, [[Detection("a", 34, 0, 0)]], t0=101.05 + i * 0.05)[0].d for i in range(40)]
+  assert ds[-1] == pytest.approx(34, abs=0.1) and max(ds) <= 34.01
+
+
+def test_the_model_lead_and_the_radar_lead_are_one_car_and_radar_wins():
+  shown = run(ObjectView(), [[Detection("model0", 30.8, 0.2, 0), Detection("r3", 30, 0, 0)]])
+  assert [o.key for o in shown] == ["r3"]
+
+
+def test_motion_classes():
+  assert ov.motion_of(0.0, 20.0) == ov.MOVING
+  assert ov.motion_of(-20.0, 20.0) == ov.STOPPED
+  assert ov.motion_of(-30.0, 20.0) == ov.ONCOMING
+
+
+def test_detections_from_radar_model_and_lead():
+  pts = [NS(trackId=4, dRel=30.0, yRel=0.1, vRel=-1.0), NS(trackId=9, dRel=45.0, yRel=3.6, vRel=0.0)]
+  leads = [NS(prob=0.9, x=[31.0], y=[0.0], v=[18.0])]
+  dets, lead_key = ov.detections_from(pts, leads, NS(present=True, dRel=30.2, yRel=0.0, vRel=-1.0), v_ego=20.0)
+  assert lead_key == "r4"
+  model = next(d for d in dets if d.key == "model0")
+  assert model.v_rel == pytest.approx(-2.0)  # the model gives the lead's own speed
+  dets, lead_key = ov.detections_from([], [], NS(present=True, dRel=25.0, yRel=0.0, vRel=0.0))
+  assert lead_key == "lead" and dets[0].key == "lead"
