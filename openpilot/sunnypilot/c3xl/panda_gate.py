@@ -18,11 +18,12 @@ flashing is not automatic on a C3XL:
     python -m openpilot.sunnypilot.c3xl.panda_gate status
     python -m openpilot.sunnypilot.c3xl.panda_gate allow
     python -m openpilot.sunnypilot.c3xl.panda_gate rollback     # with openpilot stopped (tmux kill-server)
-    python -m openpilot.sunnypilot.c3xl.panda_gate flash-brake  # Mr-One's build + the brake pause of long and the turn signal request
+    python -m openpilot.sunnypilot.c3xl.panda_gate flash-brake  # Mr-One's build + the brake pause of long and the Turn Signal Assist request
 
 The brake build (firmware/panda_h7_mrone_brake.bin.signed, built from the Mr-One tree branch c3xl-fw-brake-blinker) is Mr-One's
 firmware with two safety changes for the Hyundai CAN-FD long mode: a brake press pauses control and the release gives it back while
-openpilot is engaged; SPAS2 (the turn signal request) may be sent. Both builds are run as they are (same health and CAN layout).
+openpilot is engaged;
+SPAS2 (the Turn Signal Assist request) may be sent while openpilot controls the car. Both builds are run as they are (same health and CAN layout).
 Status: /data/params_extra/C3XLPanda.json
 """
 import json
@@ -41,6 +42,12 @@ EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
 STATUS_FILE = EXTRA / "C3XLPanda.json"
 MRONE_FIRMWARE = Path(__file__).resolve().parent / "firmware" / "panda_h7_mrone.bin.signed"
 BRAKE_FIRMWARE = Path(__file__).resolve().parent / "firmware" / "panda_h7_mrone_brake.bin.signed"
+# earlier brake builds still on pandas: run as the brake build (same health and CAN layout), so an update never strands a panda.
+# 65fe23ae (Dec 11, also allowed a turn signal request while stopped and not engaged, for the Turn Signal Test that is gone now)
+PREVIOUS_BRAKE_SIGNATURES = (
+  bytes.fromhex("0a333c2a700758a0a362485d6e0f2938f7df61e3a70ca8ccab0b94533add3aea574aea85d1af943a37f23370202e84b8a4dee8749994da7a60e8a3ca" +
+                "032c5f92970702d1019a18d5368deefee543d2b9bbc1b7b44b85c40c6d7212c8b317c9f916b1dec567615ea30dd4fb30766ff4cb3ea22795b146c547a9a376811e69a967"),
+)
 FLASHABLE_TYPES = (b'\x07', b'\x09')  # red panda, tres: boards upstream's detect_board_type accepts
 
 
@@ -86,7 +93,7 @@ def known_signatures() -> tuple[bytes, ...]:
     sigs.append(brake_signature())
   except Exception:  # the bundled file or the panda library is missing: only Mr-One's own build is known
     pass
-  return tuple(sigs)
+  return tuple(sigs) + PREVIOUS_BRAKE_SIGNATURES
 
 
 def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes) -> bool:
@@ -101,7 +108,7 @@ def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes)
   if not ALLOW_FILE.exists():
     known = known_signatures()
     if signature and signature in known:
-      brake = len(known) > 1 and signature == known[1]
+      brake = signature != known[0]
       write_status("mrone_brake_firmware" if brake else "mrone_firmware", **info,
                    note="running Mr-One's panda firmware" + (" with the brake pause" if brake else "") + "; upstream's not flashed yet")
       return False

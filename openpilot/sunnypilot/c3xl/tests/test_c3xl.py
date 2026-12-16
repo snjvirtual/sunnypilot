@@ -147,8 +147,24 @@ def test_gate_runs_mrone_when_the_brake_file_cannot_be_read(gate, monkeypatch):
     raise FileNotFoundError
 
   monkeypatch.setattr(gate, "brake_signature", broken)
-  assert gate.known_signatures() == (b"mrone",)
+  assert gate.known_signatures() == (b"mrone",) + gate.PREVIOUS_BRAKE_SIGNATURES
   assert gate.check_flash(b"\x09", "DEV", b"mrone", b"up") is False
+
+
+def test_a_panda_still_on_the_previous_brake_build_keeps_running(gate, monkeypatch):
+  # an update must never strand a panda: the build of Dec 11 is run as the brake build until the new one is installed
+  monkeypatch.setattr(gate, "mrone_signature", lambda: b"mrone")
+  monkeypatch.setattr(gate, "brake_signature", lambda: b"brake")
+  old = gate.PREVIOUS_BRAKE_SIGNATURES[0]
+  assert len(old) == 128
+  assert gate.check_flash(b"\x09", "DEV", old, b"up") is False
+  assert gate.read_status()["state"] == "mrone_brake_firmware"
+
+
+def test_bundled_brake_build_is_the_one_without_the_turn_signal_test(gate):
+  code = gate.BRAKE_FIRMWARE.read_bytes()
+  assert b"DEV-167a0bbc-DEBUG" in code
+  assert code[-128:] not in gate.PREVIOUS_BRAKE_SIGNATURES
 
 
 def test_brake_firmware_bundled_and_different(gate):

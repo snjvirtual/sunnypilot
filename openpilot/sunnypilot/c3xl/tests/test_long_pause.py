@@ -1,8 +1,8 @@
-"""snjvirtual C3XL: the Resume press after a brake pause of long control, the turn signal request, and their settings files."""
+"""snjvirtual C3XL: the Resume press after a brake pause of long control and its settings file."""
 import pytest
 
 from openpilot.sunnypilot.c3xl import long_pause, settings as c3xl_settings
-from openpilot.sunnypilot.c3xl.long_pause import BrakeResume, turn_signals
+from openpilot.sunnypilot.c3xl.long_pause import BrakeResume
 
 
 @pytest.fixture
@@ -43,46 +43,19 @@ def test_reset_forgets_a_pending_resume():
   assert not r.update(0.5, False, False, True, False, False)
 
 
-def test_test_side_only_when_stopped_and_not_engaged():
-  assert turn_signals("left", True, False) == (True, False)
-  assert turn_signals("right", True, False) == (False, True)
-  assert turn_signals("left", False, False) == (False, False)  # moving
-  assert turn_signals("left", True, True) == (False, False)    # engaged
-  assert turn_signals(None, True, False) == (False, False)
-
-
-def test_no_signal_follows_the_models_lane_change_any_more():
-  """The car reports our own signal as the driver's: a lane-change-following request kept the lane change, and so the signal, alive
-  for ever after the stalk went off."""
-  import inspect
-  assert list(inspect.signature(turn_signals).parameters) == ["test_side", "standstill", "enabled"]
-
-
-def test_turn_signal_test_request_is_fresh_for_a_few_seconds(extra, monkeypatch):
-  now = [1000.0]
-  monkeypatch.setattr(c3xl_settings.time, "monotonic", lambda: now[0])
-  assert c3xl_settings.turn_signal_test() is None
-  c3xl_settings.set_turn_signal_test("left")
-  assert c3xl_settings.turn_signal_test() == "left"
-  now[0] += c3xl_settings.TURN_SIGNAL_TEST_S + 0.1
-  assert c3xl_settings.turn_signal_test() is None
-  c3xl_settings.set_turn_signal_test("off")
-  assert c3xl_settings.turn_signal_test() is None
-  c3xl_settings.set_turn_signal_test("up")  # not a side: ignored
-  assert not (extra / "TurnSignalTest").exists() or c3xl_settings.turn_signal_test() is None
-
-
-def test_brake_pause_is_on_unless_switched_off_and_the_lane_signal_is_off_unless_on(extra):
+def test_brake_pause_is_on_unless_switched_off(extra):
   assert c3xl_settings.brake_pause_long_enabled()
   c3xl_settings.set_brake_pause_long_enabled(False)
   assert not c3xl_settings.brake_pause_long_enabled()
   c3xl_settings.set_brake_pause_long_enabled(True)
   assert c3xl_settings.brake_pause_long_enabled()
-  assert not c3xl_settings.turn_signal_control_enabled()
-  c3xl_settings.set_turn_signal_control_enabled(True)
-  assert c3xl_settings.turn_signal_control_enabled()
-  c3xl_settings.set_turn_signal_control_enabled(False)
-  assert not c3xl_settings.turn_signal_control_enabled()
+
+
+def test_the_turn_signal_test_and_the_lane_change_signal_are_gone():
+  """Removed on the owner's request (Dec 16): only Turn Signal Assist asks the car for a turn signal."""
+  for name in ("turn_signal_test", "set_turn_signal_test", "turn_signal_control_enabled", "set_turn_signal_control_enabled"):
+    assert not hasattr(c3xl_settings, name)
+  assert not hasattr(long_pause, "turn_signals")
 
 
 def test_a_brake_pause_is_not_a_controls_mismatch():
@@ -172,16 +145,3 @@ def test_the_watch_does_not_count_the_gas_and_ignores_a_normal_engage():
   for t in range(20):
     assert not w2.update(float(t), True, False, False, False, True)
 
-
-def test_a_turn_signal_test_request_from_an_earlier_boot_never_replays(extra, monkeypatch):
-  """Dec 11 logs: the stamp 'left 51.119' of an earlier boot replayed the 4 s test at 51-55 s of uptime of every later boot."""
-  monkeypatch.setattr(c3xl_settings.time, "monotonic", lambda: 51.5)
-  (extra / "TurnSignalTest").write_text("left 51.119")  # the old format, no boot id
-  assert c3xl_settings.turn_signal_test() is None
-  (extra / "TurnSignalTest").write_text("left 51.119 some-other-boot")
-  assert c3xl_settings.turn_signal_test() is None
-  monkeypatch.setattr(c3xl_settings, "_boot_id", lambda: "this-boot")
-  c3xl_settings.set_turn_signal_test("left")
-  assert c3xl_settings.turn_signal_test() == "left"
-  monkeypatch.setattr(c3xl_settings, "_boot_id", lambda: "next-boot")  # the same stamp, the next boot
-  assert c3xl_settings.turn_signal_test() is None

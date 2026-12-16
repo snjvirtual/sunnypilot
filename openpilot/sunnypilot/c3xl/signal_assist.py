@@ -6,7 +6,7 @@ An exit has two phases. Far out (3.75 km on a motorway or where the limit is 90 
 gets near; 10 s on roads under 60 km/h) and only while the model sees another lane on that side. In the last 150-450 m the signal
 for the ramp itself is continuous.
 
-It is only an indicator request (the same SPAS2 message as the Turn Signal Test). Whether the car then changes lane is up to the Lane
+It is only an indicator request (SPAS2, 0x16A; the panda passes it only while openpilot controls the car). Whether the car then changes lane is up to the Lane
 Change settings: with Nudge it waits for you, with Auto it may start the lane change itself.
 
 It never fights the driver: a turn signal that is already on (the stalk) is left alone for that maneuver, and a stalk turned the

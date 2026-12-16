@@ -2,9 +2,7 @@
 snjvirtual C3XL: settings Mr-One keeps as params (RoadCameraViewMode, BeepEnabled) and ours (NavFullScreenMap, NavMapSource), stored as small files instead:
 upstream's prebuilt params library only accepts the keys it was compiled with.
 """
-import functools
 import os
-import time
 from pathlib import Path
 
 EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
@@ -172,54 +170,6 @@ def set_brake_pause_long_enabled(on: bool) -> None:
     (EXTRA / "BrakePauseLongOff").unlink(missing_ok=True)
   else:
     (EXTRA / "BrakePauseLongOff").touch()
-
-
-def turn_signal_control_enabled() -> bool:
-  """Settings > Steering > Turn Signals from openpilot. Off unless switched on (a file marks it on)."""
-  return (EXTRA / "TurnSignalControlOn").exists()
-
-
-def set_turn_signal_control_enabled(on: bool) -> None:
-  EXTRA.mkdir(parents=True, exist_ok=True)
-  if on:
-    (EXTRA / "TurnSignalControlOn").touch()
-  else:
-    (EXTRA / "TurnSignalControlOn").unlink(missing_ok=True)
-
-
-TURN_SIGNAL_TEST_S = 4.0  # a test request counts for this long after the button press
-
-
-@functools.cache
-def _boot_id() -> str:
-  """This boot's id: a stamp from an earlier boot never counts (the monotonic clock starts again at every boot, so a stamp of
-  51 s replayed the 4 s test at 51-55 s of uptime of every later boot)."""
-  try:
-    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-  except OSError:
-    return "unknown"
-
-
-def turn_signal_test() -> str | None:
-  """'left' or 'right' while a Turn Signal Test request is fresh (same boot, within TURN_SIGNAL_TEST_S); None otherwise
-  (including 'off' and any request left over from an earlier boot)."""
-  try:
-    side, stamp, boot = (EXTRA / "TurnSignalTest").read_text().split()
-    if side in ("left", "right") and boot == _boot_id() and 0.0 <= time.monotonic() - float(stamp) <= TURN_SIGNAL_TEST_S:
-      return side
-  except (OSError, ValueError):
-    pass
-  return None
-
-
-def set_turn_signal_test(side: str) -> None:
-  """'left', 'right' or 'off' (a request to stop the test)."""
-  if side not in ("left", "right", "off"):
-    return
-  EXTRA.mkdir(parents=True, exist_ok=True)
-  tmp = EXTRA / "TurnSignalTest.tmp"
-  tmp.write_text(f"{side} {time.monotonic():.3f} {_boot_id()}")
-  os.replace(tmp, EXTRA / "TurnSignalTest")
 
 
 def turn_signal_assist_enabled() -> bool:
