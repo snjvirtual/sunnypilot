@@ -25,7 +25,7 @@ TYRE = (15, 18, 20)
 class ObjectRenderer:
   def __init__(self):
     self.view = ObjectView()
-    self.style = "soft"  # flat / soft / glow / halo / pebble / capsule / line / silk / graphite / frost / wedge / img_porcelain / img_ink / img_studio
+    self.style = "soft"  # flat / soft / glow / halo / pebble / capsule / line / silk / graphite / frost / wedge / img_porcelain / img_ink / img_studio / img_pearl
     self._sock = None
     self._points = []
     self._points_t = -1e9
@@ -391,6 +391,39 @@ class ObjectRenderer:
   def _style_img_studio(self, x0, base, w, h, body, lamp, a, obj) -> None:
     """Studio (image): a modelled car (mirrors, glass reflection, light signatures, diffuser), tinted by state."""
     self._draw_image("studio", x0, base, w, h, a, obj)
+
+  # pearl: after the owner's reference image. The art stays near pearl white (a light wash of the state colour); the light
+  # bar is drawn on top in its own colour (red behind, warm white in front) and the lead sits on a soft mint underglow.
+  PEARL_BARS = {"rear": (24, 156, 92, 4.2), "front": (30, 150, 88, 3.6), "rear_left": (22, 120, 92, 4.2), "rear_right": (60, 158, 92, 4.2)}
+  BAR_TAIL = ((255, 200, 186), (238, 84, 72))  # core, glow
+  BAR_HEAD = ((255, 248, 236), (255, 226, 180))
+
+  def _underglow(self, x0, base, w, h, a, rgb) -> None:
+    for k in (1.45, 1.3, 1.15, 1.0, 0.85, 0.7):  # many faint layers so the glow fades without visible steps
+      sw, sh = w * k, h * 0.13 * k
+      rl.draw_rectangle_rounded(rl.Rectangle(x0 + (w - sw) / 2, base - sh * 0.4, sw, sh), 1.0, 16, rl.Color(rgb[0], rgb[1], rgb[2], int(a * 0.095)))
+
+  def _style_img_pearl(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Pearl (image): a soft pearl coupe after the owner's reference: one glowing light bar across the back, dark tyres
+    under the body, a mint underglow under the lead. State is a light wash of colour over the pearl."""
+    view = self._view_for(obj)
+    tone = (255, 255, 255) if obj.lead else tuple(int(255 - (255 - c) * 0.6) for c in self.CALM[obj.motion])
+    self._soft_shadow(x0, base, w, h, a)
+    if obj.lead:
+      self._underglow(x0, base, w, h, a, self.MINT)
+    tex = self._vehicle_texture("pearl", view)
+    dh = w * self.IMG_H / self.IMG_W
+    rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tex.width, tex.height), rl.Rectangle(x0, base - dh, w, dh), rl.Vector2(0, 0), 0.0,
+                        rl.Color(tone[0], tone[1], tone[2], a))
+    bx0, bx1, by, bt = self.PEARL_BARS[view]
+    sx, sy = w / 180.0, dh / 145.0
+    core, glow = self.BAR_HEAD if view == "front" else self.BAR_TAIL
+    t = max(1.5, bt * sy)
+    bar = rl.Rectangle(x0 + bx0 * sx, base - dh + by * sy - t / 2, (bx1 - bx0) * sx, t)
+    for grow, alpha in ((3.2, 0.12), (1.9, 0.28)):
+      rl.draw_rectangle_rounded(rl.Rectangle(bar.x - t * (grow - 1) * 0.6, bar.y - t * (grow - 1) / 2, bar.width + t * (grow - 1) * 1.2, t * grow),
+                                1.0, 12, rl.Color(glow[0], glow[1], glow[2], int(a * alpha)))
+    rl.draw_rectangle_rounded(bar, 1.0, 12, rl.Color(core[0], core[1], core[2], a))
 
   def close(self) -> None:
     self._sock = None

@@ -6,7 +6,9 @@ The canvas is the car's box seen from behind, 1.8 m x 1.45 m (viewBox 180 x 145,
 stretch the image to the projected w x h. The art is light neutral grey/white: raylib's tint multiplies it with the state
 colour. rear_left = a car in the lane to our left (its rear and right flank show); rear_right is its mirror image.
 
-  python3 tools/ui_svg_kit/vehicle_images.py         # then make the PNGs (512 px wide, transparent), see README
+  python3 tools/ui_svg_kit/vehicle_images.py
+  node tools/ui_svg_kit/vehicle_images_png.js openpilot/selfdrive/assets/c3xl/vehicles/*/*.svg   # PNGs, 512 px, transparent
+  python3 tools/ui_svg_kit/vehicle_images.py shrink   # keeps each PNG under ~60 KB
 """
 from pathlib import Path
 
@@ -139,7 +141,76 @@ def studio(view: str) -> str:
 
 SETS = {"porcelain": porcelain, "ink": ink, "studio": studio}
 
+
+# ---------------------------------------------------------------- pearl: after the owner's reference (a soft pearl coupe from behind)
+PEARL_DEFS = """<defs>
+ <linearGradient id="pb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDFCFA"/><stop offset="0.55" stop-color="#F1EFEB"/><stop offset="1" stop-color="#DCD9D3"/></linearGradient>
+ <linearGradient id="pv" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0.22"/><stop offset="0.16" stop-color="#000" stop-opacity="0"/>
+  <stop offset="0.84" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.22"/></linearGradient>
+ <linearGradient id="pl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.16"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+ <linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C9D1D5"/><stop offset="1" stop-color="#A2ADB3"/></linearGradient>
+ <linearGradient id="pd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
+</defs>
+"""
+P_TYRE = "#25292D"
+P_CABIN = "M24 70 C40 62 46 45 56 33 C62 26 70 23 80 23 L100 23 C110 23 118 26 124 33 C134 45 140 62 156 70 Z"
+P_BODY = "M6 116 C4 94 7 79 18 71 C28 64 42 62 56 61 L124 61 C138 62 152 64 162 71 C173 79 176 94 174 116 C173 129 162 134 148 134 L32 134 C18 134 7 129 6 116 Z"
+# where the renderer draws the light bar, in canvas units (x0, x1, y, thickness) per view
+PEARL_BARS = {"rear": (24, 156, 92, 4.2), "front": (30, 150, 88, 3.6), "rear_left": (22, 120, 92, 4.2), "rear_right": (60, 158, 92, 4.2)}
+
+
+def _pearl_face(view: str) -> str:
+  front = view == "front"
+  win = ('<path d="M50 60 C52 42 60 31 76 30 L104 30 C120 31 128 42 130 60 Z" fill="url(#pg)" stroke="#50585E" stroke-width="2"/>' if front else
+         '<rect x="58" y="31" width="64" height="23" rx="8" fill="url(#pg)" stroke="#4E565C" stroke-width="2.2"/>'
+         '<path d="M64 36 L84 36 L74 50 L62 50 Z" fill="#FFFFFF" opacity="0.18"/>')
+  bx0, bx1, by, bt = PEARL_BARS["front" if front else "rear"]
+  s = f"""<rect x="9" y="108" width="24" height="37" rx="8" fill="{P_TYRE}"/><rect x="147" y="108" width="24" height="37" rx="8" fill="{P_TYRE}"/>
+<path d="{P_CABIN}" fill="url(#pb)"/><path d="{P_CABIN}" fill="url(#pv)"/>{win}
+<path d="{P_BODY}" fill="url(#pb)"/><path d="{P_BODY}" fill="url(#pv)"/>
+<path d="M20 70 C40 63 140 63 160 70 C150 67 30 67 20 70 Z" fill="#FFFFFF" opacity="0.8"/>
+<path d="M18 73 C50 69 130 69 162 73 L160 82 C130 76 50 76 20 82 Z" fill="url(#pl)"/>
+<rect x="{bx0 - 2}" y="{by - bt / 2 - 1.2}" width="{bx1 - bx0 + 4}" height="{bt + 2.4}" rx="{bt / 2 + 1.2}" fill="#6A6E72"/>
+<rect x="{bx0}" y="{by - bt / 2}" width="{bx1 - bx0}" height="{bt}" rx="{bt / 2}" fill="#F6F2F0"/>
+<path d="M26 112 C60 106 120 106 154 112 C150 124 140 128 130 128 L50 128 C40 128 30 124 26 112 Z" fill="url(#pd)"/>
+<path d="M40 128 L140 128" stroke="#FFFFFF" stroke-width="1.2" opacity="0.6"/>
+"""
+  if front:
+    s += '<rect x="64" y="110" width="52" height="7" rx="3.5" fill="#8E969C"/>'
+  return s
+
+
+def pearl(view: str) -> str:
+  if view == "rear_left":  # the rear face a little narrower, the right flank receding behind it
+    return PEARL_DEFS + f"""<ellipse cx="160" cy="132" rx="9" ry="13" fill="{P_TYRE}"/>
+<path d="M96 24 L130 23 Q142 24 152 42 L166 64 Q177 72 177 84 L176 122 Q175 131 166 131 L118 134 Z" fill="url(#pb)"/>
+<path d="M96 24 L130 23 Q142 24 152 42 L166 64 Q177 72 177 84 L176 122 Q175 131 166 131 L118 134 Z" fill="#000" opacity="0.10"/>
+<path d="M118 32 L131 30 Q139 31 146 43 L158 64 L124 66 Z" fill="#7C868C"/>
+<path d="M124 100 Q150 98 176 96" stroke="#000" stroke-opacity="0.08" stroke-width="3" fill="none"/>
+<g transform="translate(4 0) scale(0.76 1)">{_pearl_face("rear")}</g>
+"""
+  return PEARL_DEFS + _pearl_face(view)
+
+
+SETS["pearl"] = pearl
+
+
+def shrink(limit: int = 60_000) -> None:
+  """Recompress every PNG losslessly; only one still over the limit is quantised to 256 colours (dithered, alpha kept)."""
+  from PIL import Image
+  for f in OUT.glob("*/*.png"):
+    im = Image.open(f).convert("RGBA")
+    im.save(f, optimize=True, compress_level=9)
+    if f.stat().st_size > limit:
+      im.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG).save(f, optimize=True)
+    print(f.relative_to(OUT), f.stat().st_size)
+
+
 if __name__ == "__main__":
+  import sys
+  if sys.argv[1:] == ["shrink"]:  # after the PNG export
+    shrink()
+    sys.exit()
   for name, fn in SETS.items():
     d = OUT / name
     d.mkdir(parents=True, exist_ok=True)

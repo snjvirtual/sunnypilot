@@ -55,7 +55,7 @@ sm.data["radarState"] = radar.radarState; inj.append("radarState")
 onroad._camera_mode_read_at = -1e9
 ml._set_current_layout(MainState.ONROAD)
 ml._sidebar.set_visible(False)
-STYLES = os.environ.get("STYLES", "flat,soft,glow,halo,pebble,capsule,line,silk,graphite,frost,wedge,img_porcelain,img_ink,img_studio").split(",")
+STYLES = os.environ.get("STYLES", "flat,soft,glow,halo,pebble,capsule,line,silk,graphite,frost,wedge,img_porcelain,img_ink,img_studio,img_pearl").split(",")
 for st in STYLES:
   orr.style = st
   orr.view = __import__("openpilot.sunnypilot.c3xl.object_view", fromlist=["ObjectView"]).ObjectView()
