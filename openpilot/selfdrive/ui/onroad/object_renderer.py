@@ -25,6 +25,7 @@ TYRE = (15, 18, 20)
 class ObjectRenderer:
   def __init__(self):
     self.view = ObjectView()
+    self.style = "soft"  # flat / soft / glow / halo
     self._sock = None
     self._points = []
     self._points_t = -1e9
@@ -83,26 +84,151 @@ class ObjectRenderer:
     x0, base = min(left[0], right[0]), (left[1] + right[1]) / 2
     a = int(255 * max(0.0, min(1.0, obj.alpha)))
     body = LEAD if obj.lead else COLORS[obj.motion]
-    col = rl.Color(body[0], body[1], body[2], a)
-    # tyres, body, cabin with the rear window, tail lights: a car seen from behind
+    lamp = HEAD if obj.motion == ONCOMING else TAIL
+    getattr(self, f"_style_{self.style}", self._style_flat)(x0, base, w, h, body, lamp, a, obj)
+
+  # ------------------------------------------------------------------ styles (Settings > Visuals > Vehicle Style)
+
+  @staticmethod
+  def _c(rgb, a, f: float = 1.0):
+    return rl.Color(min(255, int(rgb[0] * f)), min(255, int(rgb[1] * f)), min(255, int(rgb[2] * f)), a)
+
+  @staticmethod
+  def _parts(x0, base, w, h):
+    body = rl.Rectangle(x0, base - h * 0.62, w, h * 0.5)
+    cabin = rl.Rectangle(x0 + w * 0.14, base - h, w * 0.72, h * 0.42)
+    window = rl.Rectangle(cabin.x + w * 0.06, cabin.y + h * 0.07, cabin.width - w * 0.12, cabin.height * 0.62)
+    return body, cabin, window
+
+  def _style_flat(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Flat: plain colour blocks (the first version)."""
     tyre_w, tyre_h = w * 0.16, h * 0.16
     rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.06, base - tyre_h, tyre_w, tyre_h), 0.3, 4, rl.Color(*TYRE, a))
     rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.78, base - tyre_h, tyre_w, tyre_h), 0.3, 4, rl.Color(*TYRE, a))
-    body_rect = rl.Rectangle(x0, base - h * 0.62, w, h * 0.5)
-    rl.draw_rectangle_rounded(body_rect, 0.35, 8, col)
-    cabin = rl.Rectangle(x0 + w * 0.14, base - h, w * 0.72, h * 0.42)
-    rl.draw_rectangle_rounded(cabin, 0.45, 8, col)
-    rl.draw_rectangle_rounded(rl.Rectangle(cabin.x + w * 0.06, cabin.y + h * 0.07, cabin.width - w * 0.12, cabin.height * 0.62), 0.4, 8,
-                              rl.Color(*WINDOW, a))
-    light_w, light_h = w * 0.16, h * 0.09
-    lamp = HEAD if obj.motion == ONCOMING else TAIL
-    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.05, body_rect.y + h * 0.08, light_w, light_h), 0.4, 4, rl.Color(*lamp, a))
-    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.79, body_rect.y + h * 0.08, light_w, light_h), 0.4, 4, rl.Color(*lamp, a))
+    b, c, win = self._parts(x0, base, w, h)
+    rl.draw_rectangle_rounded(b, 0.35, 8, self._c(body, a))
+    rl.draw_rectangle_rounded(c, 0.45, 8, self._c(body, a))
+    rl.draw_rectangle_rounded(win, 0.4, 8, rl.Color(*WINDOW, a))
+    lw, lh = w * 0.16, h * 0.09
+    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.05, b.y + h * 0.08, lw, lh), 0.4, 4, rl.Color(*lamp, a))
+    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.79, b.y + h * 0.08, lw, lh), 0.4, 4, rl.Color(*lamp, a))
     if obj.lead:
-      edge = rl.Color(*LEAD_EDGE, a)
       thick = max(2.0, w * 0.04)
-      rl.draw_rectangle_rounded_lines_ex(body_rect, 0.35, 8, thick, edge)
-      rl.draw_rectangle_rounded_lines_ex(cabin, 0.45, 8, thick, edge)
+      rl.draw_rectangle_rounded_lines_ex(b, 0.35, 8, thick, rl.Color(*LEAD_EDGE, a))
+      rl.draw_rectangle_rounded_lines_ex(c, 0.45, 8, thick, rl.Color(*LEAD_EDGE, a))
+
+  def _shadow(self, x0, base, w, h, a, rgb=(0, 0, 0), strength=0.45, spread=0.12) -> None:
+    for i, k in enumerate((1.0, 0.7, 0.45)):
+      sw, sh = w * (1.0 + spread * k * 2), h * 0.10 * (1 + k)
+      rl.draw_rectangle_rounded(rl.Rectangle(x0 + (w - sw) / 2, base - sh * 0.45, sw, sh), 1.0, 12,
+                                rl.Color(rgb[0], rgb[1], rgb[2], int(a * strength * (0.35 + 0.25 * i))))
+
+  def _style_soft(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Soft 3D: a shadow on the road, shaded paint (light on top, darker below), a full-width light bar, a dark bumper."""
+    self._shadow(x0, base, w, h, a)
+    b, c, win = self._parts(x0, base, w, h)
+    rl.draw_rectangle_rounded(c, 0.5, 10, self._c(body, a, 0.92))
+    rl.draw_rectangle_gradient_v(int(win.x), int(win.y), int(win.width), int(win.height), rl.Color(70, 86, 100, a), rl.Color(22, 28, 34, a))
+    rl.draw_rectangle_rounded(rl.Rectangle(win.x + win.width * 0.08, win.y + win.height * 0.12, win.width * 0.35, win.height * 0.14), 1.0, 6,
+                              rl.Color(255, 255, 255, int(a * 0.18)))  # a glint on the glass
+    rl.draw_rectangle_rounded(b, 0.4, 10, self._c(body, a, 0.75))
+    rl.draw_rectangle_gradient_v(int(b.x + w * 0.04), int(b.y + 1), int(b.width - w * 0.08), int(b.height * 0.55),
+                                 self._c(body, a, 1.12), self._c(body, a, 0.85))
+    bar = rl.Rectangle(b.x + w * 0.06, b.y + b.height * 0.28, w * 0.88, max(2.0, h * 0.06))
+    rl.draw_rectangle_rounded(bar, 1.0, 8, rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.85)))
+    for fx in (0.06, 0.78):
+      rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * fx, bar.y - h * 0.02, w * 0.16, bar.height + h * 0.04), 0.6, 6, rl.Color(*lamp, a))
+    rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * 0.03, b.y + b.height * 0.72, w * 0.94, b.height * 0.3), 0.5, 8, rl.Color(25, 30, 35, a))
+    if obj.lead:
+      self._halo(x0, base, w, h, a, LEAD_EDGE)
+
+  def _halo(self, x0, base, w, h, a, rgb) -> None:
+    for i, k in enumerate((0.55, 0.35, 0.2)):
+      sw, sh = w * (1.25 + 0.25 * i), h * (0.18 + 0.06 * i)
+      rl.draw_rectangle_rounded(rl.Rectangle(x0 + (w - sw) / 2, base - sh * 0.5, sw, sh), 1.0, 14, rl.Color(rgb[0], rgb[1], rgb[2], int(a * k * 0.6)))
+
+  def _style_glow(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Glow: see-through glass bodies with a neon outline that glows (a sci-fi look)."""
+    b, c, win = self._parts(x0, base, w, h)
+    tint = LEAD_EDGE if obj.lead else body
+    rl.draw_rectangle_rounded(b, 0.4, 10, self._c(tint, int(a * 0.16)))
+    rl.draw_rectangle_rounded(c, 0.5, 10, self._c(tint, int(a * 0.12)))
+    for thick, k in ((max(6.0, w * 0.10), 0.12), (max(4.0, w * 0.06), 0.25), (max(2.0, w * 0.025), 1.0)):
+      rl.draw_rectangle_rounded_lines_ex(b, 0.4, 10, thick, self._c(tint, int(a * k)))
+      rl.draw_rectangle_rounded_lines_ex(c, 0.5, 10, thick, self._c(tint, int(a * k)))
+    bar = rl.Rectangle(b.x + w * 0.08, b.y + b.height * 0.32, w * 0.84, max(2.0, h * 0.05))
+    rl.draw_rectangle_rounded(rl.Rectangle(bar.x - 2, bar.y - 3, bar.width + 4, bar.height + 6), 1.0, 8, rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.25)))
+    rl.draw_rectangle_rounded(bar, 1.0, 8, rl.Color(*lamp, a))
+
+  # muted colours for the softer styles
+  MUTED = {MOVING: (148, 162, 176), STOPPED: (214, 172, 96), ONCOMING: (204, 112, 102)}
+  MUTED_LEAD = (236, 240, 243)
+  MINT = (126, 214, 170)
+
+  def _muted(self, obj):
+    return self.MUTED_LEAD if obj.lead else self.MUTED[obj.motion]
+
+  def _soft_shadow(self, x0, base, w, h, a) -> None:
+    for k, alpha in ((1.25, 0.10), (1.1, 0.16), (0.95, 0.22)):
+      sw, sh = w * k, h * 0.13 * k
+      rl.draw_rectangle_rounded(rl.Rectangle(x0 + (w - sw) / 2, base - sh * 0.55, sw, sh), 1.0, 16, rl.Color(0, 0, 0, int(a * alpha)))
+
+  def _style_pebble(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Pebble: one smooth silhouette in a muted colour, a faint glass tint, two small soft lights; nothing else."""
+    tone = self._muted(obj)
+    self._soft_shadow(x0, base, w, h, a)
+    if obj.lead:
+      self._halo(x0, base, w, h, int(a * 0.8), self.MINT)
+    b = rl.Rectangle(x0, base - h * 0.58, w, h * 0.52)
+    c = rl.Rectangle(x0 + w * 0.16, base - h * 0.96, w * 0.68, h * 0.5)
+    rl.draw_rectangle_rounded(c, 0.85, 16, self._c(tone, a, 0.94))
+    rl.draw_rectangle_rounded(rl.Rectangle(c.x + w * 0.07, c.y + h * 0.08, c.width - w * 0.14, c.height * 0.5), 0.8, 12,
+                              self._c(tone, int(a * 0.55), 0.62))
+    rl.draw_rectangle_rounded(b, 0.6, 16, self._c(tone, a))
+    lr = max(2.0, h * 0.035)
+    for fx in (0.15, 0.85):
+      rl.draw_circle_v(rl.Vector2(x0 + w * fx, b.y + b.height * 0.36), lr, rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.7)))
+
+  def _style_capsule(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Capsule: a single rounded pill per object, lit softly from above, with a thin light line: the most minimal."""
+    tone = self._muted(obj)
+    self._soft_shadow(x0, base, w, h, a)
+    if obj.lead:
+      self._halo(x0, base, w, h, int(a * 0.8), self.MINT)
+    pill = rl.Rectangle(x0, base - h * 0.78, w, h * 0.72)
+    rl.draw_rectangle_rounded(pill, 0.7, 20, self._c(tone, a, 0.86))
+    top = rl.Rectangle(pill.x + w * 0.08, pill.y + h * 0.05, pill.width - w * 0.16, pill.height * 0.38)
+    rl.draw_rectangle_rounded(top, 0.9, 16, self._c(tone, int(a * 0.6), 1.12))
+    line = rl.Rectangle(pill.x + w * 0.12, pill.y + pill.height * 0.62, pill.width - w * 0.24, max(2.0, h * 0.035))
+    rl.draw_rectangle_rounded(line, 1.0, 8, rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.65)))
+
+  def _style_line(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Line: a fine outline of the silhouette over a faint fill, like a drawing."""
+    tone = self.MINT if obj.lead else self._muted(obj)
+    b = rl.Rectangle(x0, base - h * 0.58, w, h * 0.52)
+    c = rl.Rectangle(x0 + w * 0.16, base - h * 0.96, w * 0.68, h * 0.5)
+    rl.draw_rectangle_rounded(c, 0.85, 16, self._c(tone, int(a * 0.10)))
+    rl.draw_rectangle_rounded(b, 0.6, 16, self._c(tone, int(a * 0.14)))
+    thick = max(1.5, w * 0.022)
+    rl.draw_rectangle_rounded_lines_ex(c, 0.85, 16, thick, self._c(tone, int(a * 0.9)))
+    rl.draw_rectangle_rounded_lines_ex(b, 0.6, 16, thick, self._c(tone, a))
+    rl.draw_line_ex(rl.Vector2(x0 + w * 0.22, b.y + b.height * 0.36), rl.Vector2(x0 + w * 0.78, b.y + b.height * 0.36), thick,
+                    rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.6)))
+
+  def _style_halo(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Halo: every car the same pearl white with soft shading; how it moves is the coloured glow on the road under it."""
+    self._shadow(x0, base, w, h, a, strength=0.25, spread=0.0)
+    self._halo(x0, base, w, h, a, LEAD_EDGE if obj.lead else body)
+    pearl = (226, 232, 238)
+    b, c, win = self._parts(x0, base, w, h)
+    rl.draw_rectangle_rounded(c, 0.55, 10, self._c(pearl, a, 0.9))
+    rl.draw_rectangle_gradient_v(int(win.x), int(win.y), int(win.width), int(win.height), rl.Color(80, 94, 108, a), rl.Color(30, 36, 44, a))
+    rl.draw_rectangle_rounded(b, 0.45, 10, self._c(pearl, a, 0.78))
+    rl.draw_rectangle_gradient_v(int(b.x + w * 0.04), int(b.y + 1), int(b.width - w * 0.08), int(b.height * 0.6),
+                                 self._c(pearl, a, 1.05), self._c(pearl, a, 0.82))
+    for fx in (0.05, 0.79):
+      rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * fx, b.y + b.height * 0.25, w * 0.16, max(2.0, h * 0.08)), 0.6, 6, rl.Color(*lamp, a))
+    rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * 0.04, b.y + b.height * 0.74, w * 0.92, b.height * 0.28), 0.5, 8, rl.Color(40, 46, 52, a))
 
   def close(self) -> None:
     self._sock = None
