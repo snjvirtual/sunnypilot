@@ -10,6 +10,7 @@ EXTRA = Path(os.environ.get("PARAMS_EXTRA_DIR", "/data/params_extra"))
 ROAD_CAMERA_VIEW_AUTO = 0
 ROAD_CAMERA_VIEW_WIDE = 1
 ROAD_CAMERA_VIEW_STANDARD = 2
+ROAD_CAMERA_VIEW_OFF = 3  # no camera picture on the driving screen (saves the UI the frame uploads); the HUD, path and alerts stay
 
 
 def road_camera_view_mode() -> int:
@@ -17,11 +18,11 @@ def road_camera_view_mode() -> int:
     v = int((EXTRA / "RoadCameraViewMode").read_text().strip())
   except (OSError, ValueError):
     return ROAD_CAMERA_VIEW_AUTO
-  return v if v in (0, 1, 2) else ROAD_CAMERA_VIEW_AUTO
+  return v if v in (0, 1, 2, 3) else ROAD_CAMERA_VIEW_AUTO
 
 
 def set_road_camera_view_mode(mode: int) -> None:
-  if mode not in (0, 1, 2):
+  if mode not in (0, 1, 2, 3):
     return
   EXTRA.mkdir(parents=True, exist_ok=True)
   (EXTRA / "RoadCameraViewMode").write_text(str(mode))

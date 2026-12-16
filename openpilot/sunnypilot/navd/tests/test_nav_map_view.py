@@ -929,3 +929,16 @@ def test_lane_guidance_is_drawn_under_the_card(world, monkeypatch):
   assert any(c == nmv.LANE_OFF for c in colors)  # the lane the route doesn't use, dimmed
   assert world.view._lanes(instruction) == [("straight", False), ("right", True), ("right", True)]
   assert world.view._lanes(make_instruction()) == []  # Mapbox gave none: no row
+
+
+def test_road_camera_view_off_draws_no_camera_but_keeps_the_rest(world, window, monkeypatch):
+  view, calls = road_view(world, monkeypatch)
+  view.nav_map_view = None
+  view._camera_mode = c3xl_settings.ROAD_CAMERA_VIEW_OFF
+  monkeypatch.setattr(type(view), "_switch_stream_if_needed", lambda self, sm: None)
+  monkeypatch.setattr(type(view), "_calc_frame_matrix", lambda self, rect: calls.append("matrix"))
+  import openpilot.selfdrive.ui.onroad.augmented_road_view as arv
+  monkeypatch.setattr(arv, "C3XL", True)
+  view._render(rl.Rectangle(0, 0, 2160, 1080))
+  assert "camera" not in calls and "matrix" in calls
+  assert calls.index("model_renderer") < calls.index("_hud_renderer") and "alert_renderer" in calls

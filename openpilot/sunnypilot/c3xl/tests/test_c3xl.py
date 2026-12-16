@@ -491,6 +491,9 @@ def test_camera_view_and_beep_settings(tmp_path, monkeypatch):
   assert st.road_camera_view_mode() == 2
   st.set_road_camera_view_mode(9)  # ignored
   assert st.road_camera_view_mode() == 2
+  st.set_road_camera_view_mode(st.ROAD_CAMERA_VIEW_OFF)  # no camera picture
+  assert st.road_camera_view_mode() == 3
+  st.set_road_camera_view_mode(2)
   assert st.beep_enabled()
   st.set_beep_enabled(False)
   assert not st.beep_enabled()

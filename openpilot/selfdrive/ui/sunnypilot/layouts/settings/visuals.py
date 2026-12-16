@@ -22,7 +22,9 @@ CHEVRON_INFO_DESCRIPTION = {
 
 
 CAMERA_VIEW_DESCRIPTION = tr_noop("Automatic switches between wide and standard views based on vehicle speed. " +
-                                  "Wide always uses the wide road camera; Standard always uses the narrow road camera.")
+                                  "Wide always uses the wide road camera; Standard always uses the narrow road camera. " +
+                                  "Off: no camera picture on the driving screen (a plain background; the speed, the path, " +
+                                  "the alerts and the navigation stay), which saves the screen a lot of work.")
 C3XL = os.environ.get("C3XL") == "1"
 
 
@@ -133,7 +135,7 @@ class VisualsLayout(Widget):
     self._camera_view = multiple_button_item_sp(
       title=lambda: tr("Road Camera View"),
       description=lambda: tr(CAMERA_VIEW_DESCRIPTION),
-      buttons=[lambda: tr("Auto"), lambda: tr("Wide"), lambda: tr("Standard")],
+      buttons=[lambda: tr("Auto"), lambda: tr("Wide"), lambda: tr("Standard"), lambda: tr("Off")],
       selected_index=c3xl_settings.road_camera_view_mode(),
       callback=c3xl_settings.set_road_camera_view_mode,
       inline=False,

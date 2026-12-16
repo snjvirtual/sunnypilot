@@ -46,6 +46,7 @@ ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 STOP_GLOW_COLORS = {StopGlow.AMBER: (255, 176, 0), StopGlow.RED: (235, 30, 30)}
 STOP_GLOW_LAYERS = ((14, 0.55), (30, 0.30), (52, 0.14))  # (width px inside the border, alpha)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
+CAMERA_OFF_BG = rl.Color(18, 24, 30, 255)
 NAV_SETTINGS_READ_S = 2.0  # how often the New UI and full-screen map switches are read
 GUIDANCE_TOP = 300.0  # the guidance panel's top, below the speed
 GUIDANCE_MARGIN = 24.0
@@ -95,6 +96,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._nav_settings_read_at = now
     self._new_ui = c3xl_settings.new_nav_ui_enabled()
     self._fullscreen = c3xl_settings.nav_fullscreen_enabled()
+
+  @property
+  def camera_off(self) -> bool:
+    return C3XL and getattr(self, "_camera_mode", None) == c3xl_settings.ROAD_CAMERA_VIEW_OFF
 
   @property
   def new_ui(self) -> bool:
@@ -192,8 +197,13 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if show_map:
       nav_map_view.render(self._content_rect)
     else:
-      # Render the base camera view
-      super()._render(self._content_rect)
+      if self.camera_off:
+        # snjvirtual C3XL: Road Camera View "Off": no frames pulled or uploaded, a plain background; the path still needs the transform
+        rl.draw_rectangle_rec(self._content_rect, CAMERA_OFF_BG)
+        self._calc_frame_matrix(self._content_rect)
+      else:
+        # Render the base camera view
+        super()._render(self._content_rect)
 
       # Draw all UI overlays
       self.model_renderer.render(self._content_rect)
