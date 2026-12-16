@@ -162,9 +162,22 @@ def send_time(pigeon: TTYPigeon) -> bool:
   return True
 
 
-def maybe_send_time(pigeon: TTYPigeon, already_sent: bool) -> bool:
+TIME_CHECK_S = 2.0
+_time_checked_at = -1e9
+
+
+def maybe_send_time(pigeon: TTYPigeon, already_sent: bool, now: float | None = None) -> bool:
   """snjvirtual/sunnypilot: pigeond starts at boot, before NTP (or the web/GPS time of timed) has set the clock, so the
-  time can't be sent at init: send it as soon as the clock is trusted. True once the receiver has it."""
+  time can't be sent at init: send it as soon as the clock is trusted. True once the receiver has it.
+  Looked at once every TIME_CHECK_S: the receive loop runs up to 1000 times a second, and checking the clock flags (and
+  retrying a failed send, which waits up to 0.5 s for the receiver) on every pass cost up to a quarter of a CPU core."""
+  global _time_checked_at
+  if already_sent:
+    return True
+  now = time.monotonic() if now is None else now
+  if now - _time_checked_at < TIME_CHECK_S:
+    return False
+  _time_checked_at = now
   return send_when_trusted(lambda: send_time(pigeon), already_sent, system_time_trusted, cloudlog)
 
 

@@ -100,7 +100,7 @@ def main():
   b.enable_gpio()
   prompter = NavPrompter()
   sm = messaging.SubMaster(["selfdriveState", "speedCameraSP", "navInstruction", "carState"])
-  rk = Ratekeeper(20, print_delay_threshold=None)
+  rk = Ratekeeper(10, print_delay_threshold=None)  # a beep at most 0.1 s late; 20 Hz cost ~2% of a core all drive
   while True:
     sm.update(0)
     if not sm.alive["selfdriveState"] and not sm.updated["speedCameraSP"]:  # parked / car off: nothing to beep for, look 4x a second
