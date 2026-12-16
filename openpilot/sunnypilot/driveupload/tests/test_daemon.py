@@ -54,7 +54,7 @@ def test_host_validation(daemon):
 def test_process_is_registered_for_c3xl_only():
   import inspect
   src = inspect.getsource(pc)
-  assert '"driveuploadd"' in src and "drive_upload_ok, enabled=C3XL" in src
+  assert '"driveuploadd"' in src and "after_boot(60, drive_upload_ok), enabled=C3XL" in src
 
 
 class CPStub:

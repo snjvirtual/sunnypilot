@@ -103,6 +103,8 @@ def main():
   rk = Ratekeeper(20, print_delay_threshold=None)
   while True:
     sm.update(0)
+    if not sm.alive["selfdriveState"] and not sm.updated["speedCameraSP"]:  # parked / car off: nothing to beep for, look 4x a second
+      time.sleep(0.2)
     if sm.updated["selfdriveState"]:
       b.update(sm["selfdriveState"].alertSound.raw)
     if sm.updated["speedCameraSP"]:

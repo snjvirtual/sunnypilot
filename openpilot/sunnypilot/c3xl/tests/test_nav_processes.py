@@ -30,3 +30,17 @@ def test_map_processes_follow_their_switches(pc):
   assert process_config.nav_map_picture(True, on, None) and not process_config.nav_map_picture(True, off, None)
   settings.set_nav_fullscreen_enabled(True)
   assert process_config.nav_full_screen_map(True, on, None) and not process_config.nav_full_screen_map(True, off, None)
+
+
+def test_late_processes_wait_after_boot(pc, monkeypatch):
+  process_config, _ = pc
+  run = process_config.after_boot(60, process_config.always_run)
+  monkeypatch.setattr(process_config.time, "monotonic", lambda: process_config._MANAGER_START + 10)
+  assert not run(False, Params(True), None)
+  monkeypatch.setattr(process_config.time, "monotonic", lambda: process_config._MANAGER_START + 61)
+  assert run(False, Params(True), None)
+  offroad = process_config.after_boot(1, process_config.only_offroad)
+  assert offroad(False, Params(True), None) and not offroad(True, Params(True), None)  # still stops onroad
+  late = {p.name for p in process_config.procs if getattr(p.should_run, "__name__", "").find("_after_") > 0}
+  assert {"nav_local", "native_rebuild", "driveuploadd", "speedcam_updater", "dashcam"} <= late
+  assert not late & {"ui", "pandad", "controlsd", "selfdrived", "camerad", "modeld", "navd_c3xl", "powerlogd", "c3xl_trial"}
