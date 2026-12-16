@@ -355,3 +355,45 @@ def test_a_blinker_for_another_road_than_the_route_turn_is_not_held_back():
   c = make_controller()
   c.update_lane_turn(False, False, True, False, 3.0, RouteTurn(TurnDirection.turnRight, 40.0))  # the route turns right, the blinker is left
   assert c.get_turn_direction() == TurnDirection.turnLeft
+
+
+# ---------------------------------------------------------------------------------------------------- comma ports (v1.0 line)
+
+def test_a_wheel_held_through_engage_is_not_a_lane_change_nudge():
+  """comma 8201ea4179: only a steering press that starts after engaging counts as a nudge."""
+  dh = DesireHelper()
+  dh.alc.lane_change_set_timer = AutoLaneChangeMode.NUDGE
+  dh.alc.param_read_counter = 1
+  held = DummyCarState(vEgo=20, rightBlinker=True, steeringPressed=True, steeringTorque=-3.0)
+  dh.update(held, False, 0.0)  # not engaged: the wheel is held
+  for _ in range(10):
+    dh.update(held, True, 0.0)  # engaged with the wheel still held: no nudge
+  assert dh.lane_change_state != LaneChangeState.laneChangeStarting
+  dh.update(DummyCarState(vEgo=20, rightBlinker=True), True, 0.0)  # released
+  dh.update(held, True, 0.0)  # pressed again after engaging: a nudge
+  assert dh.lane_change_state == LaneChangeState.laneChangeStarting
+
+
+def test_the_cruise_accel_follows_the_set_speed_without_a_one_second_lag():
+  """comma c06483b969: no smoothing of the cruise accel; it is only limited by the jerk and clipped. The planner module needs the
+  compiled MPC library, so the function is read from its source."""
+  import ast
+  from pathlib import Path
+  import numpy as np
+  src = (Path(__file__).parents[5] / "selfdrive/controls/lib/longitudinal_planner.py").read_text()
+  tree = ast.parse(src)
+  wanted = {"A_CRUISE_MIN", "ACCEL_MAX", "J_CRUISE_BP", "J_CRUISE_VALS"}
+  ns = {"np": np, "ACCEL_MAX": 2.0, "A_CRUISE_MIN": -1.2}
+  for node in tree.body:
+    if isinstance(node, ast.Assign) and any(getattr(t, "id", None) in {"J_CRUISE_BP", "J_CRUISE_VALS"} for t in node.targets):
+      exec(compile(ast.Module([node], []), "planner", "exec"), ns)
+    if isinstance(node, ast.FunctionDef) and node.name == "get_cruise_accel":
+      exec(compile(ast.Module([node], []), "planner", "exec"), ns)
+  assert wanted & set(ns) >= {"J_CRUISE_BP", "J_CRUISE_VALS"}
+  get_cruise_accel = ns["get_cruise_accel"]
+  a = get_cruise_accel(20.0, 15.0, 0.0, 0.0, 0.05)
+  assert 0.0 < a < 0.2  # one step: the jerk limit decides, not a 1 s filter
+  a = 0.0
+  for _ in range(60):  # 3 s: a firm step response
+    a = get_cruise_accel(20.0, 15.0, a, a, 0.05)
+  assert a > 1.0
