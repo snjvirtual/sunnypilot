@@ -172,3 +172,12 @@ def test_build_sources_cover_what_loggerd_includes():
 def test_shipped_logger_knows_every_service():
   """A release that changes services.py must ship a rebuilt loggerd (tools/build_native_on_device.sh, then commit it)."""
   assert nr.missing_services(nr.BASEDIR / "openpilot/system/loggerd/loggerd", nr.BASEDIR / "openpilot/cereal/services.py") == []
+
+
+def test_the_build_waits_for_the_boot_to_settle():
+  """Dec 16: started at boot right after an update, the compile starved the UI, camerad and the model."""
+  clock = {"t": 100.0}
+  waited = nr.wait_for_quiet_boot(uptime=lambda: clock["t"], sleep=lambda s: clock.__setitem__("t", clock["t"] + s), min_uptime=160.0)
+  assert waited == 60.0 and clock["t"] >= 160.0
+  assert nr.wait_for_quiet_boot(uptime=lambda: 5000.0, sleep=lambda s: (_ for _ in ()).throw(AssertionError("no wait needed")), min_uptime=600.0) == 0.0
+  assert nr.MIN_UPTIME_S >= 300.0 and nr.JOBS == "1"
