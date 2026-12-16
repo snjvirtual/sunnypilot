@@ -194,11 +194,25 @@ class HomeLayout(Widget):
     if not C3XL:  # snjvirtual C3XL: not paired with comma connect, no prime: no upgrade / pairing cards
       self._setup_widget.render(self.right_column_rect)
     elif ui_state.navigation_enabled:
-      # snjvirtual C3XL: with Navigation (Alpha) on, the route, map and destination-page status before driving
+      # snjvirtual C3XL: with Navigation (Alpha) on, the route and destination-page status before driving: the New UI's guidance panel
+      # (no map picture), or the old map panel with Settings > Display > New UI off
+      from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+      now = rl.get_time()
+      if now - getattr(self, "_new_ui_read_at", -1e9) > 2.0:
+        self._new_ui_read_at, self._new_ui = now, c3xl_settings.new_nav_ui_enabled()
+      rect = self.right_column_rect
+      if self._new_ui:
+        if getattr(self, "_guidance_panel", None) is None:
+          from openpilot.selfdrive.ui.onroad.nav_guidance import GuidancePanel
+          self._guidance_panel = GuidancePanel()
+        if self._guidance_panel.visible_now():
+          height = min(rect.height, self._guidance_panel.panel_height(rect.width))
+          self._guidance_panel.render(rl.Rectangle(rect.x, rect.y, rect.width, height))
+        return
       if getattr(self, "_nav_panel", None) is None:
         from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
         self._nav_panel = NavigationPanel()
-      self._nav_panel.render(self.right_column_rect)
+      self._nav_panel.render(rect)
 
   def _refresh(self):
     self._version_text = self._get_version_text()

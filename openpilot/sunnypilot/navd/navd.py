@@ -24,8 +24,10 @@ nudging it): the current step and the distance to the maneuver come from that, s
 neither skips a step nor re-routes; a re-route needs the car to have really left the route (on a motorway: only at a junction).
 What it knows is published as navRouteSP for the map cruise control, the speed limit, speedcamd and the turn desire.
 """
+import json
 import os
 import time
+from pathlib import Path
 
 import numpy as np
 import requests
@@ -48,6 +50,14 @@ REROUTE_MAX_DISTANCE = 150.0   # ... but never wait for more than this
 PASSED_DISTANCE = 50  # meters; at 130 km/h and 1 Hz the ego is sampled every 36 m
 GPS_SERVICES = ('gpsLocationSP', 'gpsLocationExternal', 'gpsLocation')
 GPS_MAX_AGE = 2.0  # s
+# snjvirtual C3XL: the route is kept in memory until the destination is reached or cancelled, and in RAM (/dev/shm, gone at a reboot) so
+# a restarted navd picks it up again without asking Mapbox. Without internet the kept route guides on; off it, nothing is shown.
+ROUTE_CACHE = "/dev/shm/c3xl_nav_route.json"
+BOOT_MARKER = "/dev/shm/c3xl_nav_boot"  # absent at the first navd start of a boot: the destination of the last boot is forgotten
+GPS_PAUSE_S = 5.0  # no GPS fix for this long: guidance pauses (Turn Signal Assist and the route's limits and curves with it) ...
+TUNNEL_CARRY_S = 120.0  # ... except inside a tunnel the route knows about, carried on by the wheel speed for up to this long
+OFFLINE_RETRY_S = (10, 30, 60)  # off the route without internet: seconds between route requests (each one counts toward the month)
+REQUEST_TIMEOUT = (3.05, 10)  # connect, read: no internet must not freeze navd (and the guidance) for long
 MIN_BEARING_SPEED = 2.0  # m/s: parked, the GPS bearing is noise and a bearing constraint can make Mapbox find no road
 # openpilot LanguageSetting (main_<code>) -> Mapbox Directions language; others are sent as they are, and a request
 # Mapbox refuses for its language is repeated without one (English instructions)
@@ -152,6 +162,12 @@ class RouteEngineSP(RouteEngine):
     self.route_id = 0
     self.last_match_t: float | None = None
     self.off_route_logged = False
+    self.route_cache = Path(os.environ.get("NAV_ROUTE_CACHE", ROUTE_CACHE))
+    self.cache_checked = False  # the cache is only read once, by a navd (re)started with a destination set
+    self.offline = False  # the last route request found no internet: the kept route guides on
+    self.offline_tries = 0
+    self.last_fix_t: float | None = None
+    self.paused = False  # guidance paused for want of a GPS fix
 
   def set_status(self, state: str, detail: str = ""):
     if (state, detail) != self.status or self.sm.frame % 5 == 0:  # rewritten every 5 s: proves navd is alive
@@ -166,7 +182,9 @@ class RouteEngineSP(RouteEngine):
   def update(self):
     self.sm.update(0)
     service, gps = latest_gps(self.sm)
+    now = time.monotonic()
     if gps is not None:
+      self.last_fix_t = now
       self.last_position, self.last_bearing = (gps.longitude, gps.latitude), gps.bearingDeg
       self.last_speed = gps.speed
       self.last_accuracy = float(getattr(gps, "horizontalAccuracy", 0.0) or 0.0)
@@ -176,25 +194,46 @@ class RouteEngineSP(RouteEngine):
       cloudlog.exception("navd.route_matcher_failed")
       self.match = None
     route = self.route
+    was_paused, self.paused = self.paused, self.guidance_paused(now)
+    if self.paused != was_paused:
+      cloudlog.warning("navd: guidance " + ("paused: no GPS fix" if self.paused else "resumed"))
     try:
       self.recompute_route(gps_ok=service is not None)
-      self.send_instruction()
+      if not self.paused:
+        self.send_instruction()
     except Exception:
       cloudlog.exception("navd.failed_to_compute")
     if self.route is not route or self.sm.frame % 10 == 0:
       self.send_route()
     try:
-      self.send_route_sp()
+      if not self.paused:
+        self.send_route_sp()
     except Exception:
       cloudlog.exception("navd.route_sp_failed")
     if self.params.get(DESTINATION_PARAM) is None:
       self.set_status("idle")
     elif self.last_position is None:
       self.set_status("no_gps", gps_wait_detail(self.sm))
+    elif self.route is not None and self.paused:
+      self.set_status("gps_paused", "the route is kept; guidance resumes with the next fix")
+    elif self.route is not None and self.offline:
+      on_route = self.match is None or self.match.on_route
+      self.set_status("offline" if on_route else "offline_off_route", "using the saved route" if on_route else "off the saved route")
     elif self.route is not None and self.status and self.status[0] in ("routing", "requesting"):
       self.set_status("routing", self.status[1])
     elif self.status is not None:
       self.set_status(*self.status)
+
+  def guidance_paused(self, now: float) -> bool:
+    """No GPS fix for GPS_PAUSE_S with a route: pause, unless the car is in a tunnel the route marks (for up to TUNNEL_CARRY_S)."""
+    if self.route is None or self.last_fix_t is None:
+      return False
+    lost = now - self.last_fix_t
+    if lost < GPS_PAUSE_S:
+      return False
+    match = getattr(self, 'match', None)
+    in_tunnel = match is not None and match.tunnel and match.on_route
+    return not (in_tunnel and lost <= TUNNEL_CARRY_S)
 
   def _fresh(self, service: str, now: float) -> bool:
     return service in self.sm.data and self.sm.valid[service] and 0 <= now - self.sm.recv_time[service] < FRESH_S
@@ -275,6 +314,8 @@ class RouteEngineSP(RouteEngine):
     if (self.should_recompute() or changed) and self.recompute_hold <= 0:
       self.recompute_hold = RECOMPUTE_HOLD
       self.calculate_route(new_destination, waypoints)
+      if self.offline and not changed:  # no internet: ask less and less often (each request counts toward the month)
+        self.recompute_hold = OFFLINE_RETRY_S[min(self.offline_tries, len(OFFLINE_RETRY_S) - 1)]
       self.reroute_counter = 0
 
   def drop_passed_waypoints(self, destination, waypoints):
@@ -301,8 +342,16 @@ class RouteEngineSP(RouteEngine):
     """Mapbox Directions with the saved token: ego -> waypoints -> destination (no waypoints: ego -> destination)."""
     self.select_mapbox_token()
     assert self.last_position is not None
+    same_trip = destination == self.nav_destination and tuple(waypoints) == self.nav_waypoints and self.route is not None
     self.nav_destination = destination
     self.nav_waypoints = tuple(waypoints)
+    if not self.cache_checked:
+      self.cache_checked = True
+      cached = self.load_cached_route(destination, waypoints)
+      if cached is not None:
+        cloudlog.warning("navd: route taken from the cache (navd restarted)")
+        self.use_route(cached, save=False)
+        return
     if not self.mapbox_token:
       self.set_status("no_token")
       self.clear_route()
@@ -340,10 +389,10 @@ class RouteEngineSP(RouteEngine):
       self.nav_destination = destination
       return
     try:
-      resp = requests.get(url, params=params, timeout=10)
+      resp = requests.get(url, params=params, timeout=REQUEST_TIMEOUT)
       if resp.status_code == 422 and 'language' in params and usage.reserve('directions'):  # a language Mapbox doesn't offer: English instead
         params.pop('language')
-        resp = requests.get(url, params=params, timeout=10)
+        resp = requests.get(url, params=params, timeout=REQUEST_TIMEOUT)
       if resp.status_code != 200:
         error = mapbox_error(resp)
         cloudlog.event("Mapbox route request failed", error=error)
@@ -354,12 +403,8 @@ class RouteEngineSP(RouteEngine):
 
       r = resp.json()
       if r.get('routes'):
-        self.route = leg_steps(r['routes'][0]['legs'])
-        self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
-        self.step_idx = 0
-        self.start_matcher(r['routes'][0]['legs'])
-        km = r['routes'][0].get('distance', 0) / 1000
-        self.set_status("routing", f"{km:.1f} km, {r['routes'][0].get('duration', 0) / 60:.0f} min")
+        self.offline, self.offline_tries = False, 0
+        self.use_route(r['routes'][0])
       else:
         cloudlog.warning("Got empty route response")
         self.set_status("no_route", str(r.get('code', '')))
@@ -368,9 +413,49 @@ class RouteEngineSP(RouteEngine):
 
     except requests.exceptions.RequestException as e:
       cloudlog.exception("failed to get route")
+      if same_trip:  # no internet, same trip: keep guiding with the route kept so far
+        self.offline, self.offline_tries = True, self.offline_tries + 1
+        self.set_status("offline", "using the saved route")
+        return
       self.set_status("error", f"no connection to Mapbox ({type(e).__name__})")
       self.clear_route()
       self.nav_destination = destination
+
+  def use_route(self, route: dict, save: bool = True) -> None:
+    """Follow one Mapbox route (from the answer, or from the cache)."""
+    self.route = leg_steps(route['legs'])
+    self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
+    self.step_idx = 0
+    self.start_matcher(route['legs'])
+    self.set_status("routing", f"{route.get('distance', 0) / 1000:.1f} km, {route.get('duration', 0) / 60:.0f} min")
+    if save:
+      self.save_route(route)
+
+  def save_route(self, route: dict) -> None:
+    try:
+      tmp = self.route_cache.with_suffix(".tmp")
+      tmp.write_text(json.dumps({"destination": list(self.nav_destination or ()), "waypoints": [list(w) for w in self.nav_waypoints],
+                                 "route": route}), encoding="utf-8")
+      os.replace(tmp, self.route_cache)
+    except (OSError, TypeError, ValueError):
+      cloudlog.exception("navd: route not cached")
+
+  def load_cached_route(self, destination, waypoints) -> dict | None:
+    try:
+      data = json.loads(self.route_cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+      return None
+    if not isinstance(data, dict) or not isinstance(data.get("route"), dict):
+      return None
+    if data.get("destination") != list(destination) or data.get("waypoints") != [list(w) for w in waypoints]:
+      return None
+    return data["route"]
+
+  def forget_route(self) -> None:
+    try:
+      self.route_cache.unlink(missing_ok=True)
+    except OSError:
+      pass
 
   def start_matcher(self, legs) -> None:
     """snjvirtual C3XL: a new route: a new route model (limits, curves, junctions) and a matcher that knows nothing yet."""
@@ -419,6 +504,7 @@ class RouteEngineSP(RouteEngine):
         cloudlog.warning("Destination reached")
         self.params.remove(DESTINATION_PARAM)
         self.clear_route()
+        self.forget_route()
 
   def curve_a_lat(self) -> float:
     """snjvirtual C3XL: the curve speed limit (Settings > Steering, less what plannerd has learned for this car: curve_learning.py)
@@ -489,6 +575,25 @@ class RouteEngineSP(RouteEngine):
     super().clear_route()
     self.nav_waypoints = ()
     self.route_model = self.matcher = self.match = None
+    self.offline, self.paused = False, False
+    if self.params.get(DESTINATION_PARAM) is None:  # cancelled or reached: the cached route goes too
+      self.forget_route()
+
+
+def forget_last_boot_destination(params, marker: str = BOOT_MARKER) -> bool:
+  """The first navd start of a boot: the destination (and the route) of the last boot are forgotten. True when cleared."""
+  path = Path(marker)
+  if path.exists():
+    return False
+  try:
+    path.write_text("1")
+  except OSError:
+    return False  # no RAM disk: keep the destination
+  if params.get(DESTINATION_PARAM) is not None:
+    params.remove(DESTINATION_PARAM)
+    cloudlog.warning("navd: destination of the last boot forgotten")
+    return True
+  return False
 
 
 def main():
@@ -497,6 +602,7 @@ def main():
 
   rk = Ratekeeper(1.0)
   route_engine = RouteEngineSP(sm, pm)
+  forget_last_boot_destination(route_engine.params)
   while True:
     route_engine.update()
     rk.keep_time()

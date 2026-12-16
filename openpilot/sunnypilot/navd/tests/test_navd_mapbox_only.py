@@ -166,7 +166,7 @@ def test_language_refused_is_retried_and_errors_are_reported(navd, monkeypatch):
   assert "language" in sent[0] and "language" not in sent[1] and e.route is not None
 
   monkeypatch.setattr(m.requests, "get", lambda url, params, timeout: Resp(401, {"message": "Not Authorized - Invalid Token"}))
-  e2, sm2 = engine(m, tmp, {"NavDestination": {"latitude": 25.03, "longitude": 121.55}})
+  e2, sm2 = engine(m, tmp, {"NavDestination": {"latitude": 25.04, "longitude": 121.55}})  # not the trip kept above
   sm2.fix("gpsLocation", 25.0, 121.5, now=m.time.monotonic())
   e2.update()
   s = status(tmp)

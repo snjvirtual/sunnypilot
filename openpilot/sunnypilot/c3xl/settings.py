@@ -52,6 +52,20 @@ def set_nav_fullscreen_enabled(on: bool) -> None:
     (EXTRA / "NavFullScreenMap").unlink(missing_ok=True)
 
 
+def new_nav_ui_enabled() -> bool:
+  """Settings > Display > New UI: the guidance panel (no map picture) and the right sidebar (saved places, Turn Signal Assist, cancel
+  route). On unless switched off (a file marks it off); off brings back the map panel of before."""
+  return not (EXTRA / "NewNavUiOff").exists()
+
+
+def set_new_nav_ui_enabled(on: bool) -> None:
+  EXTRA.mkdir(parents=True, exist_ok=True)
+  if on:
+    (EXTRA / "NewNavUiOff").unlink(missing_ok=True)
+  else:
+    (EXTRA / "NewNavUiOff").touch()
+
+
 NAV_MAP_SOURCES = ("mapbox", "osm")
 
 

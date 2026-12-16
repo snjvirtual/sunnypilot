@@ -90,13 +90,25 @@ class DisplayLayout(Widget):
     # snjvirtual C3XL: the route on a full-screen map instead of the camera (Navigation (Alpha) and a Mapbox token needed)
     self._nav_fullscreen = None
     self._nav_source = None
+    self._new_ui = None
     if C3XL:
+      self._new_ui = toggle_item_sp(
+        title=lambda: tr("New UI"),
+        description=lambda: tr("The driving screen's navigation: a guidance panel (the next turn or exit, the lanes, the arrival time, " +
+                               "the minutes and the distance left; no map picture, so nothing is downloaded for it) and, while the " +
+                               "left sidebar is open, a right sidebar with your saved places, or with a route set, a Turn Signal " +
+                               "Assist switch and a Cancel route button. The speed is shown bigger. Off: the map panel of before."),
+        initial_state=c3xl_settings.new_nav_ui_enabled(),
+        callback=c3xl_settings.set_new_nav_ui_enabled,
+      )
+      items.append(self._new_ui)
       self._nav_fullscreen = toggle_item_sp(
         title=lambda: tr("Full-Screen Navigation Map"),
         description=lambda: tr("While a navigation route is active, show a full-screen map (heading up, with the route, the next " +
                                "turn and the time left) instead of the camera view. Without a route the normal camera view " +
                                "is shown, even with this on. The map needs an internet connection; map tiles are saved on the " +
-                               "device as you drive, so places you have been before still show without one."),
+                               "device as you drive, so places you have been before still show without one. Off: no map " +
+                               "tiles are loaded or downloaded at all, and the swipe to the map is off."),
         initial_state=c3xl_settings.nav_fullscreen_enabled(),
         callback=c3xl_settings.set_nav_fullscreen_enabled,
       )
@@ -139,6 +151,8 @@ class DisplayLayout(Widget):
     self._screensaver_timeout.set_visible(self._screensaver_toggle.action_item.get_state())
     if self._nav_fullscreen is not None:
       self._nav_fullscreen.action_item.set_state(c3xl_settings.nav_fullscreen_enabled())
+    if self._new_ui is not None:
+      self._new_ui.action_item.set_state(c3xl_settings.new_nav_ui_enabled())
     if self._nav_source is not None:
       self._nav_source.set_visible(c3xl_settings.nav_fullscreen_enabled())  # only matters with the map on
       self._nav_source.action_item.set_selected_button(c3xl_settings.NAV_MAP_SOURCES.index(c3xl_settings.nav_map_source()))

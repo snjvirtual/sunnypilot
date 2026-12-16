@@ -38,8 +38,8 @@ from openpilot.sunnypilot.c3xl import settings as c3xl_settings
 from openpilot.sunnypilot.navd import map_view
 from openpilot.sunnypilot.navd.map_view import Route, Tile
 from openpilot.sunnypilot.navd.mapbox import EXTRA_PARAMS_DIR
-from openpilot.sunnypilot.navd.nav_screen import (InternetStatus, Place, choose_place, gps_status_text, hit_tile, is_tap,
-                                                  load_places, nav_view_choice, tile_grid)
+from openpilot.sunnypilot.navd.nav_screen import (LANE_MODIFIERS, InternetStatus, Place, arrow_shape, choose_place, gps_status_text,
+                                                  hit_tile, is_tap, load_places, nav_view_choice, tile_grid)
 from openpilot.sunnypilot.navd.nav_theme import DAY, NIGHT, pick_theme, theme_setting, tile_style
 from openpilot.sunnypilot.navd.status import read_status
 from openpilot.sunnypilot.navd.tile_cache import TileStore
@@ -103,8 +103,6 @@ TILE_MUTED = rl.Color(176, 182, 190, 255)
 NO_INTERNET = rl.Color(234, 67, 53, 255)
 LANE_BOX = rl.Color(7, 78, 60, 245)
 LANE_OFF = rl.Color(120, 150, 140, 255)
-LANE_MODIFIERS = {"left": "left", "right": "right", "straight": "straight", "slightLeft": "slight left", "slightRight": "slight right",
-                  "none": "straight"}
 MAX_LANES = 8
 SCRIM = rl.Color(0, 0, 0, 150)
 
@@ -239,14 +237,6 @@ class TileTextures:
     for texture, _, _ in self._textures.values():
       rl.unload_texture(texture)
     self._textures.clear()
-
-
-def arrow_shape(modifier: str) -> list[tuple[float, float]]:
-  """The maneuver arrow (the panel's one): straight up for 'straight', else a turn toward the modifier's side."""
-  flip = -1 if 'left' in modifier else 1
-  if modifier in ('straight', ''):
-    return [(0, 14), (0, -12), (-6, -5), (0, -12), (6, -5)]
-  return [(-flip * 9, 14), (-flip * 9, -4), (-flip * 2, -9), (flip * 9, -9), (flip * 3, -15), (flip * 9, -9), (flip * 3, -3)]
 
 
 class NavMapView(Widget):

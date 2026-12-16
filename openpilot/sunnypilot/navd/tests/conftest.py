@@ -19,3 +19,9 @@ def _own_mapbox_usage(tmp_path, monkeypatch):
   monkeypatch.setattr(mapbox_usage, "EXTRA_PARAMS_DIR", tmp_path)
   monkeypatch.setattr(mapbox_usage, "_blocked_cache", {})
   monkeypatch.setattr(mapbox_usage, "_shared", mapbox_usage.UsageMeter(path=tmp_path / "MapboxUsage.json", limits_path=tmp_path / "MapboxLimits.json"))
+
+
+@pytest.fixture(autouse=True)
+def _own_route_cache(tmp_path, monkeypatch):
+  """navd's kept route (/dev/shm on the device) is per test: no test picks up another's route."""
+  monkeypatch.setenv("NAV_ROUTE_CACHE", str(tmp_path / "nav_route.json"))

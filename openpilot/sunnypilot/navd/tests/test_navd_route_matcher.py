@@ -86,6 +86,8 @@ def test_drift_and_a_tunnel_neither_reroute_nor_stall_the_instruction(engine):
       g = drive_step(e, now + t, 55, y, acc=15.0)
     else:
       g = drive_step(e, now + t, 0, y)
+    if t == 0:
+      e.route_model.tunnels = [(1000.0, 1750.0)]  # Mapbox marks the tunnel on the route: guidance carries on through it
     gets += g.call_count
   assert gets == 1  # the first route only: no re-route
   instructions = [msg.navInstruction.maneuverDistance for msg in sent(e, "navInstruction") if msg.valid]
@@ -295,3 +297,61 @@ def test_a_merge_is_found_and_an_on_ramp_counts_as_an_exit():
   assert model.nearest_merge(1830.0) == (-30.0, "slight left")                    # just passed
   assert model.nearest_merge(2300.0) is None                                      # "straight" has no side
   assert model.nearest_merge(900.0) is None                                       # more than 600 m away
+
+
+def test_no_fix_outside_a_known_tunnel_pauses_the_guidance_and_a_fix_resumes_it(engine):
+  e, now = engine, 1000.0
+  for t in range(12):
+    drive_step(e, now + t, 0, 25.0 * t, gps=not (3 <= t < 10))  # an underpass the route doesn't know: 7 s without a fix
+    if t == 9:
+      assert e.paused
+      before = len(sent(e, "navRouteSP"))
+  assert not e.paused
+  assert len(sent(e, "navRouteSP")) > before  # the route message (and the guidance) is back with the fix
+  assert e.route is not None  # the route was kept
+
+
+def test_a_known_tunnel_carries_on_for_two_minutes_only(engine):
+  e, now = engine, 1000.0
+  drive_step(e, now, 0, 0, v=5.0)
+  drive_step(e, now + 1, 0, 5, v=5.0)
+  e.route_model.tunnels = [(0.0, 3000.0)]
+  e.match = e.matcher.update(1.0, 5.0, 0.0, None)
+  assert e.match.tunnel and e.match.on_route
+  assert not e.guidance_paused(now + 60)
+  assert e.guidance_paused(now + 1 + m.TUNNEL_CARRY_S + 1)
+
+
+def test_without_internet_the_kept_route_guides_on(engine):
+  import requests
+  e, now = engine, 1000.0
+  drive_step(e, now, 0, 0)
+  route = e.route
+  e.recompute_hold = 0
+  with patch.object(m.time, "monotonic", return_value=now + 1), patch("requests.get", side_effect=requests.exceptions.ConnectionError):
+    e.calculate_route(e.nav_destination, e.nav_waypoints)  # a re-route attempt with no internet
+  assert e.route is route and e.offline
+  assert e.offline_tries == 1
+
+
+def test_a_restarted_navd_takes_the_route_from_the_cache_and_arrival_forgets_it(engine, monkeypatch):
+  e, now = engine, 1000.0
+  drive_step(e, now, 0, 0)
+  assert e.route_cache.exists()
+  again = m.RouteEngineSP(e.sm, MagicMock(), params=e.params)
+  get = drive_step(again, now + 1, 0, 25)
+  assert get.call_count == 0 and again.route is not None  # no request: the kept route
+  e.values.pop("NavDestination")
+  again.clear_route()
+  assert not again.route_cache.exists()
+
+
+def test_the_first_start_of_a_boot_forgets_the_last_destination(tmp_path):
+  params = MagicMock()
+  values = {"NavDestination": {"latitude": 1.0, "longitude": 2.0}}
+  params.get.side_effect = values.get
+  params.remove.side_effect = lambda k: values.pop(k, None)
+  marker = str(tmp_path / "boot")
+  assert m.forget_last_boot_destination(params, marker) is True and "NavDestination" not in values
+  values["NavDestination"] = {"latitude": 1.0, "longitude": 2.0}
+  assert m.forget_last_boot_destination(params, marker) is False and "NavDestination" in values  # navd restarted: kept
