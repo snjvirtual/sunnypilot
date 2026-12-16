@@ -25,7 +25,7 @@ TYRE = (15, 18, 20)
 class ObjectRenderer:
   def __init__(self):
     self.view = ObjectView()
-    self.style = "soft"  # flat / soft / glow / halo
+    self.style = "soft"  # flat / soft / glow / halo / pebble / capsule / line / silk / graphite / frost / wedge
     self._sock = None
     self._points = []
     self._points_t = -1e9
@@ -229,6 +229,119 @@ class ObjectRenderer:
     for fx in (0.05, 0.79):
       rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * fx, b.y + b.height * 0.25, w * 0.16, max(2.0, h * 0.08)), 0.6, 6, rl.Color(*lamp, a))
     rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * 0.04, b.y + b.height * 0.74, w * 0.92, b.height * 0.28), 0.5, 8, rl.Color(40, 46, 52, a))
+
+  # ------------------------------------------------------------------ design round 3: calm, muted, one silhouette language
+  # One restrained palette for the styles below: slate (same way), sand (stopped), clay (oncoming), pearl (lead), mint accent.
+  CALM = {MOVING: (136, 150, 164), STOPPED: (208, 172, 112), ONCOMING: (198, 120, 108)}
+  PEARL = (236, 240, 243)
+  GRAPHITE = (112, 124, 136)
+  SOFT_TAIL = (226, 96, 86)
+  SOFT_HEAD = (250, 238, 210)
+
+  def _calm(self, obj):
+    return self.PEARL if obj.lead else self.CALM[obj.motion]
+
+  def _soft_lamp(self, obj):
+    return self.SOFT_HEAD if obj.motion == ONCOMING else self.SOFT_TAIL
+
+  @staticmethod
+  def _quad(tl, tr, br, bl, color) -> None:
+    rl.draw_triangle_fan([tl, bl, br, tr], 4, color)
+
+  def _silhouette(self, x0, base, w, h, color, roof_color=None) -> tuple:
+    """A rear view as one smooth form: a wide body, a narrower rounded roof, the shoulders filled so they read as one shape."""
+    body = rl.Rectangle(x0, base - h * 0.60, w, h * 0.54)
+    roof = rl.Rectangle(x0 + w * 0.15, base - h * 0.97, w * 0.70, h * 0.50)
+    rl.draw_rectangle_rounded(roof, 0.8, 16, roof_color or color)
+    self._quad(rl.Vector2(x0 + w * 0.17, body.y - h * 0.02), rl.Vector2(x0 + w * 0.83, body.y - h * 0.02),
+               rl.Vector2(x0 + w * 0.97, body.y + h * 0.10), rl.Vector2(x0 + w * 0.03, body.y + h * 0.10), roof_color or color)
+    rl.draw_rectangle_rounded(body, 0.55, 16, color)
+    return body, roof
+
+  def _underline(self, x0, base, w, h, a, rgb, k: float = 1.0) -> None:
+    """A slim pill of light on the road under the car (the lead's or a state's marker)."""
+    t = max(2.0, h * 0.05)
+    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.10, base + h * 0.02 - t * 0.6, w * 0.80, t * 2.2), 1.0, 12,
+                              rl.Color(rgb[0], rgb[1], rgb[2], int(a * 0.22 * k)))
+    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.20, base + h * 0.02, w * 0.60, t), 1.0, 12, rl.Color(rgb[0], rgb[1], rgb[2], int(a * k)))
+
+  def _style_silk(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Silk (pebble refined): one continuous silhouette in a muted colour, a faint glass band, a thin light line, a soft
+    contact shadow. The lead is pearl with a slim mint line on the road under it instead of a glow."""
+    tone, lamp = self._calm(obj), self._soft_lamp(obj)
+    self._soft_shadow(x0, base, w, h, a)
+    b, r = self._silhouette(x0, base, w, h, self._c(tone, a), self._c(tone, a, 0.93))
+    rl.draw_rectangle_rounded(rl.Rectangle(r.x + w * 0.07, r.y + h * 0.08, r.width - w * 0.14, r.height * 0.46), 0.8, 12,
+                              self._c(tone, int(a * 0.6), 0.6))
+    rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * 0.05, b.y + h * 0.03, b.width - w * 0.10, b.height * 0.28), 1.0, 12,
+                              rl.Color(255, 255, 255, int(a * 0.07)))  # light from above on the shoulders
+    rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * 0.10, b.y + b.height * 0.42, b.width - w * 0.20, max(2.0, h * 0.035)), 1.0, 10,
+                              rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.7)))
+    if obj.lead:
+      self._underline(x0, base, w, h, a, self.MINT)
+
+  def _style_graphite(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Graphite: every car the same quiet graphite form, so the screen stays calm; only what matters is coloured: the lead is
+    pearl with a mint line under it, a stopped car has a sand line under it, an oncoming one a clay line (and shows white
+    headlights). Cars moving with us carry no marker at all."""
+    tone = self.PEARL if obj.lead else self.GRAPHITE
+    lamp = self._soft_lamp(obj)
+    self._soft_shadow(x0, base, w, h, a)
+    b, r = self._silhouette(x0, base, w, h, self._c(tone, a), self._c(tone, a, 0.92))
+    rl.draw_rectangle_rounded(rl.Rectangle(r.x + w * 0.07, r.y + h * 0.08, r.width - w * 0.14, r.height * 0.46), 0.8, 12,
+                              self._c(tone, int(a * 0.7), 0.55))
+    rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * 0.10, b.y + b.height * 0.42, b.width - w * 0.20, max(2.0, h * 0.035)), 1.0, 10,
+                              rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.6)))
+    if obj.lead:
+      self._underline(x0, base, w, h, a, self.MINT)
+    elif obj.motion != MOVING:
+      self._underline(x0, base, w, h, a, self.CALM[obj.motion], 0.9)
+
+  BG = (18, 24, 30)
+
+  def _frosted(self, rgb, k: float):
+    """rgb seen through frosted glass over the dark road: mixed with the background, but opaque (no overlaps show)."""
+    return tuple(int(self.BG[i] + (rgb[i] - self.BG[i]) * k) for i in range(3))
+
+  def _style_frost(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Frost: frosted-glass silhouettes (the colour seen through glass, only 40 % strong) with a fine rim of light. Close
+    cars stay light on the eye; the lead is solid pearl with a mint rim, the one bright thing on the road."""
+    tone, lamp = self._calm(obj), self._soft_lamp(obj)
+    fill = self._frosted(tone, 0.9 if obj.lead else 0.40)
+    rim = self.MINT if obj.lead else self._frosted(tone, 0.85)
+    thick = max(1.5, w * 0.018)
+    roof = rl.Rectangle(x0 + w * 0.15, base - h * 0.97, w * 0.70, h * 0.50)
+    rl.draw_rectangle_rounded_lines_ex(roof, 0.8, 16, thick, rl.Color(*rim, a))
+    b, r = self._silhouette(x0, base, w, h, rl.Color(*fill, a), self._c(fill, a, 0.94))
+    rl.draw_rectangle_rounded_lines_ex(b, 0.55, 16, thick, rl.Color(*rim, int(a * 0.8)))
+    rl.draw_rectangle_rounded(rl.Rectangle(r.x + w * 0.07, r.y + h * 0.08, r.width - w * 0.14, r.height * 0.46), 0.8, 12,
+                              self._c(fill, a, 0.7))
+    rl.draw_rectangle_rounded(rl.Rectangle(b.x + w * 0.10, b.y + b.height * 0.42, b.width - w * 0.20, max(2.0, h * 0.035)), 1.0, 10,
+                              rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.75)))
+    if obj.lead:
+      self._underline(x0, base, w, h, int(a * 0.7), self.MINT)
+
+  def _style_wedge(self, x0, base, w, h, body, lamp, a, obj) -> None:
+    """Wedge: a truer rear silhouette (the glasshouse tapers to a narrower roof, like a real car from behind), flat muted
+    colour, a dark rear window, two slim lamps at the corners. Reads as a car even when tiny."""
+    tone, lamp = self._calm(obj), self._soft_lamp(obj)
+    self._soft_shadow(x0, base, w, h, a)
+    col = self._c(tone, a)
+    top, belt = base - h * 0.98, base - h * 0.56
+    self._quad(rl.Vector2(x0 + w * 0.24, top), rl.Vector2(x0 + w * 0.76, top), rl.Vector2(x0 + w * 0.93, belt + h * 0.04),
+               rl.Vector2(x0 + w * 0.07, belt + h * 0.04), self._c(tone, a, 0.92))
+    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.22, top - h * 0.01, w * 0.56, h * 0.08), 1.0, 10, self._c(tone, a, 0.92))  # round the roof
+    g = h * 0.07
+    self._quad(rl.Vector2(x0 + w * 0.28, top + g), rl.Vector2(x0 + w * 0.72, top + g), rl.Vector2(x0 + w * 0.84, belt - g * 0.2),
+               rl.Vector2(x0 + w * 0.16, belt - g * 0.2), self._c(tone, a, 0.55))
+    b = rl.Rectangle(x0, belt, w, h * 0.50)
+    rl.draw_rectangle_rounded(b, 0.5, 16, col)
+    lw, lh = w * 0.20, max(2.0, h * 0.06)
+    for fx in (0.05, 0.75):
+      rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * fx, b.y + b.height * 0.22, lw, lh), 1.0, 8, rl.Color(lamp[0], lamp[1], lamp[2], int(a * 0.85)))
+    rl.draw_rectangle_rounded(rl.Rectangle(x0 + w * 0.06, b.y + b.height * 0.74, w * 0.88, b.height * 0.18), 1.0, 10, self._c(tone, a, 0.78))
+    if obj.lead:
+      self._underline(x0, base, w, h, a, self.MINT)
 
   def close(self) -> None:
     self._sock = None
