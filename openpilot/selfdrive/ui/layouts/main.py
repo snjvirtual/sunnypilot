@@ -11,7 +11,7 @@ from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
 from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
-from openpilot.sunnypilot.navd.nav_screen import SwipeDetector, nav_view_choice
+from openpilot.sunnypilot.navd.nav_screen import SwipeDetector, nav_view_choice, show_right_sidebar
 
 C3XL = os.environ.get("C3XL") == "1"
 
@@ -50,6 +50,9 @@ class MainLayout(Widget):
     self._content_rect = rl.Rectangle(0, 0, 0, 0)
     self._swipe = SwipeDetector()  # snjvirtual C3XL: swipe left = full-screen navigation map, swipe right = back
     self._swipe_start_ok = False
+    # snjvirtual C3XL: the New UI's right sidebar (saved places / Turn Signal Assist and cancel route), with the left one on the driving screen
+    self._nav_sidebar = None
+    self._right_rect = rl.Rectangle(0, 0, 0, 0)
 
     # Set callbacks
     self._setup_callbacks()
@@ -80,8 +83,11 @@ class MainLayout(Widget):
     for event in gui_app.mouse_events:
       if event.slot != 0:
         continue
-      if event.left_pressed:  # a swipe that starts on the sidebar is the sidebar's
-        self._swipe_start_ok = not (self._sidebar.is_visible and event.pos.x < self._sidebar_rect.x + self._sidebar_rect.width)
+      if event.left_pressed:  # a swipe that starts on a sidebar is the sidebar's
+        on_left = self._sidebar.is_visible and event.pos.x < self._sidebar_rect.x + self._sidebar_rect.width
+        right = getattr(self, "_right_rect", None)
+        on_right = right is not None and right.width > 0 and event.pos.x >= right.x
+        self._swipe_start_ok = not (on_left or on_right)
       direction = self._swipe.feed(event.slot, event.pos.x, event.pos.y, event.left_pressed, event.left_released, event.t)
       if direction is not None and self._swipe_start_ok:
         nav_view_choice.swipe(direction)
@@ -153,12 +159,28 @@ class MainLayout(Widget):
     self._layouts[MainState.HOME] = self._home_body_layout if ui_state.is_body else self._home_layout
     self._set_mode_for_state()
 
+  def _right_sidebar_shown(self) -> bool:
+    onroad = self._layouts[MainState.ONROAD]
+    return show_right_sidebar(C3XL, bool(getattr(onroad, "new_ui", False)), self._sidebar.is_visible,
+                              self._current_mode == MainState.ONROAD and not ui_state.is_body, ui_state.navigation_enabled)
+
   def _render_main_content(self):
     # Render sidebar
     if self._sidebar.is_visible:
       self._sidebar.render(self._sidebar_rect)
 
     content_rect = self._content_rect if self._sidebar.is_visible else self._rect
+    if C3XL and self._sidebar.is_visible:  # always right of the left sidebar (the cached rect is only redone when the screen size changes)
+      content_rect = rl.Rectangle(self._rect.x + SIDEBAR_WIDTH, self._rect.y, self._rect.width - SIDEBAR_WIDTH, self._rect.height)
+    self._right_rect = rl.Rectangle(0, 0, 0, 0)
+    if self._right_sidebar_shown():
+      if self._nav_sidebar is None:
+        from openpilot.selfdrive.ui.layouts.nav_sidebar import NavSidebar, right_sidebar_width
+        self._nav_sidebar = NavSidebar()
+        self._right_width = right_sidebar_width(self._rect.width)
+      self._right_rect = rl.Rectangle(self._rect.x + self._rect.width - self._right_width, self._rect.y, self._right_width, self._rect.height)
+      content_rect = rl.Rectangle(content_rect.x, content_rect.y, content_rect.width - self._right_width, content_rect.height)
+      self._nav_sidebar.render(self._right_rect)
     nav = self._nav_map_view()
     if self._current_mode == MainState.HOME and nav is not None and nav_view_choice.forced and not ui_state.is_body:
       # snjvirtual C3XL: swiped to the navigation map while offroad: it takes the home screen's place (swipe right for home)

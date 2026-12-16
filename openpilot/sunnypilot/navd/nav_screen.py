@@ -23,6 +23,16 @@ TAP_MAX_PX = 40.0  # a release this close to the press is a tap
 LEFT, RIGHT = "left", "right"
 
 MAX_TILES = 12
+LANE_MODIFIERS = {"left": "left", "right": "right", "straight": "straight", "slightLeft": "slight left", "slightRight": "slight right",
+                  "none": "straight"}
+
+
+def arrow_shape(modifier: str) -> list[tuple[float, float]]:
+  """The maneuver arrow: straight up for 'straight', else a turn toward the modifier's side."""
+  flip = -1 if 'left' in modifier else 1
+  if modifier in ('straight', ''):
+    return [(0, 14), (0, -12), (-6, -5), (0, -12), (6, -5)]
+  return [(-flip * 9, 14), (-flip * 9, -4), (-flip * 2, -9), (flip * 9, -9), (flip * 3, -15), (flip * 9, -9), (flip * 3, -3)]
 
 
 class SwipeDetector:
@@ -196,3 +206,73 @@ class InternetStatus:
   @property
   def online(self) -> bool | None:
     return self._check.online
+
+
+# ---------------------------------------------------------------------------------------------------- New UI (guidance panel, right sidebar)
+
+GUIDE, STATUS, PAUSED, HIDDEN = "guide", "status", "paused", "hidden"
+OFFLINE_BADGE = "Offline · using the saved route"
+
+
+def guidance_mode(routing: bool, nav_state: str) -> str:
+  """What the guidance panel shows: the guidance, why there is none yet, "guidance paused" (no GPS fix), or nothing (off the kept
+  route without internet: no route to guide by)."""
+  if nav_state == "offline_off_route":
+    return HIDDEN
+  if nav_state == "gps_paused":
+    return PAUSED
+  return GUIDE if routing else STATUS
+
+
+def guidance_badge(nav_state: str) -> str:
+  return OFFLINE_BADGE if nav_state == "offline" else ""
+
+
+def arrival_clock(seconds_left: float, now: float | None = None) -> str:
+  """The local time of arrival, "18:42"."""
+  t = (time.time() if now is None else now) + max(0.0, seconds_left)  # noqa: TID251  (a clock time for people)
+  return time.strftime("%H:%M", time.localtime(t))
+
+
+def minutes_left(seconds_left: float) -> str:
+  minutes = max(1, round(max(0.0, seconds_left) / 60))
+  return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d}"
+
+
+def _close(a: dict, b: dict, meters: float = 30.0) -> bool:
+  try:
+    dlat = (float(a["latitude"]) - float(b["latitude"])) * 111_195.0
+    dlon = (float(a["longitude"]) - float(b["longitude"])) * 111_195.0 * 0.9  # cos(lat) ~ 0.9 in Taiwan; a 30 m match needs no more
+    return (dlat * dlat + dlon * dlon) ** 0.5 <= meters
+  except (KeyError, TypeError, ValueError):
+    return False
+
+
+def destination_name(destination, places: list[Place]) -> str:
+  """The saved place the destination is (within 30 m), else its own name if it has one, else "the destination"."""
+  if not isinstance(destination, dict):
+    return "the destination"
+  for place in places:
+    if _close(place.destination, destination):
+      return place.name
+  name = destination.get("place_name") or destination.get("name")
+  return str(name)[:40] if name else "the destination"
+
+
+def cancel_route(params, log=None) -> None:
+  """The Cancel route tile: the destination goes (navd then drops the route and its kept copy)."""
+  from openpilot.sunnypilot.navd.waypoints import DESTINATION_PARAM
+  try:
+    old = params.get(DESTINATION_PARAM)
+  except Exception:
+    old = None
+  params.remove(DESTINATION_PARAM)
+  if log is None:
+    from openpilot.sunnypilot.navd.local_server import log_destination_change
+    log = log_destination_change
+  log("route cancelled (right sidebar)", "screen", old, None)
+
+
+def show_right_sidebar(c3xl: bool, new_ui: bool, left_visible: bool, onroad: bool, navigation_enabled: bool) -> bool:
+  """The right sidebar comes and goes with the left one, on the driving screen, with the New UI and Navigation (Alpha) on."""
+  return c3xl and new_ui and left_visible and onroad and navigation_enabled

@@ -353,3 +353,16 @@ def test_the_ramp_share_of_the_curve_limit_is_a_setting():
   assert same > gentle and abs(same / gentle - (1.0 / 0.8) ** 0.5) < 0.02
   faster = ramp_min(a_lat=2.8, ramp_factor=0.9)  # the new default settings
   assert faster > gentle and abs(faster / gentle - (2.8 * 0.9 / 1.6) ** 0.5) < 0.02
+
+
+def test_back_on_the_route_after_leaving_it_counts_as_on_it_again():
+  # without internet there is no new route: a detour that comes back onto the route further on picks the guidance up again
+  m = rm.RouteMatcher(rm.RouteModel.from_legs(city_route()))
+  out = [(0.0, 10.0 * i) for i in range(20)]  # north on the route to 190 m
+  detour = [(15.0 * i, 190.0) for i in range(1, 15)]  # east, away from it, 210 m
+  back = [(210.0, 190.0 + 15.0 * i) for i in range(1, 20)]  # a parallel street north
+  join = [(210.0 - 15.0 * i, 475.0) for i in range(1, 15)]  # west, back to the route
+  north = [(0.0, 475.0 + 10.0 * i) for i in range(1, 15)]  # north on the route again
+  results = drive(m, out + detour + back + join + north, v=10.0)
+  assert any(not r.on_route for r in results)
+  assert results[-1].on_route and results[-1].progress == pytest.approx(615, abs=30)

@@ -9,8 +9,6 @@ from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
-from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
-from openpilot.selfdrive.ui.onroad.nav_map_view import NavMapView
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -48,6 +46,14 @@ ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 STOP_GLOW_COLORS = {StopGlow.AMBER: (255, 176, 0), StopGlow.RED: (235, 30, 30)}
 STOP_GLOW_LAYERS = ((14, 0.55), (30, 0.30), (52, 0.14))  # (width px inside the border, alpha)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
+NAV_SETTINGS_READ_S = 2.0  # how often the New UI and full-screen map switches are read
+GUIDANCE_TOP = 300.0  # the guidance panel's top, below the speed
+GUIDANCE_MARGIN = 24.0
+
+
+def guidance_width(content_width: float) -> float:
+  """580 px on the full driving screen; with both sidebars open (about 1200 px left) a little narrower, never under 460."""
+  return min(580.0, max(460.0, content_width * 0.45))
 
 
 class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
@@ -68,12 +74,89 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
-    self.navigation_panel = NavigationPanel()  # snjvirtual C3XL: Navigation (Alpha) turn panel and map
-    self.nav_map_view = NavMapView() if C3XL else None  # snjvirtual C3XL: full-screen navigation map (Settings > Display)
+    # snjvirtual C3XL: the navigation panel (the New UI's guidance panel, or the old map panel) and the full-screen map are made only
+    # when their switch is on: the full-screen map's tile textures and thread, the old panel's map picture stream, cost nothing otherwise
+    self._navigation_panel = None
+    self._guidance_panel = None
+    self._nav_map_view = None
+    self._nav_map_view_set = False  # given from outside (tests): used as it is, whatever the switch
+    self._nav_settings_read_at = -1e9
+    self._new_ui = True
+    self._fullscreen = False
     self.traffic_stop = TrafficStopDetector()  # snjvirtual C3XL: red/amber glow when stopping for a light
     self.stop_glow = StopGlow.NONE
     self._stop_glow_t = 0.0
     self._press_pos: tuple[float, float] | None = None
+
+  def _read_nav_settings(self) -> None:
+    now = rl.get_time()
+    if now - self._nav_settings_read_at < NAV_SETTINGS_READ_S:
+      return
+    self._nav_settings_read_at = now
+    self._new_ui = c3xl_settings.new_nav_ui_enabled()
+    self._fullscreen = c3xl_settings.nav_fullscreen_enabled()
+
+  @property
+  def new_ui(self) -> bool:
+    if not C3XL:
+      return False
+    self._read_nav_settings()
+    return self._new_ui
+
+  @property
+  def nav_map_view(self):
+    """The full-screen navigation map (Settings > Display > Full-Screen Navigation Map), None while that switch is off."""
+    if self._nav_map_view_set:
+      return self._nav_map_view
+    if not C3XL:
+      return None
+    self._read_nav_settings()
+    if not self._fullscreen:
+      return None
+    if self._nav_map_view is None:
+      from openpilot.selfdrive.ui.onroad.nav_map_view import NavMapView
+      self._nav_map_view = NavMapView()
+    return self._nav_map_view
+
+  @nav_map_view.setter
+  def nav_map_view(self, view) -> None:
+    self._nav_map_view, self._nav_map_view_set = view, True
+
+  @property
+  def navigation_panel(self):
+    if self._navigation_panel is None:
+      from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
+      self._navigation_panel = NavigationPanel()
+    return self._navigation_panel
+
+  @navigation_panel.setter
+  def navigation_panel(self, panel) -> None:
+    self._navigation_panel = panel
+
+  @property
+  def guidance_panel(self):
+    if self._guidance_panel is None:
+      from openpilot.selfdrive.ui.onroad.nav_guidance import GuidancePanel
+      self._guidance_panel = GuidancePanel()
+    return self._guidance_panel
+
+  @guidance_panel.setter
+  def guidance_panel(self, panel) -> None:
+    self._guidance_panel = panel
+
+  def _render_navigation(self) -> None:
+    c = self._content_rect
+    if self.new_ui:
+      panel = self.guidance_panel
+      if not panel.visible_now():
+        return
+      width = guidance_width(c.width)
+      height = min(panel.panel_height(width), c.height - GUIDANCE_TOP - GUIDANCE_MARGIN)
+      panel.render(rl.Rectangle(c.x + c.width - width - GUIDANCE_MARGIN, c.y + GUIDANCE_TOP, width, height))
+      return
+    panel_width = min(380.0, c.width * 0.32)
+    panel_height = min(620.0, c.height * 0.70)
+    self.navigation_panel.render(rl.Rectangle(c.x + c.width - panel_width - 24, c.y + (c.height - panel_height) / 2, panel_width, panel_height))
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -104,9 +187,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     )
 
     # snjvirtual C3XL: with Full-Screen Navigation Map on and a route, the map takes the camera's place (the HUD and alerts stay)
-    show_map = self.nav_map_view is not None and self.nav_map_view.show()
+    nav_map_view = self.nav_map_view
+    show_map = nav_map_view is not None and nav_map_view.show()
     if show_map:
-      self.nav_map_view.render(self._content_rect)
+      nav_map_view.render(self._content_rect)
     else:
       # Render the base camera view
       super()._render(self._content_rect)
@@ -116,14 +200,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     if C3XL and not show_map and ui_state.navigation_enabled and ui_state.nav_destination_set:
-      panel_width = min(380.0, self._content_rect.width * 0.32)
-      panel_height = min(620.0, self._content_rect.height * 0.70)
-      self.navigation_panel.render(rl.Rectangle(
-        self._content_rect.x + self._content_rect.width - panel_width - 24,
-        self._content_rect.y + (self._content_rect.height - panel_height) / 2,
-        panel_width,
-        panel_height,
-      ))
+      self._render_navigation()
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
@@ -149,7 +226,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if not C3XL:
       return
     press, self._press_pos = self._press_pos, None
-    if self.nav_map_view is not None and self.nav_map_view.consumed_tap:
+    if self._nav_map_view is not None and self._nav_map_view.consumed_tap:
       return
     if is_tap(press, (pos.x, pos.y)) and self._click_callback is not None:
       self._click_callback()

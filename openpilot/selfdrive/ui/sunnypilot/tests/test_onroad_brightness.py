@@ -56,3 +56,46 @@ class TestOnroadBrightness(OpenpilotTestCase):
     assert DeviceSP.set_onroad_brightness(state(manual(20), timer=5), True, 70.0, MICI_FLOOR, BACKLIGHT_MIN) == 70.0
     assert DeviceSP.set_onroad_brightness(state(manual(20)), True, 70.0, MICI_FLOOR, BACKLIGHT_MIN) == 20.0
     assert DeviceSP.set_onroad_brightness(state(OnroadBrightness.AUTO_DARK, timer=5), True, 10.0, MICI_FLOOR, BACKLIGHT_MIN) == BACKLIGHT_MIN
+
+
+def timer_state(setting, seconds):
+  from openpilot.selfdrive.ui.sunnypilot.ui_state import UIStateSP
+  s = object.__new__(UIStateSP)
+  s.onroad_brightness, s.onroad_brightness_timer_param, s.onroad_brightness_timer = setting, seconds, 0
+  s._brightness_tick_t, s._brightness_tick_frames = None, 0.0
+  s.reset_onroad_sleep_timer()
+  return s
+
+
+class TestOnroadScreenOffDelay(OpenpilotTestCase):
+  @parameterized.expand(itertools.product([3, 30, 300], [20.0, 9.0, 47.0]))
+  def test_the_screen_goes_off_after_the_delay_whatever_the_frame_rate(self, seconds, fps):
+    # a UI drawing slower or faster than its target (a lagging drive) must not stretch or shorten the delay
+    s = timer_state(OnroadBrightness.SCREEN_OFF, seconds)
+    t = 1000.0
+    while t < 1000.0 + seconds - 0.5:
+      s.update_onroad_brightness(False, now=t)
+      t += 1.0 / fps
+    assert not s.onroad_brightness_timer_expired
+    while t < 1000.0 + seconds + 0.5:
+      s.update_onroad_brightness(False, now=t)
+      t += 1.0 / fps
+    assert s.onroad_brightness_timer_expired
+    st = state(OnroadBrightness.SCREEN_OFF, timer=s.onroad_brightness_timer)
+    assert DeviceSP.set_onroad_brightness(st, True, 60.0, TIZI_FLOOR, BACKLIGHT_MIN) == 0.0
+
+  def test_an_alert_restarts_the_delay_and_shows_the_screen(self):
+    s = timer_state(OnroadBrightness.SCREEN_OFF, 10)
+    for i in range(300):
+      s.update_onroad_brightness(False, now=1000.0 + i * 0.05)
+    assert s.onroad_brightness_timer_expired
+    st = state(OnroadBrightness.SCREEN_OFF, AlertSize.small, timer=0)
+    assert DeviceSP.set_onroad_brightness(st, True, 60.0, TIZI_FLOOR, BACKLIGHT_MIN) == 60.0  # the alert shows
+    s.reset_onroad_sleep_timer()  # what an alert does each frame
+    assert not s.onroad_brightness_timer_expired
+
+  def test_time_away_from_the_driving_view_counts_at_most_a_second(self):
+    s = timer_state(OnroadBrightness.SCREEN_OFF, 30)
+    s.update_onroad_brightness(False, now=1000.0)
+    s.update_onroad_brightness(False, now=1100.0)  # a dialog covered the view for 100 s
+    assert not s.onroad_brightness_timer_expired

@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import time
 from collections.abc import Callable
 from enum import Enum
 
@@ -63,6 +64,8 @@ class UIStateSP:
     self.onroad_brightness: int = 0
     self.onroad_brightness_timer: int = 0
     self.onroad_brightness_timer_param: int = 0
+    self._brightness_tick_t: float | None = None
+    self._brightness_tick_frames = 0.0
     self.rainbow_path: bool = False
     self.road_name_toggle: bool = False
     self.rocket_fuel: bool = False
@@ -91,12 +94,22 @@ class UIStateSP:
     if has_alert:
       self.reset_onroad_sleep_timer()
 
-  def update_onroad_brightness(self, has_alert: bool) -> None:
+  def update_onroad_brightness(self, has_alert: bool, now: float | None = None) -> None:
+    # snjvirtual C3XL: the delay counts real time (in frames of target_fps), not drawn frames: a UI running slower than its target
+    # (the "System Lagging" drives) stretched a 30 s delay to a minute or more. At most 1 s per call, so time spent away from the
+    # driving view (a dialog over it) doesn't count.
+    now = time.monotonic() if now is None else now
+    last, self._brightness_tick_t = self._brightness_tick_t, now
     if has_alert:
+      self._brightness_tick_frames = 0.0
       return
 
     if self.onroad_brightness_timer > 0:
-      self.onroad_brightness_timer -= 1
+      dt = 1.0 / gui_app.target_fps if last is None else min(max(now - last, 0.0), 1.0)
+      self._brightness_tick_frames += dt * gui_app.target_fps
+      frames = int(self._brightness_tick_frames)
+      self._brightness_tick_frames -= frames
+      self.onroad_brightness_timer = max(0, self.onroad_brightness_timer - frames)
 
   def reset_onroad_sleep_timer(self, timer_status: OnroadTimerStatus = OnroadTimerStatus.NONE) -> None:
     # Toggling from active state to inactive

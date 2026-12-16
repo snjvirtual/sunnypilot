@@ -121,3 +121,55 @@ def test_internet_status_uses_the_tcp_check_without_a_thread(monkeypatch):
   status._check.check_once()
   assert status.online is False
   assert sourcelogd.CHECK_HOST == "api.mapbox.com"  # no personal data: the map host only
+
+
+# ---------------------------------------------------------------------------------------------------- New UI
+
+def test_guidance_mode_follows_navd():
+  from openpilot.sunnypilot.navd import nav_screen as ns
+  assert ns.guidance_mode(True, "routing") == ns.GUIDE
+  assert ns.guidance_mode(True, "offline") == ns.GUIDE and ns.guidance_badge("offline") == ns.OFFLINE_BADGE
+  assert ns.guidance_mode(True, "offline_off_route") == ns.HIDDEN  # no route to guide by: nothing shown
+  assert ns.guidance_mode(False, "gps_paused") == ns.PAUSED
+  assert ns.guidance_mode(False, "requesting") == ns.STATUS
+  assert ns.guidance_badge("routing") == ""
+
+
+def test_the_cancel_tile_names_the_saved_place():
+  from openpilot.sunnypilot.navd import nav_screen as ns
+  places = [ns.Place("gym", "Gym", {"latitude": 25.02, "longitude": 121.50})]
+  assert ns.destination_name({"latitude": 25.0201, "longitude": 121.5001}, places) == "Gym"
+  assert ns.destination_name({"latitude": 25.1, "longitude": 121.5}, places) == "the destination"
+  assert ns.destination_name({"latitude": 25.1, "longitude": 121.5, "place_name": "Station"}, places) == "Station"
+  assert ns.destination_name(None, places) == "the destination"
+
+
+def test_the_right_sidebar_comes_only_with_the_left_one_on_the_driving_screen():
+  from openpilot.sunnypilot.navd.nav_screen import show_right_sidebar
+  assert show_right_sidebar(True, True, True, True, True)
+  assert not show_right_sidebar(True, True, False, True, True)  # left sidebar closed
+  assert not show_right_sidebar(True, False, True, True, True)  # New UI off
+  assert not show_right_sidebar(True, True, True, False, True)  # not the driving screen
+  assert not show_right_sidebar(True, True, True, True, False)  # navigation off
+
+
+def test_time_left_and_arrival():
+  from openpilot.sunnypilot.navd.nav_screen import arrival_clock, minutes_left
+  assert minutes_left(10) == "1 min" and minutes_left(23 * 60) == "23 min" and minutes_left(95 * 60) == "1 h 35"
+  import time
+  t = time.mktime((2026, 12, 16, 18, 0, 0, 0, 0, -1))
+  assert arrival_clock(42 * 60, now=t) == "18:42"
+
+
+def test_cancel_route_clears_the_destination():
+  from openpilot.sunnypilot.navd.nav_screen import cancel_route
+  store, logged = {"NavDestination": {"latitude": 1.0, "longitude": 2.0}}, []
+
+  class P:
+    def get(self, k):
+      return store.get(k)
+
+    def remove(self, k):
+      store.pop(k, None)
+  cancel_route(P(), log=lambda *a: logged.append(a))
+  assert "NavDestination" not in store and logged

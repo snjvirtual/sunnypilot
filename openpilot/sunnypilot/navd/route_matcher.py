@@ -570,6 +570,8 @@ class RouteMatcher:
       self.result = None
       return MatchResult(0.0, False, True, 0.0, 0.0, float(model.points[0][1]), float(model.points[0][0]), 0.0, False, False, False)
     self.progress = float(np.clip(self.progress, 0.0, model.length))
+    if usable and self.off_route:
+      self._rejoin(gps)
 
     # off the route?
     lon, lat, route_bearing = model.pose(self.progress)
@@ -601,6 +603,18 @@ class RouteMatcher:
       off_confidence=min(1.0, self.off_evidence / required), latitude=lat, longitude=lon, bearing=route_bearing,
       motorway=model.motorway_at(self.progress), tunnel=model.in_tunnel(self.progress), settling=self.settle_left > 0)
     return self.result
+
+
+  def _rejoin(self, gps: GpsFix) -> None:
+    """Off the route (only lasts while there is no internet for a new one): back on it anywhere, heading its way, counts as on it."""
+    measured, lateral = self.model.locate(gps.longitude, gps.latitude)
+    _, _, route_bearing = self.model.pose(measured)
+    gate = min(MAX_OFF_LATERAL, max(MIN_OFF_LATERAL, OFF_ACCURACY_FACTOR * gps.accuracy))
+    if lateral > gate or (self.heading is not None and angle_diff(self.heading, route_bearing) > HEADING_OFF_DEG):
+      return
+    self.progress, self.lateral = float(measured), lateral
+    self.off_evidence = self.off_distance = self.wrong_way = 0.0
+    self.off_route = False
 
 
 def bearing_rate_estimate(gyro_z_down: float | None, steering_deg: float | None, v_ego: float, steer_ratio: float = 15.0,

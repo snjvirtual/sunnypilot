@@ -283,8 +283,8 @@ def road_view(world, monkeypatch):
   view = arv.AugmentedRoadView()
   view.nav_map_view = world.view
   calls = []
-  for name in ("model_renderer", "_hud_renderer", "alert_renderer", "driver_state_renderer", "navigation_panel"):
-    setattr(view, name, NS(render=lambda rect, _n=name: calls.append(_n)))
+  for name in ("model_renderer", "_hud_renderer", "alert_renderer", "driver_state_renderer", "navigation_panel", "guidance_panel"):
+    setattr(view, name, NS(render=lambda rect, _n=name: calls.append(_n), visible_now=lambda: True, panel_height=lambda width: 400.0))
   monkeypatch.setattr(arv.CameraView, "_render", lambda self, rect: calls.append("camera"))
   monkeypatch.setattr(arv.AugmentedRoadView, "_switch_stream_if_needed", lambda self, sm: None)
   monkeypatch.setattr(arv.AugmentedRoadView, "_update_calibration", lambda self: None)
@@ -303,7 +303,7 @@ def test_the_road_view_puts_the_map_in_place_of_the_camera_and_keeps_the_hud_and
 
 def test_the_road_view_keeps_the_camera_with_the_switch_off_or_no_route(world, window, monkeypatch):
   view, calls = road_view(world, monkeypatch)
-  full = ["camera", "model_renderer", "fade", "_hud_renderer", "navigation_panel", "alert_renderer", "driver_state_renderer"]
+  full = ["camera", "model_renderer", "fade", "_hud_renderer", "guidance_panel", "alert_renderer", "driver_state_renderer"]
   c3xl_settings.set_nav_fullscreen_enabled(False)
   world.view._enabled_checked = -1e9
   view._render(rl.Rectangle(0, 0, 2160, 1080))

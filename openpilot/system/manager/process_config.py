@@ -76,6 +76,16 @@ def navigation_offroad_too(started: bool, params: Params, CP: car.CarParams) -> 
   """C3XL: navigation runs whenever Navigation (Alpha) is on, so a destination can be set and routed while parked."""
   return params.get_bool("NavigationEnabled")
 
+def nav_map_picture(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """C3XL: the map picture beside the instructions (mapbox_map) is only for the old panel: not with Settings > Display > New UI."""
+  from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+  return navigation_offroad_too(started, params, CP) and not c3xl_settings.new_nav_ui_enabled()
+
+def nav_full_screen_map(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """C3XL: map tiles (maptiled) only for Settings > Display > Full-Screen Navigation Map."""
+  from openpilot.sunnypilot.c3xl import settings as c3xl_settings
+  return navigation_offroad_too(started, params, CP) and c3xl_settings.nav_fullscreen_enabled()
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -146,11 +156,10 @@ procs = [
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation, enabled=not C3XL),
   # snjvirtual C3XL: Navigation (Alpha) with your Mapbox token (/data/params_extra/MapboxToken); routes before driving
   PythonProcess("navd_c3xl", "openpilot.sunnypilot.navd.navd", navigation_offroad_too, enabled=C3XL),
-  # the map image beside the instructions (Mapbox Static Images on the "phone_navi" stream the panel shows)
-  PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", navigation_offroad_too, enabled=C3XL),
-  # snjvirtual C3XL: fills the tile cache of the full-screen navigation map (does nothing unless the switch in Settings > Display is on
-  # and a destination is set)
-  PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", navigation_offroad_too, enabled=C3XL),
+  # the map image beside the instructions (Mapbox Static Images on the "phone_navi" stream the old panel shows; not with the New UI)
+  PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", nav_map_picture, enabled=C3XL),
+  # snjvirtual C3XL: fills the tile cache of the full-screen navigation map (runs only with the switch in Settings > Display on)
+  PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", nav_full_screen_map, enabled=C3XL),
   # destination page on the local network / Tailscale: http://<device>:8099, PIN protected
   PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", navigation_offroad_too, enabled=C3XL),
   # snjvirtual C3XL: Mapbox's speed limit of the road (Map Matching), the fallback of OSM's in the map source
