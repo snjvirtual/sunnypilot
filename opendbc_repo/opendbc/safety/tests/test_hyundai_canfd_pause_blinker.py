@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """snjvirtual C3XL: the Hyundai CAN-FD long mode pauses control on a brake press and gives it back on release (only while the host
 is still engaged). A turn signal request (SPAS2 BLINKER_CONTROL) passes only for the values 0 / 3 / 4, and only while openpilot
-controls the car or the car is stopped."""
+controls the car (off is always allowed)."""
 import unittest
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
@@ -121,7 +121,7 @@ class TestHyundaiCanfdPauseBlinker(unittest.TestCase):
     self.safety.set_controls_allowed(1)
     self.assertEqual(self._blinker_buses(), [1])
 
-  def test_turn_signal_values_only_while_controlled_or_stopped(self):
+  def test_turn_signal_values_only_while_controlled(self):
     self._engaged_and_moving()
     allowed = self._blinker_buses()
     self.assertEqual(allowed, [0])
@@ -142,10 +142,12 @@ class TestHyundaiCanfdPauseBlinker(unittest.TestCase):
       self.assertTrue(self._tx(self._blinker(BLINK_LEFT, b)))
       self.assertFalse(self._tx(self._blinker(2, b)))
     self.safety.set_controls_allowed_lateral(0)
-    # not controlled but stopped (the test in Settings): allowed
+    # not controlled and stopped: refused too (the Turn Signal Test that used this is removed), but "off" still goes out
     self._rx(self._speed(0))
     for b in allowed:
-      self.assertTrue(self._tx(self._blinker(BLINK_LEFT, b)))
+      self.assertFalse(self._tx(self._blinker(BLINK_LEFT, b)))
+      self.assertFalse(self._tx(self._blinker(BLINK_RIGHT, b)))
+      self.assertTrue(self._tx(self._blinker(BLINK_OFF, b)))
 
 
 class TestHyundaiCanfdAltButtonsResume(unittest.TestCase):

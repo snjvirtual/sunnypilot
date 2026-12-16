@@ -187,12 +187,13 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
     }
   }
 
-  // turn signal request (SPAS2 BLINKER_CONTROL: 0 off, 3 left, 4 right). Allowed while openpilot controls the car (long, or steering
-  // only), or while the car is stopped (the test in Settings). Any other value is refused.
+  // turn signal request (SPAS2 BLINKER_CONTROL: 0 off, 3 left, 4 right). A signal (3, 4) only while openpilot controls the car (long,
+  // or steering only); "off" (0) always, so a request can end cleanly after a disengagement. Any other value is refused.
+  // (The stopped-and-not-engaged permission of the removed Turn Signal Test is gone.)
   if (msg->addr == 0x16AU) {
     const uint8_t blinker = (msg->data[16] >> 5U) & 0x7U;
-    const bool blinker_value_ok = (blinker == 0U) || (blinker == 3U) || (blinker == 4U);
-    if (!blinker_value_ok || (!controls_allowed && !controls_allowed_lateral && vehicle_moving)) {
+    const bool blinker_on = (blinker == 3U) || (blinker == 4U);
+    if (!(blinker_on || (blinker == 0U)) || (blinker_on && !controls_allowed && !controls_allowed_lateral)) {
       tx = false;
     }
   }
