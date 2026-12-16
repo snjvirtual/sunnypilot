@@ -197,22 +197,13 @@ class SteeringLayout(Widget):
         initial_state=c3xl_settings.turn_signal_assist_enabled(),
         callback=c3xl_settings.set_turn_signal_assist_enabled,
       )
-      self._turn_signal_test = multiple_button_item_sp(
-        title=lambda: tr("Turn Signal Test"),
-        description=lambda: tr("Only when stopped and not engaged: Left or Right turns that signal on for about 4 seconds, from openpilot. " +
-                               "Watch the car's signal lights. Off ends a test early. Tell me what the car did."),
-        buttons=["Left", "Right", "Off"],
-        selected_index=2,
-        button_width=150,
-        callback=lambda index: c3xl_settings.set_turn_signal_test(["left", "right", "off"][index]),
-        inline=False,
-      )
       from openpilot.sunnypilot.c3xl import panda_gate
       fw_names = {"brake": tr("brake pause build"), "mrone": tr("original Mr-One build"), "unknown": tr("not read yet")}
       self._fw_install = ListItemSP(
         title=lambda: tr("Panda Firmware: Brake Pause"),
         description=lambda: tr("Panda firmware now: ") + fw_names[panda_gate.current_firmware()] + ". " +
-                            tr("Installs Mr-One's panda firmware with the brake pause and the turn signal request. Only with the car off. " +
+                            tr("Installs Mr-One's panda firmware with the brake pause and the Turn Signal Assist request (sent only while openpilot steers). " +
+                               "Only with the car off. " +
                                "The device restarts and updates the panda before driving starts (about a minute): keep it powered."),
         action_item=NoElideButtonAction(tr("INSTALL"), enabled=True),
         callback=lambda: self._ask_flash("brake"))
@@ -223,7 +214,7 @@ class SteeringLayout(Widget):
         action_item=NoElideButtonAction(tr("RESTORE"), enabled=True),
         callback=lambda: self._ask_flash("mrone"))
       self._curve_items = [LineSeparatorSP(40), self._curve_cap, self._curve_slow_in, self._curve_ramp, self._curve_offset,
-                           self._relaxed_accel, self._brake_pause_long, self._turn_signal_assist, self._turn_signal_test,
+                           self._relaxed_accel, self._brake_pause_long, self._turn_signal_assist,
                            LineSeparatorSP(40), self._fw_install, self._fw_restore]
 
     items = [

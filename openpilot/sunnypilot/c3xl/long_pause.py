@@ -1,11 +1,9 @@
-"""snjvirtual C3XL: what the controls loop does with a brake press during long control, and with turn signal requests.
+"""snjvirtual C3XL: what the controls loop does with a brake press during long control.
 
 - Brake pause: a brake press pauses long control (selfdrived overrides instead of disengaging). When the brake is released, the
   car's cruise must be resumed with a Resume press: BrakeResume asks for it for a few seconds after the release, while the car's
   cruise is off, the gas is not pressed and the planner does not want to stop. The panda gives control back on the release only
   while the host still reports engaged (heartbeat), so the press is only accepted then.
-- Turn signals: openpilot's own signal request (from a lane change) is sent only when Settings > Steering allows it; the Turn
-  Signal Test (standstill, not engaged) sends one side for a few seconds.
 No openpilot imports beyond settings: unit-testable on its own.
 """
 RESUME_HOLD_S = 3.0  # after the brake is released, ask for a Resume press for this long (while the car's cruise is off)
@@ -69,10 +67,3 @@ def mismatch_count(counter: int, enabled: bool, panda_not_allowed: bool, brake_p
     return 0
   return counter + 1 if panda_not_allowed else counter
 
-
-def turn_signals(test_side: str | None, standstill: bool, enabled: bool) -> tuple[bool, bool]:
-  """(left, right) for the Turn Signal Test: only when stopped and not engaged. (A request that follows the model's lane change was
-  removed: the car reports our own signal as the driver's, which kept the lane change alive and the signal on for ever.)"""
-  if test_side is not None and standstill and not enabled:
-    return test_side == "left", test_side == "right"
-  return False, False
