@@ -62,8 +62,16 @@ class ObjectRenderer:
     return self.view.update(now, dets, v_ego, px, py, lead_key, toward)
 
   def render(self, model_renderer) -> None:
-    for obj in self.update():
-      self._draw(model_renderer, obj)
+    """Never takes the UI down: a failure is logged once and the shapes are left out for the rest of this run."""
+    if getattr(self, "_failed", False):
+      return
+    try:
+      for obj in self.update():
+        self._draw(model_renderer, obj)
+    except Exception:
+      self._failed = True
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.exception("c3xl object renderer failed: vehicles not drawn until the UI restarts")
 
   @staticmethod
   def _project(mr, d: float, y: float, z: float):
@@ -134,17 +142,9 @@ class ObjectRenderer:
   def _texture(self, name: str):
     cache = self.__dict__.setdefault("_textures", {})
     if name not in cache:
-      from openpilot.system.ui.lib.application import ASSETS_DIR
-      tex = rl.load_texture(str(ASSETS_DIR.joinpath(self.IMAGES[name])))
-      try:  # crisp from a few pixels to full size
-        rl.gen_texture_mipmaps(tex)
-        rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
-      except Exception:
-        try:
-          rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-        except Exception:
-          pass
-      cache[name] = tex
+      # the UI's own image loader (every icon goes through it: bilinear, clamped); no mipmap call into the native library
+      from openpilot.system.ui.lib.application import gui_app
+      cache[name] = gui_app.texture(self.IMAGES[name])
     return cache[name]
 
   @staticmethod
