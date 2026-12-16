@@ -67,6 +67,7 @@ class Controls(ControlsExt):
     self.brake_resume = BrakeResume()  # snjvirtual C3XL: the Resume press after a brake pause of long
     self.signal_assist = SignalAssist()  # snjvirtual C3XL: Turn Signal Assist (the route's exits and junctions)
     self.signal_assist_on, self.signal_assist_read = False, 0.0
+    self.turn_signal_test_side, self.turn_signal_test_read = None, 0.0
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -139,9 +140,11 @@ class Controls(ControlsExt):
     actuators.longControlState = self.LoC.long_control_state
 
     # Turn signal request: the Turn Signal Test (stopped, not engaged) or Turn Signal Assist below
-    CC.leftBlinker, CC.rightBlinker = turn_signals(c3xl_settings.turn_signal_test(), standstill, CC.enabled)
-    # Turn Signal Assist: the route's next exit / fork / junction turn (only while openpilot controls the car: long or steering only)
     now = time.monotonic()
+    if now - self.turn_signal_test_read >= 0.1:  # a file read: 10 Hz is plenty for a 4 s request (this loop runs at 100 Hz)
+      self.turn_signal_test_side, self.turn_signal_test_read = c3xl_settings.turn_signal_test(), now
+    CC.leftBlinker, CC.rightBlinker = turn_signals(self.turn_signal_test_side, standstill, CC.enabled)
+    # Turn Signal Assist: the route's next exit / fork / junction turn (only while openpilot controls the car: long or steering only)
     if now - self.signal_assist_read >= 1.0:
       self.signal_assist_on, self.signal_assist_read = c3xl_settings.turn_signal_assist_enabled(), now
     if self.signal_assist_on and (CC.enabled or CC.latActive):
