@@ -208,7 +208,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       if self.camera_off:
         # snjvirtual C3XL: Road Camera View "Off": no frames pulled or uploaded, a plain background; the path still needs the transform
         rl.draw_rectangle_rec(self._content_rect, CAMERA_OFF_BG)
-        self._calc_frame_matrix(self._content_rect)
+        try:
+          self._calc_frame_matrix(self._content_rect)
+        except Exception:
+          from openpilot.common.swaglog import cloudlog
+          cloudlog.exception("c3xl camera off: no frame matrix")
       else:
         # Render the base camera view
         super()._render(self._content_rect)
