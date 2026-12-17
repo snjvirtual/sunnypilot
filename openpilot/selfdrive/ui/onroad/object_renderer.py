@@ -1,7 +1,8 @@
 """
 snjvirtual C3XL: with Road Camera View "Off", the objects around the car drawn as vehicle shapes in road perspective (the same
 projection as the path and lane lines). One shape for every object: nothing on the device tells a car from a scooter or a cone.
-Shown: cars moving our way, oncoming cars (front picture) and the lead openpilot follows (green glow); stopped objects are left out.
+Shown: cars moving our way, oncoming cars (front picture), stopped cars in our own lane and the lead openpilot follows (green glow);
+stopped objects beside our lane are left out.
 The logic (lanes, smoothing, 3 s hold) is sunnypilot/c3xl/object_view.py. The radar's points are read here, with its own socket,
 only while the camera view is off: nothing is spent on them otherwise.
 """
@@ -161,7 +162,7 @@ class ObjectRenderer:
   def _style_photo(self, x0, base, w, h, body, lamp, a, obj) -> None:
     """The car from behind, or from the front when it comes toward us; a green glow under the car openpilot follows."""
     cx, dw = x0 + w / 2, w * self.IMAGE_W
-    if obj.lead:  # stopped objects other than the lead aren't shown at all (object_view.py)
+    if obj.lead:
       self._blit(self._texture("glow_green"), cx, base, dw * self.GLOW_W, a, center_y=base + dw * self.GLOW_Y)
     car = self._texture("front" if obj.motion == ONCOMING else "rear")
     if not self._blit(car, cx, base, dw, a):

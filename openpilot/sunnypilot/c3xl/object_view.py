@@ -166,8 +166,10 @@ class ObjectView:
       if lane is None or not (MIN_D < obj.d < MAX_D):
         continue
       obj.lane, obj.motion, obj.lead = lane, motion_of(obj.v_rel, v_ego), obj.key == lead_key
-      if obj.motion == STOPPED and not obj.lead:
-        continue  # parked cars, signs, barriers: not shown (still followed, so one that pulls away keeps its place); the lead always is
+      if obj.motion == STOPPED and not obj.lead and lane != 0:
+        # beside our lane, parked cars, barriers and guardrails look the same to the radar: not shown (still followed, so one that
+        # pulls away keeps its place). In our own lane, stopped cars are (a queue ahead); the lead always is
+        continue
       shown.append(obj)
     return sorted(shown, key=lambda o: -o.d)  # far first: near ones are drawn over them
 
