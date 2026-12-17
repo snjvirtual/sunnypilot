@@ -106,9 +106,11 @@ def test_what_counts_as_moving_toward_a_side():
   assert ov.toward_sides(False, False, "none", [], (0, 40, 80), (0, -4.0, -12.0)) == (0, T)  # the path bends right
 
 
-def test_stopped_objects_are_hidden_unless_they_are_the_lead():
-  parked = Detection("p", 30, 3.6, -20.0)  # left lane, standing still while we drive 20 m/s
+def test_stopped_objects_show_only_in_our_lane_or_as_the_lead():
+  left = Detection("p", 30, 3.6, -20.0)  # left lane, standing still while we drive 20 m/s
+  right = Detection("r", 35, -3.6, -20.0)  # right lane, parked
   lead = Detection("l", 25, 0.0, -20.0)  # the car ahead, stopped at a light
-  shown = run(ObjectView(), [[parked, lead, Detection("o", 50, -3.6, -40.0)]], lead="l")
-  assert {o.key for o in shown} == {"l", "o"}  # the lead and the oncoming car, not the parked one
+  queue = Detection("q", 40, 0.2, -20.0)  # another stopped car in our lane, beyond the lead
+  shown = run(ObjectView(), [[left, right, lead, queue, Detection("o", 50, -3.6, -40.0)]], lead="l")
+  assert {o.key for o in shown} == {"l", "q", "o"}  # our lane's stopped cars and the oncoming car, nothing stopped beside us
   assert next(o for o in shown if o.key == "l").motion == ov.STOPPED
