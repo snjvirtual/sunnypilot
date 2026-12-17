@@ -36,6 +36,11 @@ class Beeper:
   def __init__(self, write=sudo_write, sleep=time.sleep):
     self.write, self.sleep = write, sleep
     self.current = AudibleAlert.none
+    # snjvirtual C3XL: one pattern at a time. Each pattern ran in its own thread and every on/off is a separate `sudo tee` (tens of
+    # ms), so two overlapping patterns (a warning during the engage beep, the speed-camera tune) could finish their writes out of
+    # order and leave the buzzer on until the next beep (the "stuck beeper" that re-engaging cleared).
+    self._lock = threading.Lock()
+    self._on = False
 
   def enable_gpio(self) -> None:
     if not GPIO_DIR.exists():
@@ -45,21 +50,27 @@ class Beeper:
   def set(self, on: bool) -> None:
     if on and DISABLED_FILE.exists():
       return
+    self._on = on
     self.write(f"{GPIO_DIR}/value", "1" if on else "0")
 
   def pattern(self, count: int, on_s: float, off_s: float) -> None:
-    for _ in range(count):
-      self.set(True)
-      self.sleep(on_s)
-      self.set(False)
-      self.sleep(off_s)
+    self.tune([(on_s, off_s)] * count)
 
   def tune(self, steps) -> None:
-    for on_s, off_s in steps:
-      self.set(True)
-      self.sleep(on_s)
+    with self._lock:
+      try:
+        for on_s, off_s in steps:
+          self.set(True)
+          self.sleep(on_s)
+          self.set(False)
+          self.sleep(off_s)
+      finally:
+        self.set(False)  # whatever happened, the buzzer ends off
+
+  def idle_check(self) -> None:
+    """Called by the loop: nothing playing but the buzzer was left on (a lost write): switch it off."""
+    if self._on and not self._lock.locked():
       self.set(False)
-      self.sleep(off_s)
 
   def pattern_for(self, alert):
     """(count, on, off) as Mr-One's timings, or None."""
@@ -103,6 +114,7 @@ def main():
   rk = Ratekeeper(20, print_delay_threshold=None)
   while True:
     sm.update(0)
+    b.idle_check()
     if sm.updated["selfdriveState"]:
       b.update(sm["selfdriveState"].alertSound.raw)
     if sm.updated["speedCameraSP"]:
