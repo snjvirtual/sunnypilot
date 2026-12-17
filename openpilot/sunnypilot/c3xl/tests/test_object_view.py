@@ -114,3 +114,11 @@ def test_stopped_objects_show_only_in_our_lane_or_as_the_lead():
   shown = run(ObjectView(), [[left, right, lead, queue, Detection("o", 50, -3.6, -40.0)]], lead="l")
   assert {o.key for o in shown} == {"l", "q", "o"}  # our lane's stopped cars and the oncoming car, nothing stopped beside us
   assert next(o for o in shown if o.key == "l").motion == ov.STOPPED
+
+
+def test_stopped_cars_beside_us_show_while_we_are_below_walking_speed():
+  beside = Detection("b", 8, 3.6, 0.0)  # the car waiting in the left lane
+  assert [o.key for o in run(ObjectView(), [[beside]], v_ego=0.5)] == ["b"]  # we wait too: shown
+  view = ObjectView()
+  run(view, [[beside]], v_ego=0.5)
+  assert run(view, [[Detection("b", 8, 3.6, -10.0)]], v_ego=10.0, t0=101.0) == []  # we drive off, it stays: hidden again

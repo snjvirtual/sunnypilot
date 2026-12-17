@@ -25,6 +25,7 @@ SMOOTH_TAU = 0.35  # s: the position filter's time constant
 STOPPED_V = 1.5  # m/s over the ground: slower is "stopped"
 ONCOMING_V = -2.0  # m/s over the ground: faster towards us is "oncoming"
 MODEL_LEAD_PROB = 0.5
+WALKING_V = 1.5  # m/s (~5 km/h): below it, stopped cars beside our lane are shown too (waiting at a light or in a jam)
 
 MOVING, STOPPED, ONCOMING = "moving", "stopped", "oncoming"
 
@@ -166,9 +167,10 @@ class ObjectView:
       if lane is None or not (MIN_D < obj.d < MAX_D):
         continue
       obj.lane, obj.motion, obj.lead = lane, motion_of(obj.v_rel, v_ego), obj.key == lead_key
-      if obj.motion == STOPPED and not obj.lead and lane != 0:
+      if obj.motion == STOPPED and not obj.lead and lane != 0 and v_ego >= WALKING_V:
         # beside our lane, parked cars, barriers and guardrails look the same to the radar: not shown (still followed, so one that
-        # pulls away keeps its place). In our own lane, stopped cars are (a queue ahead); the lead always is
+        # pulls away keeps its place). In our own lane, stopped cars are (a queue ahead); the lead always is; and when we are
+        # below walking speed ourselves, the cars waiting beside us are too
         continue
       shown.append(obj)
     return sorted(shown, key=lambda o: -o.d)  # far first: near ones are drawn over them
