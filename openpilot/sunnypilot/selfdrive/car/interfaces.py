@@ -134,4 +134,10 @@ def initialize_params(params) -> list[dict[str, Any]]:
 
   # snjvirtual/sp: from /data/params_extra/Anticipation.json, this prebuilt build can't add param keys
   out.append({"AnticipationRadarTracks": anticipation_settings.load()["radar_tracks"]})
+  # snjvirtual C3XL: the panda forwards the camera's AEB status message (the firmware pandad found: panda_gate.py)
+  try:
+    from openpilot.sunnypilot.c3xl import panda_gate
+    out.append({"C3XLAebPassthrough": panda_gate.aeb_passthrough_firmware()})
+  except Exception:
+    out.append({"C3XLAebPassthrough": False})
   return out

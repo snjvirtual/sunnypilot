@@ -9,6 +9,7 @@ from opendbc.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParam
 from opendbc.car.interfaces import CarControllerBase
 
 from opendbc.sunnypilot.car.hyundai.ccnc import CcncCarController
+from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 from opendbc.sunnypilot.car.hyundai.escc import EsccCarController
 from opendbc.sunnypilot.car.hyundai.icbm import IntelligentCruiseButtonManagementInterface
 from opendbc.sunnypilot.car.hyundai.longitudinal.controller import LongitudinalController
@@ -65,6 +66,8 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     LeadDataCarController.__init__(self, CP)
     LongitudinalController.__init__(self, CP, CP_SP)
     IntelligentCruiseButtonManagementInterface.__init__(self, CP, CP_SP)
+    # snjvirtual C3XL: camera SCC long with the panda firmware that forwards the camera's ADRV_0x160 (AEB status)
+    self.aeb_passthrough = bool(CP.flags & HyundaiFlags.CANFD_CAMERA_SCC and CP_SP.flags & HyundaiFlagsSP.AEB_PASSTHROUGH)
     self.CAN = CanBus(CP)
     self.params = CarControllerParams(CP)
     self.packer = CANPacker(dbc_names[Bus.pt])
@@ -238,11 +241,12 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     if self.CP.openpilotLongitudinalControl:
       if lka_steering:
         can_sends.extend(hyundaicanfd.create_adrv_messages(self.packer, self.CAN, self.frame))
-      elif not self.ccnc_lfa_steering:
+      elif not (self.ccnc_lfa_steering or self.aeb_passthrough):  # snjvirtual C3XL: the camera's own 0x160 reaches the car
         can_sends.extend(hyundaicanfd.create_fca_warning_light(self.packer, self.CAN, self.frame))
       if self.frame % 2 == 0:
         can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, CC.enabled, self.accel_last, accel, stopping, CC.cruiseControl.override,
-                                                         set_speed_in_units, hud_control, self.lead_data, CS.main_cruise_enabled, self.tuning))
+                                                         set_speed_in_units, hud_control, self.lead_data, CS.main_cruise_enabled, self.tuning,
+                                                         camera_scc=self.aeb_passthrough))
         self.accel_last = accel
       # snjvirtual C3XL: after a brake pause of long control the car's cruise is off: press Resume so it takes over again
       # (the panda accepts it while control is back, see the CAN-FD safety mode)
