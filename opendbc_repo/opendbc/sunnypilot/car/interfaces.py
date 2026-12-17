@@ -171,11 +171,10 @@ def _initialize_radar_tracks(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
 
 
 def _initialize_hyundai_canfd_radar_tracks(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict) -> None:
-  """snjvirtual/sp: the user's choice to read the CAN FD radar's 32 tracks (0x210-0x21F on A-CAN) instead of the
-  camera's single cruise-control lead. The tracks are always broadcast on these cars; nothing is sent to the radar.
-  Without them on the bus the radar interface keeps the single lead (radar_tracks_canfd.py)."""
-  if CP.brand == 'hyundai' and CP.flags & HyundaiFlags.CANFD and bool(params_dict.get("AnticipationRadarTracks", False)):
-    CP_SP.flags |= HyundaiFlagsSP.RADAR_TRACKS_CANFD.value
+  """snjvirtual/sp: the CAN FD radar's 32 tracks are used when the car has them (RADAR_TRACKS set by the interface's detection, as
+  upstream) and the user chose them (Settings > Cruise > Radar Tracks); without the setting the camera's single lead stays."""
+  if CP.brand == 'hyundai' and not bool(params_dict.get("AnticipationRadarTracks", False)):
+    CP_SP.flags &= ~HyundaiFlagsSP.RADAR_TRACKS.value
 
 
 def _initialize_hyundai_aeb_passthrough(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict) -> None:

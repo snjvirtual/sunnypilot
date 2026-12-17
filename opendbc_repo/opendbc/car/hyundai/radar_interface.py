@@ -6,7 +6,7 @@ from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.hyundai.values import DBC
 
 from opendbc.sunnypilot.car.hyundai.radar_interface_ext import RadarInterfaceExt
-from opendbc.sunnypilot.car.hyundai.radar_tracks_canfd import CanFdRadarTracks
+from opendbc.sunnypilot.car.hyundai.radar_tracks_canfd import CanFdRadarTracks, radar_lat_sign
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 
 RADAR_START_ADDR = 0x500
@@ -34,7 +34,7 @@ class RadarInterface(RadarInterfaceBase, RadarInterfaceExt):
       self.initialize_radar_ext(self.trigger_msg)
 
     # snjvirtual/sp: the CAN FD radar's 32 tracks when the user chose them and they are on the bus
-    self.canfd_tracks = CanFdRadarTracks(CP) if CP_SP.flags & HyundaiFlagsSP.RADAR_TRACKS_CANFD else None
+    self.canfd_tracks = CanFdRadarTracks(CP, radar_lat_sign(CP.carFw)) if CP_SP.flags & HyundaiFlagsSP.RADAR_TRACKS else None
 
   def update(self, can_strings):
     if self.canfd_tracks is None:

@@ -14,7 +14,7 @@ def setup(flag=True):
   CP.flags |= HyundaiFlags.CANFD_CAMERA_SCC.value
   CP_SP = CarInterface.get_non_essential_params_sp(CP, CAR_NAME)
   if flag:
-    CP_SP.flags |= HyundaiFlagsSP.RADAR_TRACKS_CANFD.value
+    CP_SP.flags |= HyundaiFlagsSP.RADAR_TRACKS.value
   return CarInterface.RadarInterface(CP, CP_SP), CP
 
 
@@ -104,10 +104,75 @@ def test_the_radar_interface_keeps_the_stock_output_while_no_tracks_arrive():
   from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
   CP = CarInterface.get_params(CAR.KIA_SPORTAGE_5TH_GEN, {0: {}, 1: {}, 2: {}}, [], True, False, False)
   CP_SP = structs.CarParamsSP()
-  CP_SP.flags |= HyundaiFlagsSP.RADAR_TRACKS_CANFD.value
+  CP_SP.flags |= HyundaiFlagsSP.RADAR_TRACKS.value
   ri = RadarInterface(CP, CP_SP)
   assert ri.canfd_tracks is not None and not ri.canfd_tracks.alive
   for _ in range(10):
     ri.update([])  # no frames: no crash, the stock path answers
   CP_SP_off = structs.CarParamsSP()
   assert RadarInterface(CP, CP_SP_off).canfd_tracks is None
+
+
+# ---------------------------------------------------------------------------------------------------- upstream's structure (Dec 16)
+
+def fw(ecu, version):
+  from opendbc.car import structs
+  f = structs.CarParams.CarFw()
+  f.ecu, f.fwVersion = ecu, version
+  return f
+
+
+def test_lateral_sign_from_the_radar_firmware():
+  from opendbc.car import structs
+  Ecu = structs.CarParams.Ecu
+  sportage = fw(Ecu.fwdRadar, b'\xf1\x00NQ5__               1.01 1.03 99110-P1000         ')
+  assert rt.radar_lat_sign([sportage]) == -1.0  # positive right: yRel = -LAT_DIST, as decoded on the Sportage
+  assert rt.radar_lat_sign([fw(Ecu.fwdRadar, b'\xf1\x00CV1_ RDR -----      1.00 1.01 99110-CV000         ')]) == 1.0
+  assert rt.radar_lat_sign([fw(Ecu.fwdCamera, b'\xf1\x00NQ5__ x')]) is None
+
+
+def test_detection_needs_every_track_message_at_its_size():
+  fp = {1: {a: 32 for a in range(0x210, 0x220)}}
+  assert rt.tracks_on_bus(fp, 1)
+  assert not rt.tracks_on_bus({1: {a: 32 for a in range(0x210, 0x21F)}}, 1)  # one missing
+  assert not rt.tracks_on_bus({1: {a: 24 for a in range(0x210, 0x220)}}, 1)  # another layout's size
+
+
+def test_only_the_used_signals_are_decoded_and_counters_are_ignored():
+  ri, CP = setup()
+  parser = ri.canfd_tracks.parser
+  names = {s.name for st in parser.message_states.values() for s in st.signals}
+  assert "1_LONG_DIST" in names and "2_OBJECT_ID" in names and "1_REL_ACCEL" in names
+  assert "1_RCS" not in names and "2_TRACK_QUALITY" not in names
+  assert all(st.ignore_counter for st in parser.message_states.values())
+
+
+def test_the_setting_gates_the_detected_tracks():
+  from opendbc.car import structs
+  from opendbc.sunnypilot.car import interfaces as spi
+  CP = HyundaiInterface.get_non_essential_params(CAR_NAME)
+  for wanted, expect in ((True, True), (False, False)):
+    CP_SP = structs.CarParamsSP()
+    CP_SP.flags = int(HyundaiFlagsSP.RADAR_TRACKS)  # detected
+    spi._initialize_hyundai_canfd_radar_tracks(CP, CP_SP, {"AnticipationRadarTracks": wanted})
+    assert bool(CP_SP.flags & HyundaiFlagsSP.RADAR_TRACKS) == expect
+
+
+def test_radar_and_aeb_flags_do_not_share_a_bit():
+  assert HyundaiFlagsSP.RADAR_TRACKS & HyundaiFlagsSP.AEB_PASSTHROUGH == 0
+  bits = [int(f) for f in HyundaiFlagsSP]
+  assert len(bits) == len(set(bits))
+
+
+def test_the_interface_detects_the_sportages_tracks():
+  from opendbc.car import gen_empty_fingerprint, structs
+  from opendbc.car.hyundai.hyundaicanfd import CanBus
+  Ecu = structs.CarParams.Ecu
+  car_fw = [fw(Ecu.fwdRadar, b'\xf1\x00NQ5__               1.01 1.03 99110-P1000         ')]
+  fp = gen_empty_fingerprint()
+  CP = HyundaiInterface.get_params(CAR_NAME, fp, car_fw, True, False, False)
+  acan = CanBus(None, fp).ACAN
+  assert not HyundaiInterface.get_params_sp(CP, CAR_NAME, fp, car_fw, True, False, False).flags & HyundaiFlagsSP.RADAR_TRACKS
+  fp[acan].update({a: 32 for a in range(0x210, 0x220)})
+  CP = HyundaiInterface.get_params(CAR_NAME, fp, car_fw, True, False, False)
+  assert HyundaiInterface.get_params_sp(CP, CAR_NAME, fp, car_fw, True, False, False).flags & HyundaiFlagsSP.RADAR_TRACKS

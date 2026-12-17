@@ -33,7 +33,8 @@ class HyundaiFlagsSP(IntFlag):
   SPEED_LIMIT_AVAILABLE = 2 ** 9  # platforms with speed limit data available
   HAS_LKAS12 = 2 ** 10
   CCNC = 2 ** 11
-  RADAR_TRACKS_CANFD = 2 ** 12  # snjvirtual/sp: read the 32 CAN FD radar tracks (0x210-0x21F), user setting
+  # the CAN FD radar's 32 tracks (0x210-0x21F): the car has them (interface.py, upstream's detection) and the user wants them
+  RADAR_TRACKS = 2 ** 18
   # snjvirtual C3XL: the panda forwards the camera's ADRV_0x160 (AEB status) on camera SCC long, so openpilot sends none (set only
   # when pandad found the panda firmware that does: panda_gate.aeb_passthrough_firmware)
   AEB_PASSTHROUGH = 2 ** 19

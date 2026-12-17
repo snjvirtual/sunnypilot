@@ -205,7 +205,7 @@ def get_custom_yrel(CP: structs.CarParams, CP_SP: structs.CarParamsSP, lead_dict
   if CP.brand == "hyundai" and (CP_SP.flags & HyundaiFlagsSP.ENHANCED_SCC or
                                 CP.flags & (HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CAMERA_SCC)):
     # snjvirtual/sp: the CAN FD radar tracks measure yRel; only the single cruise-control lead has none (nan)
-    if not (CP_SP.flags & HyundaiFlagsSP.RADAR_TRACKS_CANFD and math.isfinite(lead_dict.get('yRel', math.nan))):
+    if not (CP_SP.flags & HyundaiFlagsSP.RADAR_TRACKS and math.isfinite(lead_dict.get('yRel', math.nan))):
       lead_dict['yRel'] = float(-lead_msg.y[0])
 
   return lead_dict

@@ -10,6 +10,7 @@ from opendbc.car.hyundai.radar_interface import RadarInterface
 
 from opendbc.sunnypilot.car.hyundai.escc import ESCC_MSG
 from opendbc.sunnypilot.car.hyundai.longitudinal.helpers import get_longitudinal_tune
+from opendbc.sunnypilot.car.hyundai.radar_tracks_canfd import RADAR_TRACK_LAYOUTS, radar_lat_sign, tracks_on_bus
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP, HyundaiSafetyFlagsSP
 
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -232,6 +233,12 @@ class CarInterface(CarInterfaceBase):
       stock_cp.dashcamOnly = True
 
     ret.intelligentCruiseButtonManagementAvailable = not (stock_cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS)
+
+    # radar tracks (sunnypilot hkg-canfd-radar-tracks): camera SCC platforms with a known layout and radar, when all the track
+    # messages are on the radar bus; Settings > Cruise > Radar Tracks still decides whether they are used (sunnypilot/car/interfaces.py)
+    if stock_cp.flags & HyundaiFlags.CANFD_CAMERA_SCC and candidate in RADAR_TRACK_LAYOUTS and radar_lat_sign(car_fw) is not None:
+      if tracks_on_bus(fingerprint, CAN.ACAN, RADAR_TRACK_LAYOUTS[candidate]):
+        ret.flags |= HyundaiFlagsSP.RADAR_TRACKS.value
 
     return ret
 
