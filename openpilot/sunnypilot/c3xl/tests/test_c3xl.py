@@ -437,11 +437,49 @@ def test_beep_patterns(monkeypatch, tmp_path):
   assert b.pattern_for(A.engage)[0] == 1 and b.pattern_for(A.disengage)[0] == 2 and b.pattern_for(A.prompt)[0] == 3
   assert b.pattern_for(A.none) is None
   b.pattern(*b.pattern_for(A.disengage))
-  assert [v for _, v in writes] == ["1", "0", "1", "0"]
+  assert [v for _, v in writes] == ["1", "0", "1", "0", "0"]  # ... and always off at the end
   (tmp_path / "BeepDisabled").touch()
   writes.clear()
   b.pattern(1, 0, 0)
-  assert [v for _, v in writes] == ["0"]  # switched off: never turned on
+  assert "1" not in [v for _, v in writes]  # switched off: never turned on
+
+
+def test_overlapping_beeps_never_leave_the_buzzer_on(monkeypatch, tmp_path):
+  # the stuck beeper: two patterns at once used to interleave their slow writes and could end with the pin on
+  import random
+  import threading
+  import time
+  import openpilot.sunnypilot.c3xl.beep as beep
+  monkeypatch.setattr(beep, "DISABLED_FILE", tmp_path / "BeepDisabled")
+  state, order = {"pin": "0"}, []
+
+  def slow_write(path, v):
+    time.sleep(random.uniform(0, 0.003))  # a sudo tee takes a while
+    state["pin"] = v
+    order.append(v)
+  b = beep.Beeper(write=slow_write, sleep=lambda s: time.sleep(s))
+  threads = [threading.Thread(target=b.pattern, args=(3, 0.002, 0.001)) for _ in range(4)]
+  threads.append(threading.Thread(target=b.tune, args=(beep.SPEED_CAMERA_TUNE[:2],)))
+  for t in threads:
+    t.start()
+  for t in threads:
+    t.join()
+  assert state["pin"] == "0"
+  ons = "".join(order).replace("00", "0")
+  assert "11" not in ons  # never two "on" writes in a row: one pattern at a time
+
+
+def test_a_lost_off_write_is_repaired_by_the_loop(tmp_path, monkeypatch):
+  import openpilot.sunnypilot.c3xl.beep as beep
+  monkeypatch.setattr(beep, "DISABLED_FILE", tmp_path / "BeepDisabled")
+  writes = []
+  b = beep.Beeper(write=lambda p, v: writes.append(v), sleep=lambda s: None)
+  b.set(True)  # left on (the off write was lost)
+  b.idle_check()
+  assert writes[-1] == "0"
+  writes.clear()
+  b.idle_check()
+  assert writes == []  # nothing to do while off
 
 
 def test_power_never_shuts_down_on_c3xl(monkeypatch):
