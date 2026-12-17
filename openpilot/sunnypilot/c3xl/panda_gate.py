@@ -47,6 +47,9 @@ BRAKE_FIRMWARE = Path(__file__).resolve().parent / "firmware" / "panda_h7_mrone_
 PREVIOUS_BRAKE_SIGNATURES = (
   bytes.fromhex("0a333c2a700758a0a362485d6e0f2938f7df61e3a70ca8ccab0b94533add3aea574aea85d1af943a37f23370202e84b8a4dee8749994da7a60e8a3ca" +
                 "032c5f92970702d1019a18d5368deefee543d2b9bbc1b7b44b85c40c6d7212c8b317c9f916b1dec567615ea30dd4fb30766ff4cb3ea22795b146c547a9a376811e69a967"),
+  # 167a0bbc (Dec 16, turn signal only while controlled; still blocks the camera's AEB status message)
+  bytes.fromhex("68850c85ea04474128fdec17a5dbeb8cd60cfd085120a0147c34628364814ae8e8edf295f2be80a130488ea4e90495a9ad87c3c8167190f349f7917e" +
+                "9efba0e62f6fb7829434bc0a1ad559a833dbf87e6b24fbd679a4de3388d90edde6908be575d76ae91b092a39a77fd1af36b0e589df99a7a9dc175221b3648ad6b719fbdb"),
 )
 FLASHABLE_TYPES = (b'\x07', b'\x09')  # red panda, tres: boards upstream's detect_board_type accepts
 
@@ -94,6 +97,19 @@ def known_signatures() -> tuple[bytes, ...]:
   except Exception:  # the bundled file or the panda library is missing: only Mr-One's own build is known
     pass
   return tuple(sigs) + PREVIOUS_BRAKE_SIGNATURES
+
+
+def aeb_passthrough_firmware() -> bool:
+  """The panda runs the bundled brake build (a6f82682 on): it forwards the camera's ADRV_0x160 (AEB status) on camera SCC long, so
+  openpilot must not send its own. From what pandad found at its start (C3XLPanda.json); any doubt: False (openpilot keeps sending
+  its 0x160, as with every earlier firmware)."""
+  st = read_status()
+  if st.get("state") != "mrone_brake_firmware" or not st.get("signature"):
+    return False
+  try:
+    return st["signature"] == brake_signature().hex()[:16]
+  except Exception:
+    return False
 
 
 def check_flash(hw_type: bytes, version: str, signature: bytes, expected: bytes) -> bool:

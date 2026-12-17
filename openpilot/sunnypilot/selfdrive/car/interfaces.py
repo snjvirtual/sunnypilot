@@ -129,4 +129,11 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "ToyotaTSS2Smooth",
   ])
 
-  return [{k: params.get(k, return_default=True)} for k in keys]
+  out = [{k: params.get(k, return_default=True)} for k in keys]
+  # snjvirtual C3XL: the panda forwards the camera's AEB status message (the firmware pandad found: panda_gate.py)
+  try:
+    from openpilot.sunnypilot.c3xl import panda_gate
+    out.append({"C3XLAebPassthrough": panda_gate.aeb_passthrough_firmware()})
+  except Exception:
+    out.append({"C3XLAebPassthrough": False})
+  return out

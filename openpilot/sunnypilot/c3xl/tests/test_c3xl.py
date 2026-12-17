@@ -163,7 +163,7 @@ def test_a_panda_still_on_the_previous_brake_build_keeps_running(gate, monkeypat
 
 def test_bundled_brake_build_is_the_one_without_the_turn_signal_test(gate):
   code = gate.BRAKE_FIRMWARE.read_bytes()
-  assert b"DEV-167a0bbc-DEBUG" in code
+  assert b"DEV-a6f82682-DEBUG" in code  # + the camera's AEB status forwarded (camera SCC long)
   assert code[-128:] not in gate.PREVIOUS_BRAKE_SIGNATURES
 
 
@@ -643,3 +643,14 @@ def test_assistnow_is_only_tried_with_a_token_on_c3xl():
   assert 'bool(Params().get("AssistNowToken"))' in pigeond
   thread = pigeond.split("def download_assistnow", 1)[1].split("threading.Thread", 1)[0]
   assert thread.index("assistnow_configured()") < thread.index("get_assistnow_messages()")  # checked before any download
+
+
+def test_aeb_passthrough_only_with_the_bundled_firmware(gate, monkeypatch):
+  monkeypatch.setattr(gate, "brake_signature", lambda: bytes.fromhex("ab" * 128))
+  assert not gate.aeb_passthrough_firmware()  # nothing found yet
+  gate.write_status("mrone_brake_firmware", signature="ab" * 8)
+  assert gate.aeb_passthrough_firmware()
+  gate.write_status("mrone_brake_firmware", signature=gate.PREVIOUS_BRAKE_SIGNATURES[-1].hex()[:16])
+  assert not gate.aeb_passthrough_firmware()  # an earlier brake build still blocks the camera's 0x160: openpilot keeps sending
+  gate.write_status("mrone_firmware", signature="ab" * 8)
+  assert not gate.aeb_passthrough_firmware()

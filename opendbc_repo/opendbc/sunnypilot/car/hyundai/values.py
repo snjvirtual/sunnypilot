@@ -33,3 +33,6 @@ class HyundaiFlagsSP(IntFlag):
   SPEED_LIMIT_AVAILABLE = 2 ** 9  # platforms with speed limit data available
   HAS_LKAS12 = 2 ** 10
   CCNC = 2 ** 11
+  # snjvirtual C3XL: the panda forwards the camera's ADRV_0x160 (AEB status) on camera SCC long, so openpilot sends none (set only
+  # when pandad found the panda firmware that does: panda_gate.aeb_passthrough_firmware)
+  AEB_PASSTHROUGH = 2 ** 19
