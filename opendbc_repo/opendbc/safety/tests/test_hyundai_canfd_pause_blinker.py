@@ -181,3 +181,20 @@ class TestHyundaiCanfdAltButtonsResume(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+
+def test_camera_scc_long_forwards_the_cameras_aeb_status_and_never_sends_its_own():
+  """snjvirtual C3XL: the Sportage (camera SCC, alt buttons, openpilot long): the camera's ADRV_0x160 reaches the car, openpilot's
+  own 0x160 (it showed the AEB-off light) is refused; SCC_CONTROL stays openpilot's."""
+  safety = libsafety_py.libsafety
+  packer = CANPackerSafety(DBC)
+  safety.set_safety_hooks(SAFETY_MODEL, HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ALT_BUTTONS)
+  safety.init_tests()
+  assert safety.safety_fwd_hook(2, 0x160) == 0  # camera bus -> car: forwarded
+  assert not safety.safety_tx_hook(packer.make_can_msg_safety("ADRV_0x160", 0, {}))  # openpilot may not send it
+  assert safety.safety_fwd_hook(2, 0x1A0) == -1  # SCC_CONTROL is still openpilot's
+  # radar SCC cars (openpilot disables the radar) still get openpilot's 0x160
+  safety.set_safety_hooks(SAFETY_MODEL, HyundaiSafetyFlags.LONG)
+  safety.init_tests()
+  assert safety.safety_fwd_hook(2, 0x160) == -1

@@ -288,13 +288,13 @@ static safety_config hyundai_canfd_init(uint16_t param) {
     {0x7D0, 0, 8, .check_relay = false},  // tester present for radar ECU disable
   };
 
-  // ADRV_0x160 is checked for relay malfunction
+  // the camera's ADRV_0x160 (AEB status) is forwarded: openpilot never sends it on camera SCC cars (sunnypilot hkg-canfd-radar-tracks,
+  // Dec 16; snjvirtual C3XL: the "AEB off" light openpilot's own 0x160 showed is gone)
 #define HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(longitudinal) \
     HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(2) \
     HYUNDAI_CANFD_CRUISE_BUTTON_ALT_TX_MSGS(2) \
     HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0) \
     HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, (longitudinal)) \
-    {0x160, 0, 16, .check_relay = (longitudinal)}, /* ADRV_0x160 */ \
 
   hyundai_common_init(param);
   brake_pauses_control = hyundai_longitudinal;  // snjvirtual C3XL: a brake press pauses long control (safety.h)
