@@ -113,9 +113,10 @@ def main() -> None:
   do_exit = False
   signal.signal(signal.SIGINT, signal_handler)
 
-  # check health for lost heartbeat
+  # check health for lost heartbeat (not on the C3XL: the panda library can't read Mr-One's health packet, so this only ever raised
+  # "health packet version mismatch"; the native pandad reads it fine)
   try:
-    for s in Panda.list():
+    for s in ([] if panda_gate.IS_C3XL else Panda.list()):
       with Panda(s) as p:
         health = p.health()
         if p.is_internal() and health["heartbeat_lost"]:
@@ -134,7 +135,8 @@ def main() -> None:
         def wait_forever():
           while not do_exit:
             time.sleep(1)
-        if not panda_provision.find_panda(HARDWARE, Panda, PandaDFU, FW_PATH, cloudlog, panda_gate.flash_allowed(), wait_forever):
+        if not panda_provision.find_panda(HARDWARE, Panda, PandaDFU, FW_PATH, cloudlog, panda_gate.flash_allowed(), wait_forever,
+                                          first_attempt=(count == 1)):
           continue
       else:
         if (count % 2) == 1:

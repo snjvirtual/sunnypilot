@@ -654,3 +654,37 @@ def test_aeb_passthrough_only_with_the_bundled_firmware(gate, monkeypatch):
   assert not gate.aeb_passthrough_firmware()  # an earlier brake build still blocks the camera's 0x160: openpilot keeps sending
   gate.write_status("mrone_firmware", signature="ab" * 8)
   assert not gate.aeb_passthrough_firmware()
+
+
+class _PUp(_P):
+  def __init__(self, answers, up):
+    super().__init__(answers)
+    self.up = up
+
+  def spi_list(self):
+    return self.up
+
+
+def test_provision_first_attempt_uses_a_running_panda_without_a_reset(prov):
+  # boot: the panda already answers; the reset would cost ~10 s (it takes 10.3 s to enumerate again)
+  hw = _HW()
+  assert prov.find_panda(hw, _PUp([], ["spi"]), None, "", _Log(), False, lambda: None, first_attempt=True) == ["spi"]
+  assert hw.calls == []
+
+
+def test_provision_first_attempt_without_a_panda_does_the_full_flow(prov):
+  hw = _HW()
+  assert prov.find_panda(hw, _PUp([["spi"]], []), None, "", _Log(), False, lambda: None, first_attempt=True) == ["spi"]
+  assert hw.calls == ["reset"]
+
+
+def test_provision_retries_always_reset(prov):
+  hw = _HW()
+  assert prov.find_panda(hw, _PUp([["spi"]], ["spi"]), None, "", _Log(), False, lambda: None) == ["spi"]
+  assert hw.calls == ["reset"]
+
+
+def test_pandad_passes_first_attempt_and_skips_the_health_check_on_c3xl():
+  src = (BASEDIR / "openpilot/selfdrive/pandad/pandad.py").read_text()
+  assert "first_attempt=(count == 1)" in src
+  assert "([] if panda_gate.IS_C3XL else Panda.list())" in src

@@ -110,8 +110,20 @@ def prepare_internal_bootstub(HARDWARE, PandaDFU, fw_path: str, cloudlog, flash_
   return True
 
 
-def find_panda(HARDWARE, Panda, PandaDFU, fw_path: str, cloudlog, flash_allowed: bool, wait_forever) -> list[str]:
-  """One attempt of Mr-One's flow. Returns the panda serials, or [] to try again."""
+def find_panda(HARDWARE, Panda, PandaDFU, fw_path: str, cloudlog, flash_allowed: bool, wait_forever,
+               first_attempt: bool = False) -> list[str]:
+  """One attempt of Mr-One's flow. Returns the panda serials, or [] to try again.
+  first_attempt: a panda that already answers is used as it is. The reset costs ~10 s on this board (the panda takes 10.3 s to
+  enumerate again: Dec 16 boot logs) and buys nothing at boot: the device's reboot already cost the panda its heartbeat, so it is
+  in its no-output mode until pandad sets it up. Every retry still goes through the reset and the recovery steps below."""
+  if first_attempt:
+    try:
+      serials = Panda.spi_list()
+    except Exception:
+      serials = []
+    if serials:
+      cloudlog.info("Panda already running: connecting without a reset")
+      return serials
   provisioned = bootstub_provisioned()
   set_cold_boot_required(False)  # a stale prompt is cleared at every new attempt
   HARDWARE.reset_internal_panda()
