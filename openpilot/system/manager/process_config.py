@@ -97,6 +97,11 @@ def after_boot(seconds: float, cond):
   run.__name__ = f"{cond.__name__}_after_{seconds:.0f}s"
   return run
 
+def c3xl_late(seconds: float, cond):
+  """C3XL: after_boot on the C3XL (GPS and navigation start after the driving stack, so their start-ups don't make it lag);
+  other devices keep the stock timing."""
+  return after_boot(seconds, cond) if C3XL else cond
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -166,17 +171,17 @@ procs = [
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation, enabled=not C3XL),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation, enabled=not C3XL),
   # snjvirtual C3XL: Navigation (Alpha) with your Mapbox token (/data/params_extra/MapboxToken); routes before driving
-  PythonProcess("navd_c3xl", "openpilot.sunnypilot.navd.navd", navigation_offroad_too, enabled=C3XL),
+  PythonProcess("navd_c3xl", "openpilot.sunnypilot.navd.navd", c3xl_late(20, navigation_offroad_too), enabled=C3XL),
   # the map image beside the instructions (Mapbox Static Images on the "phone_navi" stream the old panel shows; not with the New UI)
-  PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", nav_map_picture, enabled=C3XL),
+  PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", c3xl_late(30, nav_map_picture), enabled=C3XL),
   # snjvirtual C3XL: fills the tile cache of the full-screen navigation map (runs only with the switch in Settings > Display on)
-  PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", nav_full_screen_map, enabled=C3XL),
+  PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", c3xl_late(30, nav_full_screen_map), enabled=C3XL),
   # destination page on the local network / Tailscale: http://<device>:8099, PIN protected
   PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", after_boot(30, navigation_offroad_too), enabled=C3XL),
   # snjvirtual C3XL: Mapbox's speed limit of the road (Map Matching), the fallback of OSM's in the map source
-  PythonProcess("mapbox_speed", "openpilot.sunnypilot.navd.mapbox_speed", only_onroad, enabled=C3XL),
+  PythonProcess("mapbox_speed", "openpilot.sunnypilot.navd.mapbox_speed", c3xl_late(25, only_onroad), enabled=C3XL),
   # snjvirtual C3XL: per-second internet / OSM / Mapbox / camera speed-limit record into each segment folder
-  PythonProcess("sourcelogd", "openpilot.sunnypilot.navd.sourcelogd", only_onroad, enabled=C3XL),
+  PythonProcess("sourcelogd", "openpilot.sunnypilot.navd.sourcelogd", c3xl_late(35, only_onroad), enabled=C3XL),
   # snjvirtual/sunnypilot: rebuilds loggerd on the device (offroad) when services.py has services it doesn't log
   PythonProcess("native_rebuild", "openpilot.sunnypilot.native_rebuild", after_boot(120, only_offroad), enabled=C3XL),
   # snjvirtual/sunnypilot: drives and logs to the PC over Tailscale (chunks, checksums, resumable); PC side: tools/c3xl_receiver
@@ -185,7 +190,7 @@ procs = [
   PythonProcess("powerlogd", "openpilot.sunnypilot.c3xl.powerdiary", always_run, enabled=C3XL),
   # snjvirtual C3XL: Taiwan speed-camera warnings (data.gov.tw 7320): list kept up to date whenever online, detection onroad
   PythonProcess("speedcam_updater", "openpilot.sunnypilot.speedcam.updater", after_boot(90, always_run), enabled=C3XL),
-  PythonProcess("speedcamd", "openpilot.sunnypilot.speedcam.speedcamd", only_onroad, enabled=C3XL),
+  PythonProcess("speedcamd", "openpilot.sunnypilot.speedcam.speedcamd", c3xl_late(20, only_onroad), enabled=C3XL),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC) and not C3XL),
   # C3XL: driver monitoring off (as Mr-One's branch): no driver camera model, no wheel-touch policy; the stub publishes
   # "no alert" in dmonitoringd's place so selfdrived's process/comm checks stay on
@@ -204,12 +209,12 @@ procs = [
   PythonProcess("card", "openpilot.selfdrive.car.card", only_onroad),
   PythonProcess("deleter", "openpilot.system.loggerd.deleter", always_run),
   PythonProcess("dmonitoringd", "openpilot.selfdrive.monitoring.dmonitoringd", driverview, enabled=(WEBCAM or not PC) and not C3XL),
-  PythonProcess("qcomgpsd", "openpilot.system.qcomgpsd.qcomgpsd", qcomgps, enabled=COMMA_HARDWARE),
+  PythonProcess("qcomgpsd", "openpilot.system.qcomgpsd.qcomgpsd", c3xl_late(15, qcomgps), enabled=COMMA_HARDWARE),
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
-  PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
-  PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
+  PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", c3xl_late(15, ublox), enabled=COMMA_HARDWARE),
+  PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", c3xl_late(15, ublox), enabled=COMMA_HARDWARE),
   PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
   PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
@@ -243,10 +248,10 @@ procs += [
   PythonProcess("backup_manager", "openpilot.sunnypilot.sunnylink.backups.manager", and_(only_offroad, sunnylink_ready_shim), enabled=not C3XL),
 
   # mapd
-  NativeProcess("mapd", Paths.mapd_root(), ["bash", "-c", f"{MAPD_PATH} > /dev/null 2>&1"], mapd_ready),
-  PythonProcess("mapd_manager", "openpilot.sunnypilot.mapd.mapd_manager", always_run),
+  NativeProcess("mapd", Paths.mapd_root(), ["bash", "-c", f"{MAPD_PATH} > /dev/null 2>&1"], c3xl_late(30, mapd_ready)),
+  PythonProcess("mapd_manager", "openpilot.sunnypilot.mapd.mapd_manager", c3xl_late(30, always_run)),
 
-  PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
+  PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", c3xl_late(15, only_onroad)),
 
   # snjvirtual: remote SSH over Tailscale (off unless /data/params_extra/TailscaleEnabled); keeps the device reachable
   PythonProcess("tailscale", "openpilot.sunnypilot.tailscale_manager", always_run),

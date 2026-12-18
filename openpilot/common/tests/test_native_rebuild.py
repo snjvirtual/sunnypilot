@@ -187,3 +187,13 @@ def test_build_sources_cover_what_loggerd_includes():
 def test_shipped_logger_knows_every_service():
   """A release that changes services.py must ship a rebuilt loggerd (tools/build_native_on_device.sh, then commit it)."""
   assert nr.missing_services(nr.BASEDIR / "openpilot/system/loggerd/loggerd", nr.BASEDIR / "openpilot/cereal/services.py") == []
+
+
+def test_no_compile_at_boot_without_an_update_or_changed_sources(env):
+  # the owner: once built, never compiled again unless the installed version needs it
+  loggerd, build = env
+  assert nr.rebuild(run=FakeScons(build, NEW, 0), export=export(build))  # the one build
+  assert nr.needs_rebuild()[0] is False  # every later boot of the same version: nothing at all
+  loggerd.write_bytes(OLD)  # an update brings the shipped binary back...
+  nr.head_sha = lambda: "head9"
+  assert nr.rebuild(run=lambda *a, **k: pytest.fail("compiled"), export=lambda: pytest.fail("exported"))  # ...same sources: a copy

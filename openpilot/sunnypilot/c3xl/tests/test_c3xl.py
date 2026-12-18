@@ -606,11 +606,11 @@ def test_navigation_is_ours_on_c3xl():
   cfg = (BASEDIR / "openpilot/system/manager/process_config.py").read_text()
   assert 'PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation, enabled=not C3XL)' in cfg
   assert 'PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation, enabled=not C3XL)' in cfg
-  assert 'PythonProcess("navd_c3xl", "openpilot.sunnypilot.navd.navd", navigation_offroad_too, enabled=C3XL)' in cfg
+  assert 'PythonProcess("navd_c3xl", "openpilot.sunnypilot.navd.navd", c3xl_late(20, navigation_offroad_too), enabled=C3XL)' in cfg
   assert 'PythonProcess("nav_local", "openpilot.sunnypilot.navd.local_server", after_boot(30, navigation_offroad_too), enabled=C3XL)' in cfg
   # the map picture only for the old panel (New UI off), the tiles only for the full-screen map
-  assert 'PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", nav_map_picture, enabled=C3XL)' in cfg
-  assert 'PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", nav_full_screen_map, enabled=C3XL)' in cfg
+  assert 'PythonProcess("mapbox_map", "openpilot.sunnypilot.navd.mapbox_map", c3xl_late(30, nav_map_picture), enabled=C3XL)' in cfg
+  assert 'PythonProcess("maptiled", "openpilot.sunnypilot.navd.maptiled", c3xl_late(30, nav_full_screen_map), enabled=C3XL)' in cfg
   dev = (BASEDIR / "openpilot/selfdrive/ui/layouts/settings/developer.py").read_text()
   assert "self._navigation_toggle.set_visible(C3XL)" in dev
   # the Mapbox token is only ever removed by the destination page's Remove button
