@@ -6,7 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 
 The phone's combined (GNSS + Wi-Fi + cell + sensors, Android "fused") location as a second position source for gps_fuser.
 
-PhoneLocationServer  listens on 127.0.0.1:8782 for the phone app (tools/phone_link): one JSON object per line, reached through
+PhoneLocationServer  listens on 127.0.0.1:8782 for the phone app (GNSS IMU Log): one JSON object per line, reached through
                      `adb reverse tcp:8782 tcp:8782` over the USB cable. Rows: {"k":"fused","lat","lon","hacc","spd","brg","bacc","vacc","spdacc"}.
 SourceSelector       decides per loop which source feeds the fuser ("comma" = the u-blox / qcom receiver, "phone"):
                        1. the comma has no fix and the phone has a fresh fused fix      -> phone
