@@ -15,9 +15,11 @@ import openpilot.cereal.messaging as messaging
 from openpilot.common.gps import get_gps_location_service
 from openpilot.common.params import Params
 from openpilot.common.transformations.orientation import rot_from_euler
+from openpilot.sunnypilot.selfdrive.locationd.phone_location import PhoneLocationServer, SourceSelector, monotonic_boot
 
 EARTH_RADIUS = 6378137.0
 GPS_LATENCY = {'gpsLocation': 0.630, 'gpsLocationExternal': 0.095}  # s, empirical fix latency per receiver
+PHONE_LATENCY = 0.5  # s, assumed age of the phone's fused fix when it reaches the comma (not measured yet)
 RESET_DISTANCE = 100.0  # m
 MAX_REJECTS = 5
 MAX_POS_STD = 50.0  # m
@@ -135,6 +137,17 @@ def main():
   calib_from_device = np.eye(3)
   last_seed = 0.0
 
+  # the phone's combined (GNSS + radio + sensors) location, used when the comma's receiver has no fix or the phone has been
+  # more accurate for a minute (see phone_location.py); a missing phone changes nothing
+  try:
+    phone = PhoneLocationServer()
+    phone.start()
+  except OSError as e:
+    print(f"gps_fuser: phone location listener not started: {e}")
+    phone = None
+  selector = SourceSelector()
+  phone_seq = 0
+
   while True:
     sm.update()
     t = sm.logMonoTime['deviceMotion'] * 1e-9
@@ -145,15 +158,24 @@ def main():
 
     gps = sm[gps_service]
     gps_t = sm.logMonoTime[gps_service] * 1e-9
-    if sm.updated[gps_service] and sm.valid[gps_service]:
+    comma_acc = gps.horizontalAccuracy if gps.horizontalAccuracy > 0 else math.sqrt(3) * gps.verticalAccuracy
+    comma_ok = bool(gps.hasFix and sm.valid[gps_service] and t - gps_t < GPS_TIMEOUT and 0 < comma_acc < 1500)
+    phone_fix, seq = phone.latest(monotonic_boot()) if phone is not None else (None, phone_seq)
+    source = selector.update(t, comma_ok, comma_acc, phone_fix is not None, phone_fix.horizontalAccuracy if phone_fix else math.inf)
+    if source == "phone" and phone_fix is not None:
+      if seq != phone_seq:
+        fuser.update_gps(t - (monotonic_boot() - phone_fix.t), phone_fix, PHONE_LATENCY)
+    elif sm.updated[gps_service] and sm.valid[gps_service]:
       fuser.update_gps(gps_t, gps, latency)
+    phone_seq = seq
 
     if sm.valid['deviceMotion']:
       w = sm['deviceMotion'].angularVelocityDevice
       yaw_rate = float((calib_from_device @ np.array([w.x, w.y, w.z]))[2])
       fuser.predict(t, sm['carState'].vEgo, yaw_rate)
 
-    gps_ok = gps.hasFix and t - gps_t < GPS_TIMEOUT
+    use_phone = source == "phone" and phone_fix is not None
+    gps_ok = (gps.hasFix and t - gps_t < GPS_TIMEOUT) or use_phone
     msg = messaging.new_message('gpsLocationSP', valid=fuser.valid or gps_ok)
     out = msg.gpsLocationSP
     out.gpsOK = gps_ok
@@ -165,6 +187,11 @@ def main():
       out.bearingAccuracyDeg = math.degrees(math.sqrt(fuser.heading_var))
       out.horizontalAccuracy = math.sqrt(fuser.pos_var)
       out.speed = sm['carState'].vEgo
+    elif use_phone:  # not fused yet (no heading): the phone's own position
+      out.hasFix = True
+      out.latitude, out.longitude = phone_fix.latitude, phone_fix.longitude
+      out.bearingDeg, out.bearingAccuracyDeg = phone_fix.bearingDeg, phone_fix.bearingAccuracyDeg
+      out.horizontalAccuracy, out.speed = phone_fix.horizontalAccuracy, phone_fix.speed
     elif gps_ok:
       out.hasFix = True
       out.latitude, out.longitude = gps.latitude, gps.longitude
