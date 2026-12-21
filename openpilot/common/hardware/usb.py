@@ -9,6 +9,7 @@ USB_DEVICES_PATH = Path("/sys/bus/usb/devices")
 TYPEC_CC_ORIENTATION_PATH = Path("/sys/class/power_supply/usb/typec_cc_orientation")
 UDC_PATH = Path("/sys/class/udc")
 PRIMARY_USB_CONTROLLER = "a600000.ssusb"
+LINUX_FOUNDATION_VENDOR_ID = 0x1D6B
 
 
 def is_chestnut_usb_id(vendor_id: int, product_id: int, include_bootloader: bool = False) -> bool:
@@ -48,6 +49,20 @@ def usb_host_connected() -> bool:
     return any(read(p) not in (None, "not attached") for p in UDC_PATH.glob("*/state"))
   except OSError:
     return False
+
+
+def other_usb_device_attached() -> bool:
+  """A USB device that is not a chestnut (or its bootloader) is on the port, e.g. a phone that the comma hosts. The cable alone
+  can't tell it from a chestnut that has not enumerated yet, so a chestnut is only still expected while nothing else has shown up."""
+  other = False
+  for device in usb_devices():
+    vendor_id, product_id = read_int(device / "idVendor", 16), read_int(device / "idProduct", 16)
+    if vendor_id == LINUX_FOUNDATION_VENDOR_ID:  # the root hubs
+      continue
+    if is_chestnut_usb_id(vendor_id, product_id, include_bootloader=True):
+      return False
+    other = True
+  return other
 
 
 def usb_devices() -> list[Path]:

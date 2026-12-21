@@ -3,7 +3,8 @@ import time
 from pathlib import Path
 
 from openpilot.common.hardware import AGNOS
-from openpilot.common.hardware.usb import CHESTNUT_USB_PRODUCT, USB_DEVICES_PATH, is_chestnut_usb_id
+from openpilot.common.hardware.usb import (CHESTNUT_USB_PRODUCT, USB_DEVICES_PATH, cable_connected, is_chestnut_usb_id,
+                                           other_usb_device_attached, usb_host_connected)
 
 MODELS_DIR = Path(__file__).resolve().parent / 'models'
 
@@ -30,10 +31,20 @@ def chestnut_present() -> bool:
       pass
   return False
 
+class NotAChestnut(Exception):
+  """Something else, e.g. a phone, is on the USB port: no chestnut is coming."""
+
+
+def chestnut_expected() -> bool:
+  """A chestnut is there, or a cable is that has a chestnut on its way: no USB host on it and no other device enumerated on it."""
+  return chestnut_present() or (cable_connected() and not usb_host_connected() and not other_usb_device_attached())
+
 def wait_for_chestnut(timeout: float = 10.) -> None:
   # the cable is detected before chestnut enumerates
   st = time.monotonic()
   while not chestnut_present():
+    if other_usb_device_attached():
+      raise NotAChestnut("another USB device is connected, not a chestnut")
     if time.monotonic() - st > timeout:
       raise TimeoutError("chestnut did not enumerate")
     time.sleep(0.1)
