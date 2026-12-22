@@ -111,9 +111,38 @@ class ModelsLayout(Widget):
                                         1, None, True, "", style.BUTTON_ACTION_WIDTH, None, True,
                                         lambda v: f"{v / 100:.2f} m")
 
-    self.items = [self.small_model_item, self.big_model_item, self.cancel_download_item, self.download_item, self.refresh_item, self.clear_cache_item,
-                  self.blendful_toggle, self.lane_turn_desire_toggle, self.lane_turn_value_control, self.lagd_toggle, self.delay_control,
+    self._jetlink_desc = tr("Run the big driving model on a computer connected to the comma by a USB 3 cable (Jetlink). Needs the Jetlink app on the " +
+                            "computer and separate power for the comma and the computer. If the link drops or lags, the comma drives on the small model. " +
+                            "Can only be changed while the car is off.")
+    self.jetlink_toggle = toggle_item_sp(tr("Jetlink (big model on a computer)"), self._jetlink_desc, callback=self._on_jetlink_toggled)
+
+    self.items = [self.small_model_item, self.big_model_item, self.jetlink_toggle, self.cancel_download_item, self.download_item, self.refresh_item,
+                  self.clear_cache_item, self.blendful_toggle, self.lane_turn_desire_toggle, self.lane_turn_value_control, self.lagd_toggle, self.delay_control,
                   self.camera_offset]
+
+  @staticmethod
+  def _on_jetlink_toggled(state: bool) -> None:
+    # JetlinkLink: 0 off, 1 USB. Only while offroad: the link takes over the USB port
+    if not ui_state.started:
+      ui_state.params.put("JetlinkLink", 1 if state else 0)
+
+  def _update_jetlink(self) -> None:
+    on = int(ui_state.params.get("JetlinkLink", return_default=True) or 0) != 0
+    self.jetlink_toggle.action_item.set_state(on)
+    self.jetlink_toggle.action_item.set_enabled(not ui_state.started)
+    note = ""
+    try:
+      from openpilot import jetlink_adapter
+      status = jetlink_adapter.hooks().status()
+      if status is not None and status.shown:
+        note = f"<br><br><b>{tr('Status')}: {status.phase}</b> {(status.progress or {}).get('msg', '')}"
+      elif on and (reason := jetlink_adapter.hooks().reason()):
+        note = f"<br><br><b>{reason}</b>"
+    except Exception:
+      pass
+    desc = self._jetlink_desc + note
+    if self.jetlink_toggle.description != desc:
+      self.jetlink_toggle.set_description(desc)
 
   def _update_lagd_description(self, lagd_toggle: bool):
     desc = tr("Enable this for the car to learn and adapt its steering response time. Disable to use a fixed steering response time. " +
@@ -328,6 +357,7 @@ class ModelsLayout(Widget):
     live_delay: bool = ui_state.params.get_bool("LagdToggle")
     camera_offset: bool = ui_state.active_bundle is not None
 
+    self._update_jetlink()
     self.lane_turn_desire_toggle.action_item.set_state(turn_desire)
     self.lane_turn_value_control.set_visible(turn_desire and advanced_controls)
     self.lagd_toggle.action_item.set_state(live_delay)
