@@ -30,6 +30,7 @@ from opendbc.car.car_helpers import get_demo_car_params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot import jetlink_adapter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.common.transformations.model import get_warp_matrix
@@ -344,6 +345,11 @@ def main(demo=False):
   assert model is not None
   cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
 
+  # Jetlink: before going realtime (the GPU thread it starts would inherit SCHED_FIFO 54 on core 7); the joining model
+  # drives as small_model until the big model is ready
+  HOOKS = jetlink_adapter.hooks()
+  if HOOKS.prepare(CHESTNUT):
+    model = HOOKS.attach(model, small_model, vipc_client_main.width, vipc_client_main.height)
   config_realtime_process(7, 54)
 
   # messaging
@@ -460,6 +466,7 @@ def main(demo=False):
     run_count = run_count + 1
 
     frame_drop_ratio = frames_dropped / (1 + frames_dropped)
+    model.frame_drop_ratio = frame_drop_ratio   # Jetlink hands a lagging big model back
 
     bufs = {name: buf_extra if 'big' in name else buf_main for name in model.vision_input_names}
     transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
@@ -500,6 +507,8 @@ def main(demo=False):
         chestnut_state.big = False
       run_count = 0
       model_output = None
+    if HOOKS.handed_over(model):   # a swap or a hand-back stalls a frame or two: restart the drop filter warm-up
+      run_count = 0
     mt2 = time.perf_counter()
     model_execution_time = mt2 - mt1
 

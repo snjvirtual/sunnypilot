@@ -128,6 +128,11 @@ function launch {
   ln -sfn rednose_repo/rednose rednose
   ln -sfn teleoprtc_repo/teleoprtc teleoprtc
   ln -sfn tinygrad_repo/tinygrad tinygrad
+  # Jetlink (big models on a computer on the USB port); with the link on, cut the comma's draw from the USB-C port at boot
+  ln -sfn jetlink_repo/jetlink jetlink
+  if [ -f /AGNOS ] && [ -f jetlink/comma/jetlink-root.sh ]; then
+    sudo -n bash jetlink/comma/jetlink-root.sh boot /data/params/d/JetlinkLink &
+  fi
 
   # hardware specific init
   if [ -f /AGNOS ]; then

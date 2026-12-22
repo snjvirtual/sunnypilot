@@ -7,7 +7,8 @@ from opendbc.car.structs import car
 from openpilot.cereal import custom
 from openpilot.common.params import Params
 from openpilot.common.hardware import PC, COMMA_HARDWARE
-from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
+from openpilot import jetlink_adapter
+from openpilot.system.manager.process import PythonProcess, RestartingPythonProcess, NativeProcess, DaemonProcess
 from openpilot.common.hardware.hw import Paths
 
 from openpilot.sunnypilot.mapd.mapd_manager import MAPD_PATH
@@ -166,6 +167,7 @@ procs = [
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, is_stock_model)),
+  RestartingPythonProcess(jetlink_adapter.OWNER, "openpilot.jetlink_adapter", jetlink_adapter.should_run),  # Jetlink gadget owner
   # C3XL: upstream's navd/mapsd need comma's servers (route proxy, map tiles, destination from comma connect). Our
   # Mapbox-only navigation takes their place (below); both publish navInstruction/navRoute, so only one may run.
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation, enabled=not C3XL),

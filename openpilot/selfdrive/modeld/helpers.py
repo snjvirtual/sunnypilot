@@ -37,7 +37,9 @@ class NotAChestnut(Exception):
 
 def chestnut_expected() -> bool:
   """A chestnut is there, or a cable is that has a chestnut on its way: no USB host on it and no other device enumerated on it."""
-  return chestnut_present() or (cable_connected() and not usb_host_connected() and not other_usb_device_attached())
+  from openpilot import jetlink_adapter   # stdlib only at its top level
+  return chestnut_present() or (cable_connected() and not usb_host_connected() and not other_usb_device_attached()
+                                and not jetlink_adapter.link_on())
 
 def wait_for_chestnut(timeout: float = 10.) -> None:
   # the cable is detected before chestnut enumerates
