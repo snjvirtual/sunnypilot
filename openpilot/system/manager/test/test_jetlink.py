@@ -7,8 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "jetlink_repo"))   # `import jetlink`, as launch_chffrplus.sh links it on the device
 
-from openpilot import jetlink_adapter  # noqa: E402
-from jetlink.openpilot.testing import check_adapter, check_fallback, check_seam  # noqa: E402
+from openpilot import jetlink_adapter
+from jetlink.openpilot.testing import check_adapter, check_fallback, check_seam
 
 MODELDS = ("openpilot/selfdrive/modeld/modeld.py", "openpilot/sunnypilot/modeld_v2/modeld.py")
 
