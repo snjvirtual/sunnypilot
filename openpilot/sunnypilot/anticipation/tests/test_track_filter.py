@@ -89,6 +89,17 @@ def test_an_inconsistent_one_only_changes_the_log():
   assert [o[0] for o in out] == [o[0] for o in drive(radar.Provider(None, None), -0.9)]
 
 
+def test_an_inconsistent_standing_vehicle_still_counts():
+  # the bus on the owner's drive: standing in our lane, its reflection wandering
+  p = radar.Provider(None, None)
+  out = []
+  for k in range(40):
+    sm = SM(k * DT, [pt(9, 60.0 - 10.0 * k * DT, 0.2, 2.5, v_rel=-10.0)], model(desired_accel=-0.8), v_ego=10.0)
+    p.update(sm, 10.0, VALUES)
+    out.append((p.caution, p.filtered_caution))
+  assert p.inconsistent == {9} and out[-1] == (True, True) and all(a == b for a, b in out)
+
+
 def test_a_failing_check_never_stops_the_planner(monkeypatch):
   p = radar.Provider(None, None)
   p.update(SM(0.0, [], model()), 15.0, VALUES)

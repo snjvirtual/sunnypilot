@@ -3,7 +3,8 @@ snjvirtual/sp: consistency check of the radar tracks, shadow only (providers/rad
 
 The radar reports each track's sideways speed (yvRel) next to its position. For a real object the two agree: the reported
 speed is the slope of the position. A track that hops between reflections, or whose slot was given to another object, has a
-slope that doesn't match. Both values are relative to the car, so the car's own turning cancels out.
+slope that doesn't match. So does a real, wide vehicle whose reflection wanders across its rear, so an inconsistent track must
+never be dropped as an object: only its sideways motion is doubtful. Both values are relative to the car, so the car's own turning cancels out.
 
 WINDOW_S and MAX_MISMATCH are starting values, not measured ones: tools/c3xl_radar_quality.py prints the distribution on
 recorded drives to set them from.

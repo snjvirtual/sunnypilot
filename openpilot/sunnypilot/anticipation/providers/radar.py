@@ -13,8 +13,9 @@ From the radar tracks (radarTracks) and the driving model's lane lines, at the p
     limits.COMFORT_DECEL;
   * the cut-in safety exception (its own switch): a vehicle passing test 2 that is slower than us and within 0.8 s of
     time gap is handed to the planner as an extra lead.
-The same tests also run without the tracks whose sideways speed doesn't match their movement (track_filter.py). That result is
-only logged (filteredCaution), in every mode.
+The same tests also run with the cut-in test skipping the tracks whose sideways speed doesn't match their movement
+(track_filter.py). Those tracks still count as standing or braking vehicles: on the owner's drives one of them was a bus
+standing in our lane. That result is only logged (filteredCaution), in every mode.
 
 It never brakes on radar alone: caution only stops acceleration, and the speed cap needs a second source.
 
@@ -92,10 +93,11 @@ class RadarPolicy:
     self.l2_decel = 0.0
 
   def step(self, t: float, v_ego: float, tracks: np.ndarray, lead_d: float, centre0: float | None, blinker: bool,
-           standing_confirm=None):
+           standing_confirm=None, sideways_unreliable=frozenset()):
     """tracks: rows [id, x, y_left, v_ground, lane_offset, coasting]; lead_d: the followed lead's distance (inf: none);
     centre0: our lane centre at 0 m (lane change detection), None when unknown; standing_confirm(distance) -> 0 none,
-    CONFIRM_PLAN or CONFIRM_LEAD (None: always CONFIRM_LEAD, for tests of the radar side alone). Returns caution."""
+    CONFIRM_PLAN or CONFIRM_LEAD (None: always CONFIRM_LEAD, for tests of the radar side alone); sideways_unreliable: ids the
+    cut-in test must not judge, their other uses stay. Returns caution."""
     reason = ""
     self.cut_in_id = self.promote_id = -1
     if blinker or (centre0 is not None and self.last_centre0 is not None and abs(centre0 - self.last_centre0) > LANE_JUMP):
@@ -144,7 +146,7 @@ class RadarPolicy:
     # 2) a vehicle moving into our lane, nearer than the lead
     for oid, h in self.hist.items():
       passed = False
-      if len(h) >= L2_WINDOW and not frozen:
+      if len(h) >= L2_WINDOW and not frozen and oid not in sideways_unreliable:
         (t0, _x0, o0, _), (t1, x1, o1, v1) = h[-L2_WINDOW], h[-1]
         if np.isfinite(o0) and np.isfinite(o1) and 3 < x1 < min(CUT_X, lead_d - 2) and IN_LANE < abs(o1) < CUT_OFF and v_ego > 3:
           vlat = (abs(o0) - abs(o1)) / (t1 - t0)
@@ -288,13 +290,12 @@ class Provider:
     self.filter_failed = False
 
   def _shadow_filter(self, t_radar: float, points, t: float, v_ego: float, tracks: np.ndarray, *args) -> None:
-    """The caution tests again without the inconsistent tracks, for the log only. It must never take plannerd down."""
+    """The caution tests again, not trusting the inconsistent tracks' sideways motion, for the log only. It must never take plannerd down."""
     if self.filter_failed:
       return
     try:
       self.inconsistent = self.filter.update(t_radar, points)
-      kept = tracks[[int(r[0]) not in self.inconsistent for r in tracks]] if len(tracks) else tracks
-      self.filtered_caution = self.filtered_policy.step(t, v_ego, kept, *args)
+      self.filtered_caution = self.filtered_policy.step(t, v_ego, tracks, *args, sideways_unreliable=self.inconsistent)
     except Exception:
       cloudlog.exception("radar anticipation: consistency check failed, off until it is switched on again")
       self.inconsistent, self.filtered_caution, self.filter_failed = set(), False, True

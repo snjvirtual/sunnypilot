@@ -37,7 +37,7 @@ openpilot longitudinal) and the gas is not pressed. Logged in `longitudinalPlanS
 Noted here because nothing acts on them yet, in any mode:
 - `anticipation/track_filter.py` compares each track's reported sideways speed with how its position really changes over
   0.5 s. More than 1.0 m/s apart counts as inconsistent. With Radar Anticipation on, the caution tests run a second time
-  without those tracks: `inconsistentTracks`, `filteredCaution` and `filteredCautionReason` in
+  with the cut-in test skipping those tracks (they still count as standing or braking vehicles): `inconsistentTracks`, `filteredCaution` and `filteredCautionReason` in
   `longitudinalPlanSP.anticipation.radar`. If the check fails it switches itself off and the planner carries on.
 - `radarTracks` points carry the radar's own `trackQuality`, `age`, `coastAge` and `motionState` (4 = oncoming).
 - First measurement (134 logs, 1.82 h moving, 1.02 M points, 2026-12-23):
@@ -47,7 +47,9 @@ Noted here because nothing acts on them yet, in any mode:
   - `motionState` 4 (oncoming): 87 % of those points really came towards us, 9 % stood still; 99 % of the points coming towards us
     had it. Use it together with the speed.
   - 1.0 m/s rejects 6.9 % of the judged points; there is no gap in the distribution that would mark a natural limit.
-  - Caution starts went from 49 to 42 without the inconsistent tracks. Whether the 7 were false is not known yet.
+  - Dropping the inconsistent tracks altogether took caution starts from 49 to 42. On video the 7 lost ones were: a bus standing in
+    our lane (4 s of caution), stopped traffic, a braking car in the next lane, one likely false (parked cars) and three unclear.
+    So the check no longer drops tracks; it only makes the cut-in test skip them.
 - The limits are still starting values. Measure them on recorded drives (raw CAN is enough, old drives work):
   `PYTHONPATH=.:opendbc_repo:msgq_repo python tools/c3xl_radar_quality.py <folder with rlogs> --json out.json`
 

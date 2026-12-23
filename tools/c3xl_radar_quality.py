@@ -11,7 +11,7 @@ raw CAN in the log, so drives recorded before the fields existed, or with the tr
   * the sideways mismatch in m/s, to set track_filter.MAX_MISMATCH from;
   * the same mismatch by distance, by MOTION_STATE and by sideways speed: a limit that drops far or crossing objects more often than
     others would hide real traffic;
-  * how often radar anticipation's caution would start as it is, and without the inconsistent tracks, and when: every event with its
+  * how often radar anticipation's caution would start as it is, and with the cut-in test skipping the inconsistent tracks, and when: every event with its
     log and the seconds into its video, so it can be watched.
 """
 import argparse
