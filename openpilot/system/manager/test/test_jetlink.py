@@ -43,3 +43,15 @@ def test_link_is_off_by_default():
       assert jetlink_adapter.link_on()
     finally:
       os.environ.pop('PARAMS_ROOT')
+
+
+def test_action_function_takes_modeld_v2_blendful_argument(monkeypatch):
+  # modeld_v2 passes a sixth argument (blendful); stock's get_action_from_model takes five. The joined model raised
+  # TypeError on its first frame and modeld restarted in a loop.
+  from jetlink.openpilot.stock import Stock
+  seen = []
+  monkeypatch.setattr(Stock, 'action_function', lambda self: lambda *a: seen.append(a) or 'action')
+  fn = jetlink_adapter.adapter().action_function()
+  assert fn({}, 'prev', 0.1, 0.2, 3.0, lambda c: 0.5) == 'action'
+  assert fn({}, 'prev', 0.1, 0.2, 3.0) == 'action'
+  assert all(len(a) == 5 for a in seen)

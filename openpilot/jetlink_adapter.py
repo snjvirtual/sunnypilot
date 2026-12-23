@@ -17,6 +17,17 @@ def _adapter_class():
   class Adapter(Stock):
     """Stock openpilot's paths; this fork's carControl/selfdriveState are the stock ones."""
 
+    def action_function(self):
+      """Stock's get_action_from_model, called the way sunnypilot's modeld_v2 calls its own: with a trailing blendful
+      callback. The large model on the computer runs stock's action maths, which has no place for it, so it is dropped
+      (Blendful acts on the on-device models only). Without this modeld_v2 raised TypeError right after a join."""
+      stock_action = super().action_function()
+
+      def get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, blendful=None):
+        return stock_action(model_output, prev_action, lat_action_t, long_action_t, v_ego)
+
+      return get_action_from_model
+
   return Adapter
 
 
