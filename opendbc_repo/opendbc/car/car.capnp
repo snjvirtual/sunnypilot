@@ -324,6 +324,12 @@ struct RadarData @0x888ad6581cf0aacb {
       yvRel @5 :Float32; # m/s
       measured @6 :Bool;  # measurement VS estimate flag
     }
+
+    # snjvirtual/sp: the radar's own track quality (Hyundai/Kia CAN FD tracks, radar_tracks_canfd.py); 0 from other radars
+    trackQuality @7 :UInt8;  # 0-127, the radar's scale
+    age @8 :UInt8;           # the radar's counter, 0-255
+    coastAge @9 :UInt8;      # 0-15
+    motionState @10 :UInt8;  # 0 unknown, 1 stationary, 2 moving, 3 stopped, 4 oncoming
   }
 
   enum ErrorDEPRECATED {

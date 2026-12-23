@@ -50,7 +50,8 @@ RADAR_TRACK_LAYOUTS: dict[str, RadarTrackLayout] = {
   CAR.KIA_EV6: LAYOUT_210,
   CAR.GENESIS_GV60_EV_1ST_GEN: LAYOUT_210,
 }
-SIGNALS = ("STATE_ALT", "LONG_DIST", "LAT_DIST", "REL_SPEED", "REL_LAT_SPEED", "REL_ACCEL", "OBJECT_ID")
+SIGNALS = ("STATE_ALT", "LONG_DIST", "LAT_DIST", "REL_SPEED", "REL_LAT_SPEED", "REL_ACCEL", "OBJECT_ID",
+           "TRACK_QUALITY", "AGE", "COAST_AGE", "MOTION_STATE")
 
 
 def radar_lat_sign(car_fw) -> float | None:
@@ -133,6 +134,11 @@ class CanFdRadarTracks:
         pt.deprecated.measured = state == MEASURED
         pt.deprecated.yvRel = self.lat_sign * msg[f"{slot}_REL_LAT_SPEED"]
         pt.deprecated.aRel = msg[f"{slot}_REL_ACCEL"]
+        # logged for tuning; nothing filters on them yet
+        pt.trackQuality = int(msg[f"{slot}_TRACK_QUALITY"])
+        pt.age = int(msg[f"{slot}_AGE"])
+        pt.coastAge = int(msg[f"{slot}_COAST_AGE"])
+        pt.motionState = int(msg[f"{slot}_MOTION_STATE"])
         points.append(pt)
     self.updated.clear()
     ret.points = points
