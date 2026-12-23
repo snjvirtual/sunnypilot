@@ -40,7 +40,15 @@ Noted here because nothing acts on them yet, in any mode:
   without those tracks: `inconsistentTracks`, `filteredCaution` and `filteredCautionReason` in
   `longitudinalPlanSP.anticipation.radar`. If the check fails it switches itself off and the planner carries on.
 - `radarTracks` points carry the radar's own `trackQuality`, `age`, `coastAge` and `motionState` (4 = oncoming).
-- The limits are starting values. Measure them on recorded drives (raw CAN is enough, old drives work):
+- First measurement (134 logs, 1.82 h moving, 1.02 M points, 2026-12-23):
+  - `trackQuality` doesn't tell inconsistent tracks from consistent ones (median 69 for both), so it is no use as this filter.
+    It is only lower on coasted points (61), which the state already marks.
+  - Inconsistent tracks are younger (median `age` 45 against 188), but the groups overlap too much for an age limit alone.
+  - `motionState` 4 (oncoming): 87 % of those points really came towards us, 9 % stood still; 99 % of the points coming towards us
+    had it. Use it together with the speed.
+  - 1.0 m/s rejects 6.9 % of the judged points; there is no gap in the distribution that would mark a natural limit.
+  - Caution starts went from 49 to 42 without the inconsistent tracks. Whether the 7 were false is not known yet.
+- The limits are still starting values. Measure them on recorded drives (raw CAN is enough, old drives work):
   `PYTHONPATH=.:opendbc_repo:msgq_repo python tools/c3xl_radar_quality.py <folder with rlogs> --json out.json`
 
 ## Checked on the owner's drives (PC, no car)

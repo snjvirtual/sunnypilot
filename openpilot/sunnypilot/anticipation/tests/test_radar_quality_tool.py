@@ -55,6 +55,34 @@ def test_report_separates_the_groups():
   assert abs(rep["hours_moving"] * 3600 - 5) < 2  # rounded to 3 decimals of an hour
 
 
+def test_mismatch_breakdown():
+  an = tool.Analysis()
+  an.segment(events())
+  rep = an.report()
+  assert rep["mismatch_by_motion_state"]["oncoming"]["rejected"] == 0 and rep["mismatch_by_motion_state"]["moving"]["rejected"] == 1
+  assert rep["mismatch_by_sideways_speed"]["2.0+ m/s"]["rejected"] == 1
+  assert set(rep["mismatch_by_distance"]) == {"20-50 m"}
+
+
+def test_caution_events_carry_their_place(monkeypatch):
+  def step(policy, t, v_ego, tracks, *a, **k):  # caution from 2 s to 3 s after the start, by the oncoming track
+    policy.cut_in_id, policy.reason = int(tracks[0][0]) if len(tracks) else -1, "test"
+    return 3.0 <= t < 4.0
+  monkeypatch.setattr("openpilot.sunnypilot.anticipation.providers.radar.RadarPolicy.step", step)
+  an = tool.Analysis()
+  an.segment(events(), "r--1")
+  e, = an.report()["caution_events"]
+  assert e["log"] == "r--1" and e["seen"] == "both" and e["filtered_starts_later_s"] == 0
+  assert abs(e["start"] - 2.0) < 0.1 and abs(e["end"] - 2.95) < 0.1 and e["distance"] == 40.0 and e["left"] == -3.5
+
+
+def test_events_of_the_two_runs_are_matched():
+  ev = lambda a, b: {"start": a, "end": b}  # noqa: E731
+  out = tool.compare_events([ev(1, 3), ev(10, 12)], [ev(2, 3), ev(20, 22)])
+  assert [e["seen"] for e in out] == ["both", "only without the filter", "only with the filter"]
+  assert out[0]["filtered_starts_later_s"] == 1
+
+
 def test_a_log_without_car_params_uses_the_previous_one():
   an = tool.Analysis()
   an.segment(events())
