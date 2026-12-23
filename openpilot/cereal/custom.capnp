@@ -347,6 +347,11 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       goLeadGap @16 :Float32;       # m, the standing/departing lead's gap, 0 none
       goLeadSpeed @17 :Float32;     # m/s, its speed
       gapOffset @18 :Float32;       # m added to the planner's lead obstacles: < 0 standstill gap, > 0 pull-away
+      # the consistency check (track_filter.py), logged only in every mode: what caution would be without the tracks whose
+      # sideways speed doesn't match how their position changes
+      inconsistentTracks @19 :UInt16;
+      filteredCaution @20 :Bool;
+      filteredCautionReason @21 :Text;
     }
   }
 }

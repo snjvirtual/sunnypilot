@@ -33,6 +33,16 @@ openpilot longitudinal) and the gas is not pressed. Logged in `longitudinalPlanS
 - `openpilot/selfdrive/controls/radard.py`: the two lead guards; yRel from the radar track when it has one.
 - `openpilot/sunnypilot/anticipation/planner.py`: the safety exception's lead as leadTwo for the MPC when it is nearer.
 
+## Consistency check and quality fields (log only)
+Noted here because nothing acts on them yet, in any mode:
+- `anticipation/track_filter.py` compares each track's reported sideways speed with how its position really changes over
+  0.5 s. More than 1.0 m/s apart counts as inconsistent. With Radar Anticipation on, the caution tests run a second time
+  without those tracks: `inconsistentTracks`, `filteredCaution` and `filteredCautionReason` in
+  `longitudinalPlanSP.anticipation.radar`. If the check fails it switches itself off and the planner carries on.
+- `radarTracks` points carry the radar's own `trackQuality`, `age`, `coastAge` and `motionState` (4 = oncoming).
+- The limits are starting values. Measure them on recorded drives (raw CAN is enough, old drives work):
+  `PYTHONPATH=.:opendbc_repo:msgq_repo python tools/c3xl_radar_quality.py <folder with rlogs> --json out.json`
+
 ## Checked on the owner's drives (PC, no car)
 - The ported reader against the offline reader of the radar research: 12,682 radar cycles, 66,942 points on 11 drives,
   no difference.

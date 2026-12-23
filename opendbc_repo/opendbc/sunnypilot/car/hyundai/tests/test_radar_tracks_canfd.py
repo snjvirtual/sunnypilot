@@ -67,6 +67,15 @@ def test_track_id_follows_object_id():
   assert ids[0] == ids[1] != ids[2]
 
 
+def test_quality_fields_are_passed_on():
+  RI, CP = setup()
+  packer = CANPacker(rt.DBC_NAME)
+  target = dict(car_target(30.0, 0.0, -20.0), TRACK_QUALITY=101, AGE=200, COAST_AGE=3, MOTION_STATE=4)
+  out = RI.update([(0, cycle_frames(packer, RI.canfd_tracks.bus, 0, {(0x215, 2): target}))])
+  p, = out.points
+  assert (p.trackQuality, p.age, p.coastAge, p.motionState) == (101, 200, 3, 4)
+
+
 def test_empty_and_sentinel_slots_dropped():
   RI, CP = setup()
   packer = CANPacker(rt.DBC_NAME)
@@ -143,7 +152,7 @@ def test_only_the_used_signals_are_decoded_and_counters_are_ignored():
   parser = ri.canfd_tracks.parser
   names = {s.name for st in parser.message_states.values() for s in st.signals}
   assert "1_LONG_DIST" in names and "2_OBJECT_ID" in names and "1_REL_ACCEL" in names
-  assert "1_RCS" not in names and "2_TRACK_QUALITY" not in names
+  assert "2_TRACK_QUALITY" in names and "1_RCS" not in names and "1_RANGE_MODE" not in names
   assert all(st.ignore_counter for st in parser.message_states.values())
 
 
