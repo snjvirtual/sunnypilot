@@ -43,7 +43,7 @@ agnos_same() {
   [ -n "$a" ] && [ "$a" = "$b" ] && grep -q "\"20.2-c3xl\"\|20.2-c3xl" "$NEW/launch_env.sh"
 }
 
-onroad() { [ "$(cat /data/params/d/IsOnroad 2>/dev/null)" = "1" ]; }
+onroad() { [ "$(cat /data/params/d/IsOffroad 2>/dev/null)" = "0" ]; }
 
 restart_openpilot() {
   if systemctl cat comma >/dev/null 2>&1; then sudo systemctl restart comma; else sudo reboot; fi
@@ -141,6 +141,7 @@ install() {
     say "== installing newer python packages into $C3XL/pydeps (used only by the new branch)"
     (cd "$NEW" && PYTHONPATH="$NEW" "$PY" -m openpilot.sunnypilot.c3xl.pydeps install) || fail "package install failed"
   fi
+  onroad && fail "device is onroad now; nothing was switched"
   cat > "$C3XL/revert_to_backup.sh" <<EOF
 #!/bin/bash
 # written by c3xl_trial.sh install: puts the previous openpilot install back and reboots
@@ -173,6 +174,9 @@ EOF
 case "${1:-probe}" in
   probe) probe ;;
   install) install ;;
-  revert) [ -x "$C3XL/revert_to_backup.sh" ] && exec "$C3XL/revert_to_backup.sh" || fail "no revert script (nothing installed by this tool)" ;;
+  revert)
+    [ -x "$C3XL/revert_to_backup.sh" ] || fail "no revert script (nothing installed by this tool)"
+    onroad && fail "device is onroad: run this after the drive (when openpilot is broken and you are parked: bash $C3XL/revert_to_backup.sh)"
+    exec "$C3XL/revert_to_backup.sh" ;;
   *) echo "usage: $0 probe | install | revert"; exit 2 ;;
 esac
