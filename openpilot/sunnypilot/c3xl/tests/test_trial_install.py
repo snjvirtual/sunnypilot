@@ -227,6 +227,18 @@ def test_nothing_is_installed_during_a_drive(device, command):
   assert device.calls() == [] and device.installed() == "previous"
 
 
+def test_going_back_by_hand_waits_for_the_end_of_the_drive(device):
+  device.run(device.script("tools/c3xl_trial.sh"), "install-agnos")
+  (device.tmp / "calls").unlink()
+  param(device, "IsOffroad").write_text("0")
+  r = device.run(device.script("tools/c3xl_trial.sh"), "revert")
+  assert r.returncode == 1 and "device is onroad" in r.stdout
+  assert device.calls() == [] and device.installed() == "new"
+  # the way back for a broken openpilot, whatever the setting says
+  assert device.run(f'exec "{device.data}/c3xl/revert_to_backup.sh"').returncode == 0
+  assert device.calls() == ["abctl --set_active 0", "reboot"] and device.installed() == "previous"
+
+
 def test_a_failed_folder_switch_keeps_the_previous_install(device):
   device.program("mv", f'[ "$1" = "{device.data}/openpilot.new" ] && exit 1; exec /bin/mv "$@"')
   assert device.run(device.script("tools/c3xl_trial.sh"), "install-agnos").returncode == 1

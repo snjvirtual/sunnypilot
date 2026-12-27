@@ -224,6 +224,9 @@ case "${1:-probe}" in
   probe) probe ;;
   install) install ;;
   install-agnos) install agnos ;;
-  revert) [ -x "$C3XL/revert_to_backup.sh" ] && exec "$C3XL/revert_to_backup.sh" || fail "no revert script (nothing installed by this tool)" ;;
+  revert)
+    [ -x "$C3XL/revert_to_backup.sh" ] || fail "no revert script (nothing installed by this tool)"
+    onroad && fail "device is onroad: run this after the drive (when openpilot is broken and you are parked: bash $C3XL/revert_to_backup.sh)"
+    exec "$C3XL/revert_to_backup.sh" ;;
   *) echo "usage: $0 probe | install | install-agnos | revert"; exit 2 ;;
 esac
