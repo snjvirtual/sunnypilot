@@ -3,6 +3,7 @@ temporary directory, and stand-ins for abctl, sudo, reboot, tmux and git that wr
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -52,7 +53,9 @@ class Device:
     (root / "openpilot/common/hardware/comma/agnos.py").write_text(FAKE_AGNOS)
     (root / "openpilot/sunnypilot/c3xl").mkdir(parents=True)
     (root / "openpilot/sunnypilot/c3xl/pydeps.py").write_text("print('0 runtime package(s) differ')")
-    (root / "launch_env.sh").write_text(f'export AGNOS_VERSION="{version}"\n')
+    env = (BASEDIR / "launch_env.sh").read_text()  # the real one: the script has to read the version out of it
+    assert env.count(f'"{NEW}"') == 1
+    (root / "launch_env.sh").write_text(env.replace(f'"{NEW}"', f'"{version}"'))
 
   def script(self, src: str) -> str:
     text = (BASEDIR / src).read_text()
@@ -78,18 +81,19 @@ def device(tmp_path):
   return Device(tmp_path)
 
 
-def boot(device, version):
-  """launch_chffrplus.sh's c3xl_trial on a boot into `version`."""
+def boot(device, version, timer=False):
+  """launch_chffrplus.sh's c3xl_trial on a boot into `version`; with `timer`, also what it does 10 minutes later."""
   (device.tmp / "VERSION").write_text(version)
   text = device.script("launch_chffrplus.sh")
   body = text[text.index("function c3xl_trial {"):text.index("function agnos_init {")]
-  body = body.replace("( sleep 600", "( exit 0")
-  return device.run(f'AGNOS_VERSION={NEW}\n{body}\nc3xl_trial\n')
+  if not timer:
+    body = body.replace("( sleep 600", "( exit 0")
+  return device.run(f'AGNOS_VERSION={NEW}\n{body}\nc3xl_trial\nwait\n')
 
 
 def test_install_refuses_a_branch_with_another_agnos(device):
   r = device.run(device.script("tools/c3xl_trial.sh"), "install")
-  assert r.returncode == 1 and "use install-agnos" in r.stdout
+  assert r.returncode == 1 and f"needs AGNOS {NEW}, this device runs {OLD}: use install-agnos" in r.stdout
   assert device.calls() == [] and device.installed() == "previous"
 
 
@@ -138,4 +142,107 @@ def test_revert_by_hand_after_success(device):
   boot(device, NEW)
   assert device.calls() == []
   assert device.run(device.script("tools/c3xl_trial.sh"), "revert").returncode == 0
+  assert device.calls() == ["abctl --set_active 0", "reboot"] and device.installed() == "previous"
+
+
+def test_install_works_when_the_agnos_is_the_same(device):
+  (device.tmp / "VERSION").write_text(NEW)
+  (device.data / "openpilot" / MANIFEST).write_text(NEW)
+  r = device.run(device.script("tools/c3xl_trial.sh"), "install")
+  assert r.returncode == 0, r.stdout + r.stderr
+  assert device.calls() == ["reboot"] and device.installed() == "new"
+
+
+def test_install_agnos_never_overwrites_the_way_back(device):
+  # already on the new AGNOS: the other slot holds the old one
+  (device.tmp / "VERSION").write_text(NEW)
+  r = device.run(device.script("tools/c3xl_trial.sh"), "install-agnos")
+  assert r.returncode == 1 and "already running" in r.stdout
+  assert device.calls() == [] and device.installed() == "previous"
+
+
+def test_a_branch_without_an_agnos_version_is_refused(device):
+  (device.tmp / "branch/launch_env.sh").write_text("exit 1\n")
+  for command in ("install", "install-agnos"):
+    r = device.run(device.script("tools/c3xl_trial.sh"), command)
+    assert r.returncode == 1 and "could not read which AGNOS" in r.stdout
+  assert device.calls() == [] and device.installed() == "previous"
+
+
+def test_the_terminal_going_away_does_not_stop_the_switch(device):
+  """Tailscale stops with openpilot, so the SSH session of the install can end right there."""
+  import pty
+  (device.tmp / "script.sh").write_text(device.script("tools/c3xl_trial.sh"))
+  device.program("tmux", 'touch "$FAKE/openpilot_stopped"; while [ ! -e "$FAKE/terminal_gone" ]; do /bin/sleep 0.05; done')
+  (device.data / "openpilot/openpilot/common/hardware/comma/agnos.py").write_text(FAKE_AGNOS)
+  (device.tmp / "branch/openpilot/common/hardware/comma/agnos.py").write_text(FAKE_AGNOS.replace("  sys.exit(0", "  print('swapped')\n  sys.exit(0"))
+  terminal, session = pty.openpty()
+  p = subprocess.Popen(["bash", str(device.tmp / "script.sh"), "install-agnos"], stdin=session, stdout=session, stderr=session, start_new_session=True,
+                       env={**os.environ, "PATH": f"{device.tmp}/bin:{os.environ['PATH']}", "FAKE": str(device.tmp)})
+  os.close(session)
+  deadline = time.monotonic() + 20
+  while not (device.tmp / "openpilot_stopped").exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+  os.close(terminal)
+  (device.tmp / "terminal_gone").touch()
+  p.wait(timeout=20)
+  assert device.calls() == ["flash 1", "swap --verify", "reboot"] and device.installed() == "new"
+
+
+def test_an_update_of_the_new_install_does_not_replace_the_previous_one_after_going_back(device):
+  # both installs' updaters share /data/safe_staging, and the previous one ran its updater before
+  (device.data / "openpilot/.git").mkdir()
+  (device.data / "openpilot/.overlay_init").touch()
+  device.run(device.script("tools/c3xl_trial.sh"), "install-agnos")
+  update = device.data / "safe_staging/finalized"
+  update.mkdir(parents=True)
+  (update / ".overlay_consistent").touch()
+  (update / "which").write_text("update of the new install")
+  assert device.run(device.script("tools/c3xl_trial.sh"), "revert").returncode == 0
+  text = device.script("launch_chffrplus.sh")
+  body = text[text.index('  if [ -f "${DIR}/.overlay_init" ]; then'):text.index("  # handle pythonpath")]
+  device.run(f'DIR="{device.data}/openpilot"; STAGING_ROOT="{device.data}/safe_staging"\n{body}')
+  assert device.installed() == "previous"
+
+
+def param(device, name):
+  """The file of a setting that exists: reading a removed one gives nothing, without an error."""
+  assert f'{{"{name}", ' in (BASEDIR / "openpilot/common/params_keys.h").read_text()
+  return device.data / "params/d" / name
+
+
+def test_the_scripts_only_read_settings_that_exist(device):
+  for src in ("tools/c3xl_trial.sh", "launch_chffrplus.sh"):
+    names = set(re.findall(r"/data/params/d/(\w+)", (BASEDIR / src).read_text()))
+    assert "IsOffroad" in names
+    for name in names:
+      param(device, name)
+
+
+@pytest.mark.parametrize("command", ("install", "install-agnos"))
+def test_nothing_is_installed_during_a_drive(device, command):
+  param(device, "IsOffroad").write_text("0")
+  r = device.run(device.script("tools/c3xl_trial.sh"), command)
+  assert r.returncode == 1 and "device is onroad" in r.stdout
+  assert device.calls() == [] and device.installed() == "previous"
+
+
+def test_a_failed_folder_switch_keeps_the_previous_install(device):
+  device.program("mv", f'[ "$1" = "{device.data}/openpilot.new" ] && exit 1; exec /bin/mv "$@"')
+  assert device.run(device.script("tools/c3xl_trial.sh"), "install-agnos").returncode == 1
+  assert device.calls() == ["flash 1", "reboot"] and device.installed() == "previous"
+  assert not (device.data / "c3xl/trial").exists() and not (device.data / "openpilot.backup").exists()
+
+
+@pytest.mark.parametrize("driving", (True, False))
+def test_ten_minutes_without_success_goes_back_but_not_during_a_drive(device, driving):
+  device.run(device.script("tools/c3xl_trial.sh"), "install-agnos")
+  (device.tmp / "calls").unlink()
+  offroad = param(device, "IsOffroad")
+  offroad.write_text("0")  # left over from the last drive: this boot's manager never started
+  # the stand-in for sleep: a drive that started in the first 10 minutes ends after two waits of 10 s
+  drive = f'n="$(wc -l < "$FAKE/sleeps")"; [ "$n" = 1 ] && echo -n 0 > "{offroad}"; [ "$n" = 3 ] && echo -n 1 > "{offroad}"; true' if driving else "true"
+  device.program("sleep", f'echo "sleep $1" >> "$FAKE/sleeps"; {drive}')
+  boot(device, NEW, timer=True)
+  assert (device.tmp / "sleeps").read_text().splitlines() == ["sleep 600"] + ["sleep 10"] * (2 if driving else 0)
   assert device.calls() == ["abctl --set_active 0", "reboot"] and device.installed() == "previous"

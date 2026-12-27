@@ -456,6 +456,15 @@ def test_provision_blank_board_jumps_into_the_bootstub_without_a_power_cycle(pro
   assert not prov.cold_boot_required()
 
 
+@pytest.mark.parametrize("answers_after", (10.3, 16.0, 29.0))
+def test_provision_a_slow_but_healthy_panda_keeps_its_bootstub(prov, answers_after):
+  # flashing is allowed on this device, so the step after the wait would write a bootstub
+  hw = _HW()
+  slow = types.SimpleNamespace(found=lambda timeout: ["spi"] if timeout >= answers_after else [], spi_list=list)
+  assert prov.find_panda(hw, slow, _DFU(hw.calls), "", _Log(), True, lambda: None) == ["spi"]
+  assert hw.calls == ["reset"]
+
+
 def test_provision_asks_for_a_power_cycle_only_when_the_jump_fails(prov, tmp_path):
   (tmp_path / "stub.bin").write_bytes(b"x")
   hw, forever = _HW(), []

@@ -23,7 +23,7 @@ function c3xl_identity {
 
 function c3xl_trial {
   # snjvirtual C3XL: a trial install (tools/c3xl_trial.sh) goes back to the previous install by itself when it doesn't
-  # come up: on the 4th boot without success, or 10 minutes into a boot without success (openpilot/sunnypilot/c3xl/
+  # come up: on the 4th boot without success, or 10 minutes into a boot without success, but never during a drive (openpilot/sunnypilot/c3xl/
   # trial.py writes the success mark). The revert script lives outside /data/openpilot, so it works whatever is broken here.
   local T=/data/c3xl/trial
   [ -f "$T/active" ] && [ -x /data/c3xl/revert_to_backup.sh ] || return 0
@@ -41,7 +41,10 @@ function c3xl_trial {
     echo "C3XL trial: no success in 3 boots, going back to the previous install" | tee -a /data/c3xl/trial.log
     /data/c3xl/revert_to_backup.sh && sleep infinity  # until the reboot: nothing below may run with the folders swapped
   fi
+  rm -f /data/params/d/IsOffroad  # the manager writes it when it starts: a "0" of the last drive must not stop the way back below
   ( sleep 600
+    # never reboot during a drive: wait until the car is off
+    while [ -f "$T/active" ] && [ "$(cat /data/params/d/IsOffroad 2>/dev/null)" = "0" ]; do sleep 10; done
     if [ -f "$T/active" ]; then
       echo "C3XL trial: no success 10 min into boot $boots, going back to the previous install" >> /data/c3xl/trial.log
       /data/c3xl/revert_to_backup.sh

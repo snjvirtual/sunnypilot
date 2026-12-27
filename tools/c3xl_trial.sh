@@ -8,7 +8,7 @@
 #
 # install never flashes AGNOS (it refuses unless the branch's AGNOS manifest is the one already installed). install-agnos writes only
 # the slot that isn't running, checks it, and switches to it last; the running slot stays as it is, and every way back (by hand, 3 boots
-# or 10 minutes without success, the new AGNOS not booting at all) makes it the active one again. Keep the car parked with the device on steady power while it writes.
+# or 10 minutes without success (never during a drive), the new AGNOS not booting at all) makes it the active one again. Keep the car parked with the device on steady power while it writes.
 # Neither flashes the panda (the branch's pandad only does that after /data/c3xl/allow_panda_flash is created by hand).
 set -uo pipefail
 
@@ -36,7 +36,8 @@ fetch_new() {
                          teleoprtc:teleoprtc_repo/teleoprtc tinygrad:tinygrad_repo/tinygrad; do ln -sfn "${l#*:}" "${l%%:*}"; done)
 }
 
-branch_agnos() { (unset AGNOS_VERSION C3XL; . "$NEW/launch_env.sh" > /dev/null 2>&1; echo -n "$AGNOS_VERSION"); }
+# launch_env.sh reads variables that may not be set, which "set -u" above would end it for
+branch_agnos() { (set +u; unset AGNOS_VERSION C3XL; . "$NEW/launch_env.sh" > /dev/null 2>&1; echo -n "$AGNOS_VERSION"); }
 
 agnos_same() {
   local a b
@@ -62,7 +63,7 @@ EOF
 )
 }
 
-onroad() { [ "$(cat /data/params/d/IsOnroad 2>/dev/null)" = "1" ]; }
+onroad() { [ "$(cat /data/params/d/IsOffroad 2>/dev/null)" = "0" ]; }
 
 restart_openpilot() {
   if systemctl cat comma >/dev/null 2>&1; then sudo systemctl restart comma; else sudo reboot; fi
@@ -156,6 +157,7 @@ install() {
   onroad && fail "device is onroad"
   [ -e "$BACKUP" ] && fail "$BACKUP already exists (a previous trial?): revert or remove it by hand first"
   fetch_new || fail "could not download the branch"
+  [ -n "$(branch_agnos)" ] || fail "could not read which AGNOS the branch needs"
   if [ -n "$with_agnos" ]; then
     [ "$(branch_agnos)" != "$(cat /VERSION)" ] || fail "AGNOS $(cat /VERSION) is already running: use install"
     old_slot="$(slot_number)"
@@ -180,6 +182,8 @@ if [ ! -d "$BACKUP" ]; then echo "no backup at $BACKUP"; exit 1; fi
 echo "\$(date -Is) revert" >> $C3XL/trial.log
 rm -rf /data/openpilot.failed
 mv "$CUR" /data/openpilot.failed && mv "$BACKUP" "$CUR"
+# an update the new install downloaded must not be installed over this one at the next boot: without this mark it is dropped
+rm -f "$CUR/.overlay_init"
 [ -z "$old_slot" ] || sudo abctl --set_active $old_slot
 rm -rf $C3XL/trial
 sync
@@ -197,9 +201,15 @@ EOF
   [ -n "$with_agnos" ] && touch "$C3XL/trial/agnos"  # launch_chffrplus.sh: back on the old AGNOS means the new one didn't boot
   touch "$C3XL/trial/active"
   rm -f "$C3XL/allow_panda_flash"  # the panda keeps its firmware
-  say "== switching: $CUR -> $BACKUP, $NEW -> $CUR, then reboot"
+  say "== switching: $CUR -> $BACKUP, $NEW -> $CUR, then reboot (the rest is logged in $C3XL/trial.log)"
+  # the terminal may go away with Tailscale: a program that can't write its last line there would count as failed
+  exec < /dev/null >> "$C3XL/trial.log" 2>&1
   tmux kill-server 2>/dev/null; sleep 3
-  mv "$CUR" "$BACKUP" && mv "$NEW" "$CUR" || { [ -d "$BACKUP" ] && [ ! -d "$CUR" ] && mv "$BACKUP" "$CUR"; fail "switch failed, nothing changed"; }
+  if ! { mv "$CUR" "$BACKUP" && mv "$NEW" "$CUR"; }; then
+    [ -d "$BACKUP" ] && [ ! -d "$CUR" ] && mv "$BACKUP" "$CUR"
+    rm -rf "$C3XL/trial"  # no trial is running
+    say "STOP: the folders could not be switched; the previous install stays, rebooting"; sync; sudo reboot; exit 1
+  fi
   if [ -n "$with_agnos" ] && ! (cd "$CUR" && "$PY" openpilot/common/hardware/comma/agnos.py --verify openpilot/system/hardware/comma/agnos.json); then
     mv "$CUR" "$NEW" && mv "$BACKUP" "$CUR"; rm -rf "$C3XL/trial"
     sudo abctl --set_active "$old_slot"

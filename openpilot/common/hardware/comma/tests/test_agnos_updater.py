@@ -14,8 +14,9 @@ class TestAgnosUpdater(OpenpilotTestCase):
       m = json.load(f)
 
     for img in m:
-      r = requests.head(img['url'], timeout=10)
+      # snjvirtual C3XL: Mr-One's server labels some of its files application/octet-stream, so look at the file itself
+      r = requests.get(img['url'], headers={"Range": "bytes=0-5"}, timeout=10, stream=True)
       r.raise_for_status()
-      assert r.headers['Content-Type'] == "application/x-xz"
+      assert r.raw.read(6) == b"\xfd7zXZ\x00", img['name']
       if not img['sparse']:
         assert img['hash'] == img['hash_raw']

@@ -1,13 +1,14 @@
 snjvirtual C3XL update (2026-12-27, claude/agnos-2063-port: AGNOS 20.6.3, faster start, sunnypilot fixes of December)
 ========================
 * Mr-One's AGNOS 20.6.3 (was 20.2-c3xl). Only the kernel (boot) and the system image change; the five firmware files (xbl, xbl_config, abl, aop, devcfg) are the same as before. The images come from Mr-One's server and are checked against their hashes before the switch
-* tools/c3xl_trial.sh install-agnos: tries a branch that needs a new AGNOS. It writes the new AGNOS to the slot that isn't running, checks it, keeps the old install and the old slot, and switches last. The device goes back to both by itself when the new AGNOS doesn't boot, after 3 boots without success, or 10 minutes into a boot without success. By hand: `tools/c3xl_trial.sh revert`
+* tools/c3xl_trial.sh install-agnos: tries a branch that needs a new AGNOS. It writes the new AGNOS to the slot that isn't running, checks it, keeps the old install and the old slot, and switches last. The device goes back to both by itself when the new AGNOS doesn't boot, after 3 boots without success, or 10 minutes into a boot without success (it waits for the end of a drive). By hand: `tools/c3xl_trial.sh revert`
 * Faster start:
   * The manager no longer loads comma's account code, sunnylink and the map downloader before it starts anything, and writes its start-up settings only when they changed
   * The UI loads on its own big core from the start
   * Background services start later so they don't compete with the UI, the panda and the driving stack: Tailscale 15 s, crash reports, statistics and the model manager 30 s, the file cleaner and the model warm-up 45 s, the updater 60 s
-  * The panda gets 6 s to answer before the first reset (a reset costs about 10 s). A blank panda no longer needs a power cycle in most cases, and a missing one no longer waits 60 s (Mr-One)
+  * The panda gets 6 s to answer before the first reset (a reset costs about 10 s). A blank panda no longer needs a power cycle in most cases, and a missing one no longer waits 60 s (Mr-One). After a reset it gets 30 s: only then does the recovery that rewrites its bootstub start
   * /data/c3xl/boot_times.log has the time of each start-up step for every boot, to compare AGNOS versions
+* Fixed: `tools/c3xl_trial.sh` checked for a drive with a setting that sunnypilot removed (IsOnroad), so it would have installed during one. It reads IsOffroad now
 * Fixed: Jetlink fallback. When the big model on the computer handed back to the small model, half of the time the small model still had its old history from before the big one took over
 * External GPU: the state buffers are swapped after every run instead of shared between input and output (comma), a big model no longer needs all its memory reserved up front, and both formats of compiled models load
 * Models: after a turn the turn desire is removed from the model's history, so it doesn't keep turning. Chronos and Chronos 1.1 (Dec 2) and all big models on sunnypilot's list load; sunnypilot has not published a big Chronos

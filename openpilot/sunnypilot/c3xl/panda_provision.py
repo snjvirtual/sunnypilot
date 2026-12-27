@@ -2,7 +2,7 @@
 snjvirtual C3XL: Mr-One's start-up flow for the C3XL's internal SPI panda (his pandad.py), used by pandad on a C3XL in
 place of upstream's reset/recover alternation.
 
-- reset the panda and wait 15 s for it (internal SPI panda first, so an external USB panda can't hide a missing internal one)
+- reset the panda and wait up to 30 s for it (internal SPI panda first, so an external USB panda can't hide a missing internal one)
 - no panda at all: the board may be blank (boards ship that way). Enter the STM32's ROM bootloader (built into the chip,
   can't be overwritten), write the bootstub and jump into it, then the app is flashed. Only if the jump fails is a full power
   cycle asked for. Writing a bootstub is a flash, so on a C3XL it only happens when the panda flash is allowed (panda_gate)
@@ -15,6 +15,9 @@ import time
 from pathlib import Path
 
 APP_BOOT_TIMEOUT = 15.0
+# After a reset. This board's panda answers after 10.3 s; what follows this wait rewrites the bootstub, so a healthy panda that is only
+# slow must not get there (Mr-One: 15 s)
+RESET_TIMEOUT = 30.0
 FIRST_ANSWER_TIMEOUT = 6.0  # the first attempt waits this long for a panda that is still starting before it resets it
 DFU_TIMEOUT = 5.0
 COLD_BOOT_REQUIRED_FN = Path(os.environ.get("PANDA_COLD_BOOT_FN", "/data/panda_cold_boot_required"))
@@ -133,7 +136,7 @@ def find_panda(HARDWARE, Panda, PandaDFU, fw_path: str, cloudlog, flash_allowed:
       return serials
   set_cold_boot_required(False)  # a stale prompt is cleared at every new attempt
   HARDWARE.reset_internal_panda()
-  serials = wait_for_panda(Panda, APP_BOOT_TIMEOUT)
+  serials = wait_for_panda(Panda, RESET_TIMEOUT)
   if serials:
     return serials
   cloudlog.info("Panda did not enumerate after reset, checking internal ROM bootloader")
