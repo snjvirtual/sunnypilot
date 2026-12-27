@@ -149,6 +149,8 @@ if [ ! -d "$BACKUP" ]; then echo "no backup at $BACKUP"; exit 1; fi
 echo "\$(date -Is) revert" >> $C3XL/trial.log
 rm -rf /data/openpilot.failed
 mv "$CUR" /data/openpilot.failed && mv "$BACKUP" "$CUR"
+# an update the new install downloaded must not be installed over this one at the next boot: without this mark it is dropped
+rm -f "$CUR/.overlay_init"
 rm -rf $C3XL/trial
 sync
 sudo reboot

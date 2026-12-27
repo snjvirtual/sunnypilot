@@ -1,5 +1,5 @@
-"""snjvirtual C3XL: the trial install (tools/c3xl_trial.sh) and its way back (launch_chffrplus.sh) never switch or reboot during a drive.
-Run with a pretend device: its folders in a temporary directory, and stand-ins for sudo, reboot, tmux, sleep and git."""
+"""snjvirtual C3XL: the trial install (tools/c3xl_trial.sh) and its way back (launch_chffrplus.sh) never switch or reboot during a drive,
+and going back stays back. Run with a pretend device: its folders in a temporary directory, and stand-ins for sudo, reboot, tmux, sleep and git."""
 import os
 import re
 import subprocess
@@ -112,6 +112,22 @@ def test_going_back_by_hand_waits_for_the_end_of_the_drive(device):
   # the way back for a broken openpilot, whatever the setting says
   assert device.run(f'exec "{device.data}/c3xl/revert_to_backup.sh"').returncode == 0
   assert device.installed() == "previous" and device.reboots() == 2
+
+
+def test_an_update_of_the_new_install_does_not_replace_the_previous_one_after_going_back(device):
+  # both installs' updaters share /data/safe_staging, and the previous one ran its updater before
+  (device.data / "openpilot/.git").mkdir()
+  (device.data / "openpilot/.overlay_init").touch()
+  device.trial("install")
+  update = device.data / "safe_staging/finalized"
+  update.mkdir(parents=True)
+  (update / ".overlay_consistent").touch()
+  (update / "which").write_text("update of the new install")
+  assert device.trial("revert").returncode == 0
+  text = device.script("launch_chffrplus.sh")
+  body = text[text.index('  if [ -f "${DIR}/.overlay_init" ]; then'):text.index("  # handle pythonpath")]
+  device.run(f'DIR="{device.data}/openpilot"; STAGING_ROOT="{device.data}/safe_staging"\n{body}')
+  assert device.installed() == "previous"
 
 
 @pytest.mark.parametrize("driving", (True, False))

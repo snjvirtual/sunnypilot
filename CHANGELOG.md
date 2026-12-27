@@ -2,6 +2,7 @@ snjvirtual C3XL update (2026-12-27, c3xl-dev-nav-radar: the trial install notice
 ========================
 * Fixed: `tools/c3xl_trial.sh` checked for a drive with a setting that sunnypilot removed (IsOnroad), so it could have installed and rebooted during one. It reads IsOffroad now, checks again after the download, and `revert` waits for the end of the drive too
 * The automatic way back 10 minutes into a boot without success waits for the end of a drive. With a broken openpilot, `bash /data/c3xl/revert_to_backup.sh` always goes back
+* Fixed: after going back, an update that the trial install had downloaded could replace the previous install at the next boot
 
 snjvirtual C3XL update (2026-12-15, c3xl-dev-nav-radar: radar anticipation on the nav-swipe line)
 ========================
