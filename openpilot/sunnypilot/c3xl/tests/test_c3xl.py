@@ -393,10 +393,10 @@ class _HW:
 @pytest.fixture
 def prov(tmp_path, monkeypatch):
   monkeypatch.setenv("PANDA_COLD_BOOT_FN", str(tmp_path / "cold"))
-  monkeypatch.setenv("PANDA_BOOTSTUB_FN", str(tmp_path / "stub"))
   import openpilot.sunnypilot.c3xl.panda_provision as pp
   pp = importlib.reload(pp)
   monkeypatch.setattr(pp, "wait_for_panda", lambda Panda, timeout: Panda.found(timeout))
+  monkeypatch.setattr(pp, "FIRST_ANSWER_TIMEOUT", 0.0)
   return pp
 
 
@@ -421,11 +421,55 @@ def test_provision_never_flashes_bootstub_without_permission(prov):
   assert not prov.cold_boot_required()
 
 
-def test_provision_waits_longer_after_bootstub(prov):
-  prov.set_bootstub_provisioned(True)
-  hw = _HW()
-  assert prov.find_panda(hw, _P([[], ["spi"]]), None, "", _Log(), True, lambda: None) == ["spi"]
-  assert hw.calls == ["reset"]
+class _DFU:
+  def __init__(self, calls):
+    self.calls = calls
+
+  def spi_list(self):
+    return ["dfu"]
+
+  def __call__(self, serial):
+    return self
+
+  def __enter__(self):
+    return self
+
+  def __exit__(self, *args):
+    pass
+
+  def get_mcu_type(self):
+    return types.SimpleNamespace(config=types.SimpleNamespace(bootstub_fn="stub.bin"))
+
+  def program_bootstub(self, code):
+    self.calls.append("program")
+
+  def reset(self):
+    self.calls.append("jump")
+
+
+def test_provision_blank_board_jumps_into_the_bootstub_without_a_power_cycle(prov, tmp_path):
+  # Mr-One a54fd43, 9767bfe: no 60 s wait and no power cycle; the bootstub answers after the jump and the app can be flashed
+  (tmp_path / "stub.bin").write_bytes(b"x")
+  hw, forever = _HW(), []
+  assert prov.find_panda(hw, _P([[], ["spi"], ["spi"]]), _DFU(hw.calls), str(tmp_path), _Log(), True, lambda: forever.append(1)) == ["spi"]
+  assert hw.calls == ["reset", "recover", "program", "jump"] and not forever
+  assert not prov.cold_boot_required()
+
+
+def test_provision_asks_for_a_power_cycle_only_when_the_jump_fails(prov, tmp_path):
+  (tmp_path / "stub.bin").write_bytes(b"x")
+  hw, forever = _HW(), []
+  assert prov.find_panda(hw, _P([[], []]), _DFU(hw.calls), str(tmp_path), _Log(), True, lambda: forever.append(1)) == []
+  assert forever and prov.cold_boot_required()
+
+
+def test_provision_first_attempt_waits_for_a_panda_that_is_still_starting(prov):
+  now, answers = [0.0], [[], [], ["spi"]]
+  panda = types.SimpleNamespace(spi_list=lambda: answers.pop(0))
+  assert prov.wait_for_running_panda(panda, 6.0, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0]) == ["spi"]
+  never = types.SimpleNamespace(spi_list=lambda: [])
+  assert prov.wait_for_running_panda(never, 6.0, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0]) == []
+  assert 6.0 < now[0] < 7.0
 
 
 def test_beep_patterns(monkeypatch, tmp_path):
@@ -584,7 +628,7 @@ def test_install_and_revert_never_delete_tokens():
   login (/data/tailscale) live outside /data/openpilot; nothing the trial does may delete or move them."""
   import re
   script = (BASEDIR / "tools/c3xl_trial.sh").read_text()
-  allowed = {'"$NEW"', "/data/openpilot.failed", "$C3XL/trial"}
+  allowed = {'"$NEW"', "/data/openpilot.failed", "$C3XL/trial", '"$C3XL/trial"'}
   targets = re.findall(r"\brm -rf? +([^\s;&|]+)", script)
   assert targets and set(targets) <= allowed | {'"$C3XL/trial/ok"', '"$C3XL/allow_panda_flash"'}, targets
   for line in script.splitlines():

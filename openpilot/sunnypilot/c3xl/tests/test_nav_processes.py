@@ -63,9 +63,10 @@ def test_which_services_start_late():
   from pathlib import Path
   src = (Path(__file__).resolve().parents[3] / "system/manager/process_config.py").read_text()
   for name, delay in (("pigeond", 15), ("ubloxd", 15), ("qcomgpsd", 15), ("gps_fuser", 15), ("navd_c3xl", 20), ("speedcamd", 20),
-                      ("mapbox_speed", 25), ("mapd_manager", 30), ("sourcelogd", 35)):
+                      ("mapbox_speed", 25), ("mapd_manager", 30), ("sourcelogd", 35), ("tailscale", 15), ("tombstoned", 30),
+                      ("statsd", 30), ("models_manager", 30), ("deleter", 45), ("modeld_warmup", 45), ("updated", 60)):
     line = next(line for line in src.splitlines() if f'"{name}"' in line)
     assert f"c3xl_late({delay}," in line, name
-  for name in ("pandad", "controlsd", "selfdrived", "card", "camerad", "modeld", "ui", "radard", "plannerd", "locationd"):
+  for name in ("pandad", "controlsd", "selfdrived", "card", "camerad", "modeld", "ui", "radard", "plannerd", "locationd", "hardwared", "c3xl_trial"):
     line = next(line for line in src.splitlines() if f'"{name}"' in line and "Process(" in line)
     assert "c3xl_late" not in line and "after_boot" not in line, name

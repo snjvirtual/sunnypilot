@@ -13,7 +13,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.pandad.rivian_long_flasher import flash_rivian_long
-from openpilot.sunnypilot.c3xl import panda_gate, panda_provision
+from openpilot.sunnypilot.c3xl import boot_times, panda_gate, panda_provision
 
 
 def get_expected_signature() -> bytes:
@@ -160,6 +160,8 @@ def main() -> None:
         assert len(panda_serials) == 1
         cloudlog.info(f"{len(panda_serials)} panda found, connecting - {panda_serials}")
         flash_panda(panda_serials[0])
+
+        boot_times.mark("panda")
 
         # run real pandad
         os.environ['MANAGER_DAEMON'] = 'pandad'

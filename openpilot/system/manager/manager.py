@@ -15,12 +15,19 @@ from openpilot.common.hardware import HARDWARE, PC
 from openpilot.system.manager.helpers import unblock_stdout, save_bootlog
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
-from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
+from openpilot.sunnypilot.c3xl import boot_times
+from openpilot.sunnypilot.c3xl.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 
 from openpilot.sunnypilot.system.params_migration import run_migration
+
+
+def put_changed(params: Params, key: str, value) -> None:
+  """Write a param only when its value changes: every blocking write is two fsyncs, and these are the same on most boots."""
+  if params.get(key) != value:
+    params.put(key, value, block=True)
 
 
 def manager_init() -> None:
@@ -70,16 +77,16 @@ def manager_init() -> None:
 
   # set params
   serial = HARDWARE.get_serial()
-  params.put("Version", build_metadata.openpilot.version, block=True)
-  params.put("GitCommit", build_metadata.openpilot.git_commit, block=True)
-  params.put("GitCommitDate", build_metadata.openpilot.git_commit_date, block=True)
-  params.put("GitBranch", build_metadata.channel, block=True)
-  params.put("GitRemote", build_metadata.openpilot.git_origin, block=True)
-  params.put_bool("IsDevelopmentBranch", build_metadata.development_channel, block=True)
-  params.put_bool("IsTestedBranch", build_metadata.tested_channel, block=True)
-  params.put_bool("IsReleaseBranch", build_metadata.release_channel, block=True)
-  params.put_bool("IsReleaseSpBranch", build_metadata.release_sp_channel, block=True)
-  params.put("HardwareSerial", serial, block=True)
+  put_changed(params, "Version", build_metadata.openpilot.version)
+  put_changed(params, "GitCommit", build_metadata.openpilot.git_commit)
+  put_changed(params, "GitCommitDate", build_metadata.openpilot.git_commit_date)
+  put_changed(params, "GitBranch", build_metadata.channel)
+  put_changed(params, "GitRemote", build_metadata.openpilot.git_origin)
+  put_changed(params, "IsDevelopmentBranch", build_metadata.development_channel)
+  put_changed(params, "IsTestedBranch", build_metadata.tested_channel)
+  put_changed(params, "IsReleaseBranch", build_metadata.release_channel)
+  put_changed(params, "IsReleaseSpBranch", build_metadata.release_sp_channel)
+  put_changed(params, "HardwareSerial", serial)
 
   # set dongle id
   reg_res = register(show_spinner=True)
@@ -193,7 +200,9 @@ def manager_thread() -> None:
 
 
 def main() -> None:
+  boot_times.mark("manager")
   manager_init()
+  boot_times.mark("processes")
   if os.getenv("PREPAREONLY") is not None:
     return
 
