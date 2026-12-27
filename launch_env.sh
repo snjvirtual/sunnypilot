@@ -6,11 +6,11 @@ export NUMEXPR_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 export VECLIB_MAXIMUM_THREADS=1
 
-# snjvirtual/sunnypilot C3XL: the C3XL boots Mr-One's AGNOS (AGNOS 12.x kernel and abl, custom xbl, a system image
-# built from 20.2 userspace). Upstream's 20.6 doesn't boot on this board: agnos.json here is Mr-One's, so the updater
-# never flashes comma's images onto it.
+# snjvirtual/sunnypilot C3XL: the C3XL boots Mr-One's AGNOS (AGNOS 12.x abl, custom xbl, StarPilot's kernel with the
+# comma three's device tree, a system image with 20.6 userspace and its faster boot script). Upstream's and sunnypilot's
+# own images don't boot on this board: agnos.json here is Mr-One's, so the updater never flashes theirs onto it.
 if [ -z "$AGNOS_VERSION" ]; then
-  export AGNOS_VERSION="20.2-c3xl"
+  export AGNOS_VERSION="20.6.3"
 fi
 
 # The C3XL (a comma-three-class board: no cabin camera, no modem, no amplifier/speaker, no RTC battery) identifies

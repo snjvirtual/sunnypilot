@@ -32,9 +32,14 @@ function c3xl_trial {
   case "$boots" in ''|*[!0-9]*) boots=0 ;; esac
   boots=$((boots + 1))
   echo "$boots" > "$T/boots"
+  if [ -f "$T/agnos" ] && [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
+    # the trial came with a new AGNOS, but the bootloader is back on the old slot: the new one didn't boot
+    echo "C3XL trial: AGNOS $AGNOS_VERSION did not boot (this is $(< /VERSION)), going back to the previous install" | tee -a /data/c3xl/trial.log
+    /data/c3xl/revert_to_backup.sh && sleep infinity  # until the reboot: nothing below may run with the folders swapped
+  fi
   if [ "$boots" -gt 3 ]; then
     echo "C3XL trial: no success in 3 boots, going back to the previous install" | tee -a /data/c3xl/trial.log
-    /data/c3xl/revert_to_backup.sh
+    /data/c3xl/revert_to_backup.sh && sleep infinity  # until the reboot: nothing below may run with the folders swapped
   fi
   ( sleep 600
     if [ -f "$T/active" ]; then
@@ -50,6 +55,12 @@ function agnos_init {
 
   # set success flag for current boot slot
   sudo abctl --set_success
+
+  if [ -n "$C3XL" ]; then
+    # as Mr-One's launch script: AGNOS sets these itself, but not always before we are here
+    sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
+    sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
+  fi
 
   # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
@@ -73,7 +84,18 @@ function agnos_init {
   fi
 }
 
+function c3xl_boot_time {
+  # snjvirtual C3XL: the first line of this boot in the boot time log (openpilot/sunnypilot/c3xl/boot_times.py), kept to 500 lines
+  [ -n "$C3XL" ] || return 0
+  local log=/data/c3xl/boot_times.log
+  mkdir -p /data/c3xl
+  [ -f "$log" ] && tail -n 499 "$log" > "$log.tmp" && mv "$log.tmp" "$log"
+  echo "$(head -c 8 /proc/sys/kernel/random/boot_id) $(< /VERSION) launch $(cut -d' ' -f1 /proc/uptime)" >> "$log"
+}
+
 function launch {
+  c3xl_boot_time
+
   # Remove orphaned git lock if it exists on boot
   [ -f "$DIR/.git/index.lock" ] && rm -f "$DIR/.git/index.lock"
 
@@ -116,7 +138,7 @@ function launch {
   # handle pythonpath
   ln -sfn "$(pwd)" /data/pythonpath
   export PYTHONPATH="$PWD"
-  # C3XL: packages newer than AGNOS 20.2's, installed by openpilot/sunnypilot/c3xl/pydeps.py (ahead of the system's)
+  # C3XL: packages newer than Mr-One's AGNOS has, installed by openpilot/sunnypilot/c3xl/pydeps.py (ahead of the system's)
   if [ -n "$C3XL" ] && [ -d /data/c3xl/pydeps ]; then
     export PYTHONPATH="$PWD:/data/c3xl/pydeps"
   fi

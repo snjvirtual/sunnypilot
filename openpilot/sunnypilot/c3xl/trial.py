@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-snjvirtual C3XL: trial install of this branch (tools/c3xl_trial.sh install).
+snjvirtual C3XL: trial install of this branch (tools/c3xl_trial.sh install, or install-agnos with a new AGNOS).
 
 While /data/c3xl/trial/active exists, launch_chffrplus.sh puts the previous install back (and reboots) when this
-branch doesn't come up: after 3 boots without success, or 10 minutes into a boot without success. This process
+branch doesn't come up: after 3 boots without success, 10 minutes into a boot without success, or at once when its new AGNOS
+didn't boot and the bootloader went back to the old slot. This process
 writes the success mark: the UI and the panda daemon running together for 2 minutes, and, when Tailscale was
 connected before the install (trial/require_tailscale), Tailscale connected again: remote sessions reach the device
 over it, so an install that loses it is reverted. Then the trial is over and
