@@ -127,9 +127,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     output_a_target = self.cap_accel_anticipation(output_a_target)  # snjvirtual/sp: caution caps acceleration
-    self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    should_stop_now = any(should_stop for _, _, should_stop in candidates)
     # snjvirtual/sp: faster pull-away start kick (firm request until rolling, only when nothing asks to brake)
-    output_a_target, self.output_should_stop = self.start_kick_anticipation(output_a_target, self.output_should_stop, v_ego)
+    output_a_target, self.output_should_stop = self.start_kick_anticipation(output_a_target, should_stop_now, v_ego)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
