@@ -6,7 +6,6 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.layouts.sidebar import Sidebar, SIDEBAR_WIDTH
 from openpilot.selfdrive.ui.layouts.home import HomeLayout
-from openpilot.selfdrive.ui.layouts.settings.settings import SettingsLayout, PanelType
 from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
@@ -16,8 +15,37 @@ from openpilot.sunnypilot.navd.nav_screen import SwipeDetector, nav_view_choice,
 C3XL = os.environ.get("C3XL") == "1"
 
 if gui_app.sunnypilot_ui():
-  from openpilot.selfdrive.ui.sunnypilot.layouts.settings.settings import SettingsLayoutSP as SettingsLayout
   from openpilot.selfdrive.ui.sunnypilot.layouts.home import HomeLayoutSP as HomeLayout
+
+
+def _settings_cls():
+  # the settings pages import several modules; load them when first needed, not before the first frame
+  if gui_app.sunnypilot_ui():
+    from openpilot.selfdrive.ui.sunnypilot.layouts.settings.settings import SettingsLayoutSP as SettingsLayout
+  else:
+    from openpilot.selfdrive.ui.layouts.settings.settings import SettingsLayout
+  return SettingsLayout
+
+
+def _panel(name: str):
+  from openpilot.selfdrive.ui.layouts.settings.settings import PanelType
+  return getattr(PanelType, name)
+
+
+class _LazySettings:
+  """Stands in for the settings layout until it is first shown, then builds it (on the main thread) and passes everything on."""
+  def __init__(self, owner):
+    self._owner = owner
+    self._real = None
+
+  def _get(self):
+    if self._real is None:
+      self._real = _settings_cls()()
+      self._real.set_callbacks(on_close=self._owner._set_mode_for_state)
+    return self._real
+
+  def __getattr__(self, name):
+    return getattr(self._get(), name)
 
 
 class MainState(IntEnum):
@@ -39,7 +67,7 @@ class MainLayout(Widget):
     # Initialize layouts
     self._home_layout = HomeLayout()
     self._home_body_layout = BodyLayout()
-    self._settings_layout = SettingsLayout()
+    self._settings_layout = _LazySettings(self)
     self._layouts: dict[MainState, Widget] = {
       MainState.HOME: self._home_layout,
       MainState.SETTINGS: self._settings_layout,
@@ -95,9 +123,8 @@ class MainLayout(Widget):
   def _setup_callbacks(self):
     self._sidebar.set_callbacks(on_settings=self._on_settings_clicked,
                                 on_flag=self._on_bookmark_clicked,
-                                open_settings=lambda: self.open_settings(PanelType.TOGGLES))
-    self._home_layout._setup_widget.set_open_settings_callback(lambda: self.open_settings(PanelType.FIREHOSE))
-    self._settings_layout.set_callbacks(on_close=self._set_mode_for_state)
+                                open_settings=lambda: self.open_settings(_panel("TOGGLES")))
+    self._home_layout._setup_widget.set_open_settings_callback(lambda: self.open_settings(_panel("FIREHOSE")))
 
     for layout in (self._layouts[MainState.ONROAD], self._home_body_layout):
       layout.set_click_callback(self._on_onroad_clicked)
@@ -139,13 +166,13 @@ class MainLayout(Widget):
       self._current_mode = layout
       self._layouts[self._current_mode].show_event()
 
-  def open_settings(self, panel_type: PanelType):
+  def open_settings(self, panel_type):
     self._settings_layout.set_current_panel(panel_type)
     self._set_current_layout(MainState.SETTINGS)
     self._sidebar.set_visible(False)
 
   def _on_settings_clicked(self):
-    self.open_settings(PanelType.DEVICE)
+    self.open_settings(_panel("DEVICE"))
 
   def _on_bookmark_clicked(self):
     for service in ('bookmarkButton', 'userBookmark'):

@@ -25,6 +25,13 @@ def set_core_affinity(cores: set[int]):
       pass
 
 
+def _preload_after_first_frame():
+  # imports only, no widgets: the car-interface flags and the settings pages load behind the first frame
+  import opendbc.sunnypilot.car.interfaces  # noqa: F401  (has_bsm)
+  from openpilot.selfdrive.ui.layouts.main import _settings_cls
+  _settings_cls()
+
+
 def main():
   cores = {5, }
   # above plannerd and radard. the threads it starts don't inherit that, so they can't hold off the renderer
@@ -42,12 +49,16 @@ def main():
   MainLayout()
 
   pm = messaging.PubMaster(['uiDebug'])
+  preload_started = False
   for should_render, frame_time, cpu_time in gui_app.render():
     extra_start = time.monotonic()
     ui_state.update()
 
     if should_render:
       boot_times.mark("ui")  # C3XL: the first frame is being drawn
+      if not preload_started:
+        preload_started = True
+        threading.Thread(target=_preload_after_first_frame, daemon=True).start()
       # reaffine after power save offlines our core
       if COMMA_HARDWARE and os.sched_getaffinity(0) != cores:
         try:
