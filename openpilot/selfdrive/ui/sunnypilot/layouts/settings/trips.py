@@ -33,7 +33,7 @@ class TripsLayout(Widget):
     self._stats = self._get_stats()
 
     self._icon_distance = gui_app.texture("icons/road.png", 100, 100, keep_aspect_ratio=True)
-    self._icon_drives = gui_app.texture("icons_mici/wheel.png", 80, 80, keep_aspect_ratio=True)
+    self._icon_drives = gui_app.texture("icons_shared/wheel.png", 80, 80, keep_aspect_ratio=True)
     self._icon_hours = gui_app.texture("../../sunnypilot/selfdrive/assets/icons/clock.png", 80, 80, keep_aspect_ratio=True)
 
     self._running = True

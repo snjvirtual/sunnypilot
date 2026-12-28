@@ -7,14 +7,20 @@ See the LICENSE.md file in the root directory for more details.
 import raylib_nb as rl
 import time
 from dataclasses import dataclass
+from enum import StrEnum
 
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.ui.mici.onroad.alert_renderer import IconSide, TURN_SIGNAL_BLINK_PERIOD
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
 
 BANDS = True  # snjvirtual (Mr-One): blind spots drawn as edge bands
+TURN_SIGNAL_BLINK_PERIOD = 1 / (80 / 60)  # Mazda heartbeat turn signal BPM
+
+
+class IconSide(StrEnum):
+  left = 'left'
+  right = 'right'
 
 
 @dataclass(frozen=True)
@@ -36,8 +42,8 @@ class TurnSignalWidget(Widget):
     self._turn_signal_timer = 0.0
     self._turn_signal_alpha_filter = FirstOrderFilter(0.0, 0.3, 1 / gui_app.target_fps)
 
-    self._signal_texture = gui_app.texture('icons_mici/onroad/turn_signal_left.png', 120, 109, flip_x=(direction == IconSide.right))
-    self._blind_spot_texture = gui_app.texture('icons_mici/onroad/blind_spot_left.png', 120, 109, flip_x=(direction == IconSide.right))
+    self._signal_texture = gui_app.texture('icons_shared/onroad/turn_signal_left.png', 120, 109, flip_x=(direction == IconSide.right))
+    self._blind_spot_texture = gui_app.texture('icons_shared/onroad/blind_spot_left.png', 120, 109, flip_x=(direction == IconSide.right))
     self._texture = self._signal_texture
 
   def _render(self, _):

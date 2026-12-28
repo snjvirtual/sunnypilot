@@ -170,11 +170,11 @@ class LargerSlider(SliderBase):
   def _load_assets(self):
     self.set_rect(rl.Rectangle(0, 0, 520 + self.HORIZONTAL_PADDING * 2, 115))
 
-    self._bg_txt = gui_app.texture("icons_mici/setup/small_slider/slider_bg_larger.png", 520, 115)
+    self._bg_txt = gui_app.texture("icons_shared/setup/small_slider/slider_bg_larger.png", 520, 115)
     circle_fn = "slider_green_rounded_rectangle" if self._green else "slider_black_rounded_rectangle"
-    self._circle_bg_txt = gui_app.texture(f"icons_mici/setup/small_slider/{circle_fn}.png", 180, 115)
-    self._circle_bg_pressed_txt = gui_app.texture(f"icons_mici/setup/small_slider/{circle_fn}_pressed.png", 180, 115)
-    self._circle_arrow_txt = gui_app.texture("icons_mici/setup/small_slider/slider_arrow.png", 64, 55)
+    self._circle_bg_txt = gui_app.texture(f"icons_shared/setup/small_slider/{circle_fn}.png", 180, 115)
+    self._circle_bg_pressed_txt = gui_app.texture(f"icons_shared/setup/small_slider/{circle_fn}_pressed.png", 180, 115)
+    self._circle_arrow_txt = gui_app.texture("icons_shared/setup/small_slider/slider_arrow.png", 64, 55)
 
 
 class BigSlider(SliderBase):
@@ -188,9 +188,9 @@ class BigSlider(SliderBase):
   def _load_assets(self):
     self.set_rect(rl.Rectangle(0, 0, 520 + self.HORIZONTAL_PADDING * 2, 180))
 
-    self._bg_txt = gui_app.texture("icons_mici/buttons/slider_bg.png", 520, 180)
-    self._circle_bg_txt = gui_app.texture("icons_mici/buttons/button_circle.png", 180, 180)
-    self._circle_bg_pressed_txt = gui_app.texture("icons_mici/buttons/button_circle_pressed.png", 180, 180)
+    self._bg_txt = gui_app.texture("icons_shared/buttons/slider_bg.png", 520, 180)
+    self._circle_bg_txt = gui_app.texture("icons_shared/buttons/button_circle.png", 180, 180)
+    self._circle_bg_pressed_txt = gui_app.texture("icons_shared/buttons/button_circle_pressed.png", 180, 180)
     self._circle_arrow_txt = self._icon
 
 
@@ -198,7 +198,7 @@ class RedBigSlider(BigSlider):
   def _load_assets(self):
     self.set_rect(rl.Rectangle(0, 0, 520 + self.HORIZONTAL_PADDING * 2, 180))
 
-    self._bg_txt = gui_app.texture("icons_mici/buttons/slider_bg.png", 520, 180)
-    self._circle_bg_txt = gui_app.texture("icons_mici/buttons/button_circle_red.png", 180, 180)
-    self._circle_bg_pressed_txt = gui_app.texture("icons_mici/buttons/button_circle_red_pressed.png", 180, 180)
+    self._bg_txt = gui_app.texture("icons_shared/buttons/slider_bg.png", 520, 180)
+    self._circle_bg_txt = gui_app.texture("icons_shared/buttons/button_circle_red.png", 180, 180)
+    self._circle_bg_pressed_txt = gui_app.texture("icons_shared/buttons/button_circle_red_pressed.png", 180, 180)
     self._circle_arrow_txt = self._icon

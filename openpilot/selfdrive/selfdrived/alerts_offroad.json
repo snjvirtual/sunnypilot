@@ -82,6 +82,6 @@
   "Offroad_Pairing": {
     "text": "Finish setup. Pair your device with comma connect to view recent drives and bookmarked routes.",
     "severity": -2,
-    "icon": "icons_mici/settings/device/green_settings.png"
+    "icon": "icons_shared/settings/device/green_settings.png"
   }
 }

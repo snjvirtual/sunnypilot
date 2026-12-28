@@ -30,7 +30,7 @@ class ScrollIndicator(Widget):
 
   def __init__(self):
     super().__init__()
-    self._txt_scroll_indicator = gui_app.texture("icons_mici/settings/horizontal_scroll_indicator.png", 96, 48)
+    self._txt_scroll_indicator = gui_app.texture("icons_shared/settings/horizontal_scroll_indicator.png", 96, 48)
     self._scroll_offset: float = 0.0
     self._content_size: float = 0.0
     self._viewport: rl.Rectangle = rl.Rectangle(0, 0, 0, 0)

@@ -205,9 +205,9 @@ class SmallCircleIconButton(Widget):
     super().__init__()
     self.set_rect(rl.Rectangle(0, 0, 100, 100))
     self._opacity_filter = FirstOrderFilter(1.0, 0.1, 1 / gui_app.target_fps)
-    self._icon_bg_txt = gui_app.texture("icons_mici/setup/small_button.png", 100, 100)
-    self._icon_bg_pressed_txt = gui_app.texture("icons_mici/setup/small_button_pressed.png", 100, 100)
-    self._icon_bg_disabled_txt = gui_app.texture("icons_mici/setup/small_button_disabled.png", 100, 100)
+    self._icon_bg_txt = gui_app.texture("icons_shared/setup/small_button.png", 100, 100)
+    self._icon_bg_pressed_txt = gui_app.texture("icons_shared/setup/small_button_pressed.png", 100, 100)
+    self._icon_bg_disabled_txt = gui_app.texture("icons_shared/setup/small_button_disabled.png", 100, 100)
     self._icon_txt = icon_txt
 
   def set_opacity(self, opacity: float, smooth: bool = False):
