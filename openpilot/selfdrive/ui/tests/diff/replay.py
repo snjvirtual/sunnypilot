@@ -5,7 +5,6 @@ import coverage
 import raylib_nb as rl
 
 from tqdm import tqdm
-from typing import Literal
 from collections.abc import Callable
 from openpilot.cereal.messaging import PubMaster
 from openpilot.common.api import Api
@@ -15,8 +14,6 @@ from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.ui.tests.diff.diff import DIFF_OUT_DIR
 from openpilot.system.updated.updated import parse_release_notes
 from openpilot.common.version import terms_version, training_version, terms_version_sp, sunnylink_consent_version
-
-LayoutVariant = Literal["mici", "tizi"]
 
 FPS = 60
 HEADLESS = os.getenv("WINDOWED", "0") != "1"
@@ -32,7 +29,6 @@ def setup_state():
   params.put("UpdaterCurrentReleaseNotes", parse_release_notes(BASEDIR), block=True)
   params.put("HasAcceptedTermsSP", terms_version_sp, block=True)
   params.put("CompletedSunnylinkConsentVersion", sunnylink_consent_version, block=True)
-  # Params for mici home
   params.put("Version", "0.10.1", block=True)
   params.put("GitBranch", "test-branch", block=True)
   params.put("GitCommit", "abc12340ff9131237ba23a1d0fbd8edf9c80e87", block=True)
@@ -42,7 +38,7 @@ def setup_state():
   Api.get_token = lambda self, payload_extra=None, expiry_hours=0: "test_token"
 
 
-def run_replay(variant: LayoutVariant) -> None:
+def run_replay(variant: str) -> None:
   if HEADLESS:
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
     os.environ["OFFSCREEN"] = "1"  # Run UI without FPS limit (set before importing gui_app)
@@ -56,11 +52,7 @@ def run_replay(variant: LayoutVariant) -> None:
 
   gui_app.init_window("ui diff test", fps=FPS)
 
-  # Dynamically import main layout based on variant
-  if variant == "mici":
-    from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout as MainLayout
-  else:
-    from openpilot.selfdrive.ui.layouts.main import MainLayout
+  from openpilot.selfdrive.ui.layouts.main import MainLayout
   main_layout = MainLayout()
 
   # Disable interactive timeout — replay clicks use left_down=False so they never reset the timer,
@@ -115,26 +107,18 @@ def run_replay(variant: LayoutVariant) -> None:
 
 def main():
   parser = argparse.ArgumentParser()
-  parser.add_argument('--big', action='store_true', help='Use big UI layout (tizi/tici) instead of mici layout')
-  args = parser.parse_args()
+  parser.parse_args()
 
-  variant: LayoutVariant = 'tizi' if args.big else 'mici'
-
-  if args.big:
-    os.environ["BIG"] = "1"
+  variant = 'tizi'
+  os.environ["BIG"] = "1"
   os.environ["RECORD"] = "1"
   os.environ["RECORD_QUALITY"] = "0"  # Use CRF 0 ("lossless" encode) for deterministic output across different machines
   os.environ["RECORD_OUTPUT"] = os.path.join(DIFF_OUT_DIR, os.environ.get("RECORD_OUTPUT", f"{variant}_ui_replay.mp4"))
 
   print(f"Running {variant} UI replay...")
   with OpenpilotPrefix():
-    sources = ["openpilot.system.ui"]
-    if variant == "mici":
-      sources.append("openpilot.selfdrive.ui.mici")
-      omit = ["**/*tizi*", "**/*tici*"]  # exclude files containing "tizi" or "tici"
-    else:
-      sources.extend(["openpilot.selfdrive.ui.layouts", "openpilot.selfdrive.ui.onroad", "openpilot.selfdrive.ui.widgets"])
-      omit = ["**/*mici*"]  # exclude files containing "mici"
+    sources = ["openpilot.system.ui", "openpilot.selfdrive.ui.layouts", "openpilot.selfdrive.ui.onroad", "openpilot.selfdrive.ui.widgets"]
+    omit = ["**/*mici*"]  # exclude files containing "mici"
     cov = coverage.Coverage(source=sources, omit=omit)
     with cov.collect():
       run_replay(variant)

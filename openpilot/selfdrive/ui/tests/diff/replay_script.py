@@ -12,7 +12,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.selfdrive.ui.lib.prime_state import PrimeType
-from openpilot.selfdrive.ui.tests.diff.replay import FPS, LayoutVariant
+from openpilot.selfdrive.ui.tests.diff.replay import FPS
 from openpilot.system.updated.updated import parse_release_notes
 
 # Default frames to wait after events
@@ -218,175 +218,6 @@ def test_onroad_alerts(script: Script, pm: PubMaster) -> None:
 
 # --- Script builders ---
 
-def build_mici_script(pm: PubMaster, main_layout, script: Script) -> None:
-  """Build the replay script for the mici layout."""
-  from openpilot.system.ui.lib.application import gui_app
-
-  width, height = gui_app.width, gui_app.height
-  center = (width // 2, height // 2)
-  right = (width * 4 // 5, height // 2)
-  left = (width // 5, height // 2)
-  top = (width // 2, height // 10)
-  bottom = (width // 2, height * 9 // 10)
-
-  DURATION = 5
-  SWIPE_WAIT = FPS * 3 // 4
-
-  def click(times: int = 1, wait_after: int = WAIT_SHORT) -> None:
-    """Click at the center of the screen the given number of times with optional delay after."""
-    for _ in range(times):
-      script.click(*center, wait_after=wait_after)
-
-  def press(x: int, y: int, duration_frames: int = DURATION, wait_after: int = WAIT_SHORT) -> None:
-    """Perform a drag with no movement to simulate a left_down mouse event at the given position for the specified duration and delay after."""
-    script.drag(x, y, (0, 0), 0, duration_frames, wait_after=wait_after)
-
-  def swipe_left(distance: int = right[0] - left[0], duration_frames: int = DURATION, wait_after: int = SWIPE_WAIT) -> None:
-    """Drag from right edge to left (scroll right / slide confirmation)."""
-    script.drag(*right, DIR_LEFT, distance, duration_frames, wait_after)
-
-  def swipe_right(distance: int = right[0] - left[0], duration_frames: int = DURATION, wait_after: int = SWIPE_WAIT) -> None:
-    """Drag from left edge to right (scroll left)."""
-    script.drag(*left, DIR_RIGHT, distance, duration_frames, wait_after)
-
-  def swipe_down(distance: int = bottom[1] - top[1], duration_frames: int = DURATION, wait_after: int = SWIPE_WAIT) -> None:
-    """Drag from top edge to bottom (scroll up / go back)."""
-    script.drag(*top, DIR_DOWN, distance, duration_frames, wait_after)
-
-  def swipe_up(distance: int = bottom[1] - top[1], duration_frames: int = DURATION, wait_after: int = SWIPE_WAIT) -> None:
-    """Drag from bottom edge to top (scroll down)."""
-    script.drag(*bottom, DIR_UP, distance, duration_frames, wait_after)
-
-  ActionFn = Callable[[], None] | None
-  Cases = list[ActionFn]
-
-  def run_actions(*actions: ActionFn, after_each: ActionFn = None) -> None:
-    """Helper function to run a sequence of actions in order for interaction tests, calling after_each callback after each action if provided."""
-    for action in actions:
-      if action is not None:
-        action()
-      if after_each is not None:
-        after_each()
-
-  def explore_setting(*actions: ActionFn) -> None:
-    """Helper function to open a settings item, run the given actions, and go back."""
-    run_actions(click, *actions, swipe_down)  # open, interact, go back
-
-  def scroll_through_cases(cases: Cases) -> None:
-    """Helper function to explore a panel by calling the interaction callbacks for each item/page before swiping to the next one."""
-    run_actions(*cases, after_each=lambda: swipe_left(210, 10))  # swipe to roughly the center of the next toggle after each case
-
-  def interact_keyboard() -> None:
-    """Interact with the keyboard in various ways to test different actions and states.
-    Assumes it's a password keyboard with 8 characters required. Closes by pressing confirm at the end."""
-    KEY = (250, 160)  # key in the middle of the keyboard ('G')
-    SHIFT = (50, 210)
-    NUMBERS = (480, 210)
-    SPACE = (500, 160)
-    BACKSPACE = (490, 30)
-    CONFIRM = (50, 30)
-    # Begin interactions
-    press(*CONFIRM, wait_after=FAST_CLICK)  # confirm while disabled should do nothing
-    swipe_left(duration_frames=FPS // 2)  # swipe to type
-    swipe_up(duration_frames=FPS // 2)  # swipe out of keyboard (nothing typed)
-    # press various keys to test different states:
-    for key in [
-      SHIFT, KEY, KEY, SHIFT, SHIFT, KEY, KEY,  # test casing (upper, lower, caps lock)
-      SPACE, SPACE, BACKSPACE, BACKSPACE,  # test multiple space and backspace
-      NUMBERS, KEY, center, SHIFT, KEY  # test numbers and symbols
-    ]:
-      press(*key, wait_after=FAST_CLICK)
-    # press confirm to close
-    script.wait(WAIT_SHORT)  # wait for confirm to enable
-    press(*CONFIRM)
-
-  toggle_cases: Cases = [
-    lambda: click(times=3, wait_after=FAST_CLICK),  # first toggle is personality, which has 3 states
-    None, None, None,  # skip other toggles to save time
-    lambda: click(times=2, wait_after=FAST_CLICK),  # test final toggle (enable openpilot)
-  ]
-
-  network_cases: Cases = [
-    explore_setting,  # select wifi (just open and close)
-    None, None,
-    lambda: run_actions(click, interact_keyboard),  # tether password keyboard
-  ]
-
-  device_cases: Cases = [
-    None,
-    click,  # update
-    explore_setting,  # pairing (just open and close)
-    None, None, None,  # metric, record cabin camera, record mic
-    lambda: explore_setting(
-      # training guide
-      lambda: swipe_left(width * 2), click,  # first page, click next
-      lambda: swipe_left(width * 2), swipe_down  # second page, go back (TODO: make driver cam preview work)
-    ),
-    None,  # TODO: preview cabin camera; enabling this causes MultiplePublishersError later in onroad alert tests
-    lambda: explore_setting(swipe_left),  # terms & conditions (swipe to view QR code)
-    lambda: explore_setting(lambda: swipe_up(height * 3), lambda: swipe_down(height * 3)),  # regulatory info
-    lambda: run_actions(click, lambda: swipe_left(width)),  # reset calibration confirm (goes back automatically)
-    lambda: explore_setting(lambda: swipe_left(width)),  # uninstall
-    lambda: run_actions(
-      lambda: explore_setting(lambda: swipe_left(width)),  # reboot
-      lambda: script.click(430, 120), lambda: swipe_left(width), swipe_down,  # shutdown
-    ),
-  ]
-
-  developer_cases: Cases = [
-    lambda: click(times=2, wait_after=FAST_CLICK),  # toggle ssh mode
-    explore_setting,  # SSH keys keyboard (just open and close)
-    None,  # joystick mode
-    lambda: click(wait_after=FAST_CLICK),  # longitudinal maneuver mode (disabled; should do nothing)
-    lambda: click(times=2, wait_after=FAST_CLICK),  # toggle UI debug mode
-  ]
-
-  settings_cases: Cases = [
-    lambda: scroll_through_cases(toggle_cases),
-    None,  # sunnylink (just open and close)
-    None,  # models (just open and close)
-    lambda: scroll_through_cases(network_cases),
-    lambda: scroll_through_cases(device_cases),
-    lambda: script.wait(WAIT_SHORT),  # software
-    lambda: script.wait(WAIT_SHORT),  # pairing
-    lambda: run_actions(lambda: swipe_left(width * 3), lambda: swipe_right(width * 3)),  # firehose (scroll through cards and back)
-    lambda: scroll_through_cases(developer_cases),
-  ]
-
-  # === Homescreen === #
-  script.wait(WAIT_SHORT)
-  swipe_left(width, wait_after=WAIT_SHORT)  # onroad screen
-  swipe_right(width, wait_after=WAIT_SHORT)  # back to home
-
-  # === Offroad Alerts ===
-  def setup_offroad_alerts_and_refresh() -> None:
-    """Setup function to trigger offroad alerts and force a refresh on the alerts layout."""
-    setup_offroad_alerts()
-    params = Params()
-    main_layout._alerts_layout._pending_params = ({"UpdaterNewDescription": params.get("UpdaterNewDescription")} |
-                                                  {alert_data.key: params.get(alert_data.key) for alert_data in main_layout._alerts_layout.sorted_alerts})
-    main_layout._alerts_layout._refresh_state()
-
-  script.setup(setup_offroad_alerts_and_refresh)  # show alerts pill
-  script.click(width - 60, height - 20, wait_after=WAIT_SHORT)  # open alerts
-  swipe_up(height)  # scroll alerts
-  swipe_down()  # back to the top
-  swipe_down(wait_after=WAIT_SHORT)  # close alerts
-
-  # === Settings === #
-  click()  # open settings
-  scroll_through_cases([lambda case=case: explore_setting(case) for case in settings_cases])  # explore settings
-  swipe_down()  # back to home
-
-  # === Onroad ===
-  script.set_send(lambda: send_onroad(pm))
-  swipe_left(width, wait_after=WAIT_SHORT)  # onroad screen
-  test_onroad_alerts(script, pm)
-  swipe_right(width)  # back to home
-
-  script.end()
-
-
 def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   """Build the replay script for the tizi layout."""
 
@@ -519,13 +350,12 @@ def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   script.end()
 
 
-def build_script(pm: PubMaster, main_layout, variant: LayoutVariant) -> list[ScriptEntry]:
+def build_script(pm: PubMaster, main_layout, variant: str) -> list[ScriptEntry]:
   """Build the replay script for the appropriate layout variant and return list of script entries."""
   print(f"Building {variant} replay script...")
 
   script = Script(FPS)
-  builder = build_tizi_script if variant == 'tizi' else build_mici_script
-  builder(pm, main_layout, script)
+  build_tizi_script(pm, main_layout, script)
 
   print(f"Built replay script with {len(script.entries)} events and {script.frame} frames ({script.get_frame_time():.2f} seconds)")
 
