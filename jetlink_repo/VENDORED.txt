@@ -1,0 +1,1 @@
+v0.11.2 (c4261f1b319141aee654194625a6d95c15c33667), https://github.com/zoompilot/jetlink, MIT, vendored unchanged

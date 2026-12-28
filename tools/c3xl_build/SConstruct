@@ -1,0 +1,73 @@
+# snjvirtual/sunnypilot: build only the logger (loggerd) of this prebuilt branch, on the device.
+#
+# The branch ships prebuilt binaries and no build files. loggerd only logs the services it was compiled with
+# (cereal/services.h, made from services.py), so when services.py gains services it must be rebuilt. This file is
+# upstream sunnypilot's SConstruct (master-dev d6ab4625b2) cut down to what loggerd links: common, msgq/visionipc,
+# cereal's services.h and socketmaster, and loggerd itself. tools/build_native_on_device.sh and
+# openpilot/sunnypilot/native_rebuild.py copy it to the root of a separate build checkout and run scons there.
+import os
+import subprocess
+import importlib
+
+COMMA_HARDWARE = os.path.isfile('/AGNOS')
+Decider('MD5-timestamp')
+SetOption('num_jobs', max(1, int((os.cpu_count() or 2) / 2)))
+
+arch = subprocess.check_output(["uname", "-m"], encoding='utf8').rstrip()
+if arch == "aarch64" and COMMA_HARDWARE:
+  arch = "comma_arm64"
+
+pkg_names = ['capnproto', 'ffmpeg', 'json11', 'zstd']
+pkgs = [importlib.import_module(name) for name in pkg_names]
+ffmpeg = pkgs[pkg_names.index('ffmpeg')]
+ffmpeg_libs = ['avformat', 'avcodec', 'swresample', 'avutil']
+
+env = Environment(
+  ENV={"PATH": os.environ['PATH'], "TMPDIR": os.environ.get('TMPDIR', '/tmp')},
+  CCFLAGS=["-g", "-fPIC", "-pipe", "-O2", "-Wunused", "-Werror",
+           "-Wshadow" if arch == "comma_arm64" else "-Wshadow=local",
+           "-Wno-unknown-warning-option", "-Wno-inconsistent-missing-override", "-Wno-c99-designator",
+           "-Wno-reorder-init-list", "-Wno-vla-cxx-extension"],
+  CFLAGS=["-std=gnu11"],
+  CXXFLAGS=["-std=c++1z"],
+  CPPPATH=["#openpilot", "#msgq_repo", "#opendbc_repo", "#openpilot/cereal/gen/cpp",
+           [x.INCLUDE_DIR for x in pkgs], "#"],
+  LIBPATH=["#openpilot/common", "#msgq_repo", [x.LIB_DIR for x in pkgs]],
+  RPATH=[ffmpeg.LIB_DIR],
+)
+if arch == "comma_arm64":
+  env["CC"] = "clang"
+  env["CXX"] = "clang++"
+  env.Append(LIBPATH=["/usr/lib/aarch64-linux-gnu"])
+  env.Append(CCFLAGS=["-D__COMMA_HARDWARE__", "-mcpu=cortex-a57"])
+  env.Append(CXXFLAGS=["-D__COMMA_HARDWARE__", "-mcpu=cortex-a57"])
+env.Append(LINKFLAGS=["-Wl,--as-needed", "-Wl,--no-undefined"])
+for action, short in (("CC", "CC"), ("CXX", "CXX"), ("LINK", "LINK"), ("AR", "AR"), ("RANLIB", "RANLIB"),
+                      ("SHCC", "CC"), ("SHCXX", "CXX")):
+  env[f"{action}COMSTR"] = f"  [{short}] $TARGET"
+
+# common (openpilot/common/SConscript)
+_common = env.Library('#openpilot/common/common',
+                      [f'#openpilot/common/{f}' for f in ('params.cc', 'swaglog.cc', 'util.cc', 'ratekeeper.cc', 'yuv.cc')],
+                      LIBS="json11")
+common = [_common, 'json11']
+
+# msgq and visionipc (msgq_repo/SConscript, without the python modules)
+msgq = env.Library('#msgq_repo/msgq', env.SharedObject([f'#msgq_repo/msgq/{f}' for f in ('ipc.cc', 'event.cc', 'msgq.cc')]))
+vipc_files = ['visionipc.cc', 'visionipc_server.cc', 'visionipc_client.cc']
+vipc_files += ['visionbuf_ion.cc'] if File('/dev/ion').exists() else ['visionbuf.cc']
+visionipc = env.Library('#msgq_repo/visionipc', env.SharedObject([f'#msgq_repo/msgq/visionipc/{f}' for f in vipc_files]))
+
+# cereal (openpilot/cereal/SConscript): services.h from services.py, and socketmaster
+env.Command('#openpilot/cereal/services.h', '#openpilot/cereal/services.py', 'python3 $SOURCE > $TARGET')
+socketmaster = env.Library('#openpilot/cereal/socketmaster', ['#openpilot/cereal/messaging/socketmaster.cc'])
+messaging = [socketmaster, msgq, 'capnp', 'kj']
+
+# loggerd (openpilot/system/loggerd/SConscript)
+L = '#openpilot/system/loggerd/'
+libs = [common, messaging, visionipc] + ffmpeg_libs + ['pthread', 'm', 'zstd']
+src = ['logger.cc', 'zstd_writer.cc', 'video_writer.cc', 'encoder/encoder.cc', 'encoder/jpeg_encoder.cc']
+src += ['clip_encoder.cc', 'encoder/v4l_encoder.cc', 'encoder/v4l_decoder.cc'] if arch == "comma_arm64" \
+       else ['encoder/ffmpeg_encoder.cc']
+logger_lib = env.Library(L + 'logger', [L + s for s in src])
+env.Program(L + 'loggerd', [L + 'loggerd.cc'], LIBS=[logger_lib] + libs)
