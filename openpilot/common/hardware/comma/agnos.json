@@ -55,25 +55,25 @@
     "url": "https://commadist.azureedge.net/agnosupdate/devcfg-f71df3a86958c093ba3969254c4db025187eef9385427f1ade946742939b43cc.img.xz"
   },
   {
+    "name": "boot",
+    "url": "https://pub-c2f6aecf8ae1480090fc1e130c185fa2.r2.dev/r2-star-c3xl-20.8.3-20261220/boot-be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3.img.xz",
+    "hash": "be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3",
+    "hash_raw": "be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3",
+    "size": 45697024,
+    "sparse": false,
     "full_check": true,
     "has_ab": true,
-    "hash": "955d3761713807d981804059eda04bb7dd4a74ac25b58ba57aa77d61fe69c474",
-    "hash_raw": "955d3761713807d981804059eda04bb7dd4a74ac25b58ba57aa77d61fe69c474",
-    "name": "boot",
-    "ondevice_hash": "5df28a9535dc70460c823709b3ecff68759a31b76548488ea791957a5ad214a8",
-    "size": 49043456,
-    "sparse": false,
-    "url": "https://pub-c2f6aecf8ae1480090fc1e130c185fa2.r2.dev/r2-star-c3xl-20.6.1-20261202/boot-955d3761713807d981804059eda04bb7dd4a74ac25b58ba57aa77d61fe69c474.img.xz"
+    "ondevice_hash": "171a92be8bdfbd9d5e70332fdbb9389379e497fc56d33bd8053b81a66999c2f3"
   },
   {
-    "full_check": false,
-    "has_ab": true,
-    "hash": "e713467a402af030ebe44966684b3b22dfb740c54cf8cb682a484cc4ee01823e",
-    "hash_raw": "b80d0f98695384305f9ec81d4195967e55d31bfbbffcb02fe90d99bed586d47d",
     "name": "system",
-    "ondevice_hash": "c352324ff3d2d16e25864a19370cbaa564b11655e81e395e9787ec731f77d924",
+    "url": "https://pub-c2f6aecf8ae1480090fc1e130c185fa2.r2.dev/r2-star-c3xl-20.8.3-20261220/system-d4bde050fc7e308259e05e6987ded1c77625213833119d1089fbbea10311047b.img.xz",
+    "hash": "2122c8cfeb0ab4e91740674b05d22806f0ac8b9c8451195912dd58a475c83a5a",
+    "hash_raw": "d4bde050fc7e308259e05e6987ded1c77625213833119d1089fbbea10311047b",
     "size": 4718592000,
     "sparse": true,
-    "url": "https://pub-c2f6aecf8ae1480090fc1e130c185fa2.r2.dev/r2-star-c3xl-20.6.3-20261203/system-b80d0f98695384305f9ec81d4195967e55d31bfbbffcb02fe90d99bed586d47d.img.xz"
+    "full_check": false,
+    "has_ab": true,
+    "ondevice_hash": "1b8e2532ddc0554fa03b2523d0d590e7214273f628af6fc9b4567a864b29465e"
   }
 ]

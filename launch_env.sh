@@ -10,7 +10,7 @@ export VECLIB_MAXIMUM_THREADS=1
 # comma three's device tree, a system image with 20.6 userspace and its faster boot script). Upstream's and sunnypilot's
 # own images don't boot on this board: agnos.json here is Mr-One's, so the updater never flashes theirs onto it.
 if [ -z "$AGNOS_VERSION" ]; then
-  export AGNOS_VERSION="20.6.3"
+  export AGNOS_VERSION="20.8.3"
 fi
 
 # The C3XL (a comma-three-class board: no cabin camera, no modem, no amplifier/speaker, no RTC battery) identifies
