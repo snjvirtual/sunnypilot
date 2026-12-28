@@ -198,7 +198,8 @@ class SteeringLayout(Widget):
         callback=c3xl_settings.set_turn_signal_assist_enabled,
       )
       from openpilot.sunnypilot.c3xl import panda_gate
-      fw_names = {"brake": tr("brake pause build"), "mrone": tr("original Mr-One build"), "unknown": tr("not read yet")}
+      fw_names = {"brake": tr("brake pause build, up to date"), "brake_old": tr("an earlier brake pause build, INSTALL updates it"),
+                  "mrone": tr("original Mr-One build"), "failed": tr("no usable build, press INSTALL"), "unknown": tr("not read yet")}
       self._fw_install = ListItemSP(
         title=lambda: tr("Panda Firmware: Brake Pause"),
         description=lambda: tr("Panda firmware now: ") + fw_names[panda_gate.current_firmware()] + ". " +
@@ -258,7 +259,7 @@ class SteeringLayout(Widget):
   def _update_state(self):
     super()._update_state()
 
-    torque_allowed = ui_state.CP is not None and ui_state.CP.steerControlType != car.CarParams.SteerControlType.angle
+    torque_allowed = ui_state.CP is not None and ui_state.CP.steerControlType == car.CarParams.SteerControlType.torque
     if ui_state.CP is not None:
       mads_main_desc = self._mads_limited_desc if self._mads_settings_layout._mads_limited_settings() else self._mads_full_desc
       self._mads_toggle.set_description(f"<b>{mads_main_desc}</b><br><br>{self._mads_base_desc}")

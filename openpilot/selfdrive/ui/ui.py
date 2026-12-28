@@ -11,6 +11,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.sunnypilot.c3xl import boot_times
 
 BIG_UI = gui_app.big_ui()
 
@@ -33,6 +34,10 @@ def main():
   config_realtime_process(0, Priority.CTRL_HIGH)
   if COMMA_HARDWARE:
     os.sched_setscheduler(0, os.SCHED_FIFO | os.SCHED_RESET_ON_FORK, os.sched_param(Priority.CTRL_HIGH))
+    try:
+      set_core_affinity(cores)  # from the start: the settings pages and fonts load on this big core, not on core 0
+    except OSError:  # offline in power save, the render loop moves us once it's back
+      pass
   # a thread waiting for the GIL takes it from the one holding it after this long
   sys.setswitchinterval(0.001)
 
@@ -48,6 +53,7 @@ def main():
     ui_state.update()
 
     if should_render:
+      boot_times.mark("ui")  # C3XL: the first frame is being drawn
       # reaffine after power save offlines our core
       if COMMA_HARDWARE and os.sched_getaffinity(0) != cores:
         try:

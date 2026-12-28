@@ -55,3 +55,36 @@ def test_action_function_takes_modeld_v2_blendful_argument(monkeypatch):
   assert fn({}, 'prev', 0.1, 0.2, 3.0, lambda c: 0.5) == 'action'
   assert fn({}, 'prev', 0.1, 0.2, 3.0) == 'action'
   assert all(len(a) == 5 for a in seen)
+
+
+def test_handing_back_clears_both_state_buffers():
+  # the small model's state swaps between two buffers after every frame; after an odd number of frames Jetlink's own reset cleared
+  # the one that is about to be overwritten and left the old history in the one the next frame reads
+  import numpy as np
+  from tinygrad import Tensor
+
+  class Small:
+    def __init__(self):
+      self.state_pairs = {'features': 'next_features'}
+      self.input_queues = {'features': Tensor.full((1, 4), 3.0).contiguous().realize(), 'other': Tensor.full((2,), 7.0).contiguous().realize()}
+      self.outputs = {'next_features': Tensor.full((1, 4), 5.0).contiguous().realize()}
+      self.packed_input = np.full(8, 9, dtype=np.uint8)
+      self.prev_desire = np.ones(8, dtype=np.float32)
+
+    def swap(self):
+      for name, next_name in self.state_pairs.items():
+        self.input_queues[name], self.outputs[next_name] = self.outputs[next_name], self.input_queues[name]
+
+  for frames in (0, 1, 2, 3):
+    small = Small()
+    reset = jetlink_adapter.adapter().small_reset(small)
+    for _ in range(frames):
+      small.swap()
+    small.input_queues['features'].assign(Tensor.full((1, 4), 2.0)).realize()  # history built up after the reset was prepared
+    small.outputs['next_features'].assign(Tensor.full((1, 4), 4.0)).realize()
+    small.packed_input[:], small.prev_desire[:] = 9, 1
+    reset()
+    assert not small.input_queues['features'].numpy().any(), frames
+    assert not small.outputs['next_features'].numpy().any(), frames
+    assert not small.packed_input.any() and not small.prev_desire.any()
+    assert small.input_queues['other'].numpy().all()  # not history

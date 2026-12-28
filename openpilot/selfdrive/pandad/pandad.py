@@ -13,7 +13,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.pandad.rivian_long_flasher import flash_rivian_long
-from openpilot.sunnypilot.c3xl import panda_gate, panda_provision
+from openpilot.sunnypilot.c3xl import boot_times, panda_gate, panda_provision
 
 
 def get_expected_signature() -> bytes:
@@ -42,8 +42,9 @@ def flash_panda(panda_serial: str):
   panda_signature = b"" if panda.bootstub else panda.get_signature()
   cloudlog.warning(f"Panda {panda_serial} connected, version: {panda_version}, signature {panda_signature.hex()[:16]}, expected {fw_signature.hex()[:16]}")
 
-  if panda_gate.IS_C3XL and not panda.bootstub and panda_gate.flash_requested(panda):
-    panda_signature = panda.get_signature()  # snjvirtual C3XL: Settings asked for one of the bundled Mr-One builds: flashed, now check it
+  if panda_gate.IS_C3XL and panda.get_type() in panda_gate.FLASHABLE_TYPES and panda_gate.flash_requested(panda):
+    # snjvirtual C3XL: Settings asked for one of the bundled Mr-One builds: flashed, now check it
+    panda_version, panda_signature = panda.get_version(), panda.get_signature()
 
   if panda.bootstub or panda_signature != fw_signature:
     # snjvirtual C3XL: the panda keeps its firmware until the board is known to run upstream's (panda_gate)
@@ -160,6 +161,8 @@ def main() -> None:
         assert len(panda_serials) == 1
         cloudlog.info(f"{len(panda_serials)} panda found, connecting - {panda_serials}")
         flash_panda(panda_serials[0])
+
+        boot_times.mark("panda")
 
         # run real pandad
         os.environ['MANAGER_DAEMON'] = 'pandad'

@@ -11,10 +11,9 @@ from openpilot import jetlink_adapter
 from openpilot.system.manager.process import PythonProcess, RestartingPythonProcess, NativeProcess, DaemonProcess
 from openpilot.common.hardware.hw import Paths
 
-from openpilot.sunnypilot.mapd.mapd_manager import MAPD_PATH
+from openpilot.sunnypilot.mapd import MAPD_PATH
 
 from openpilot.sunnypilot.models.helpers import get_active_model_runner
-from openpilot.sunnypilot.sunnylink.utils import sunnylink_need_register, sunnylink_ready, use_sunnylink_uploader
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
 C3XL = os.getenv("C3XL") == "1"  # snjvirtual: Comma 3XL (launch_env.sh): no cabin camera, mic, or sunnylink
@@ -118,14 +117,17 @@ def use_copyparty(started, params, CP: car.CarParams) -> bool:
 
 def sunnylink_ready_shim(started, params, CP: car.CarParams) -> bool:
   """Shim for sunnylink_ready to match the process manager signature."""
+  from openpilot.sunnypilot.sunnylink.utils import sunnylink_ready
   return sunnylink_ready(params)
 
 def sunnylink_need_register_shim(started, params, CP: car.CarParams) -> bool:
   """Shim for sunnylink_need_register to match the process manager signature."""
+  from openpilot.sunnypilot.sunnylink.utils import sunnylink_need_register
   return sunnylink_need_register(params)
 
 def use_sunnylink_uploader_shim(started, params, CP: car.CarParams) -> bool:
   """Shim for use_sunnylink_uploader to match the process manager signature."""
+  from openpilot.sunnypilot.sunnylink.utils import use_sunnylink_uploader
   return use_sunnylink_uploader(params)
 
 def is_tinygrad_model(started, params, CP: car.CarParams) -> bool:
@@ -209,7 +211,7 @@ procs = [
   PythonProcess("joystickd", "openpilot.tools.joystick.joystickd", or_(joystick, notcar)),
   PythonProcess("selfdrived", "openpilot.selfdrive.selfdrived.selfdrived", only_onroad),
   PythonProcess("card", "openpilot.selfdrive.car.card", only_onroad),
-  PythonProcess("deleter", "openpilot.system.loggerd.deleter", always_run),
+  PythonProcess("deleter", "openpilot.system.loggerd.deleter", c3xl_late(45, always_run)),
   PythonProcess("dmonitoringd", "openpilot.selfdrive.monitoring.dmonitoringd", driverview, enabled=(WEBCAM or not PC) and not C3XL),
   PythonProcess("qcomgpsd", "openpilot.system.qcomgpsd.qcomgpsd", c3xl_late(15, qcomgps), enabled=COMMA_HARDWARE),
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
@@ -222,11 +224,11 @@ procs = [
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
-  PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
-  PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
+  PythonProcess("tombstoned", "openpilot.system.tombstoned", c3xl_late(30, always_run), enabled=not PC),
+  PythonProcess("updated", "openpilot.system.updated.updated", c3xl_late(60, only_offroad), enabled=not PC),
   # snjvirtual/sunnypilot: comma's own uploader needs a comma account (it fails with JSONDecodeError on every try here); the PC upload is driveuploadd
   PythonProcess("uploader", "openpilot.system.loggerd.uploader", uploader_ready, enabled=not C3XL),
-  PythonProcess("statsd", "openpilot.sunnypilot.system.statsd", always_run),
+  PythonProcess("statsd", "openpilot.sunnypilot.system.statsd", c3xl_late(30, always_run)),
 
   # debug procs
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(livestream, notcar)),
@@ -242,9 +244,9 @@ procs = [
 # sunnypilot
 procs += [
   # Models
-  PythonProcess("models_manager", "openpilot.sunnypilot.models.manager", only_offroad),
+  PythonProcess("models_manager", "openpilot.sunnypilot.models.manager", c3xl_late(30, only_offroad)),
   NativeProcess("modeld_tinygrad", "openpilot/sunnypilot/modeld_v2", ["./modeld"], and_(only_onroad, is_tinygrad_model)),
-  PythonProcess("modeld_warmup", "openpilot.sunnypilot.modeld_v2.warmup", only_offroad),
+  PythonProcess("modeld_warmup", "openpilot.sunnypilot.modeld_v2.warmup", c3xl_late(45, only_offroad)),
 
   # Backup
   PythonProcess("backup_manager", "openpilot.sunnypilot.sunnylink.backups.manager", and_(only_offroad, sunnylink_ready_shim), enabled=not C3XL),
@@ -256,7 +258,7 @@ procs += [
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", c3xl_late(15, only_onroad)),
 
   # snjvirtual: remote SSH over Tailscale (off unless /data/params_extra/TailscaleEnabled); keeps the device reachable
-  PythonProcess("tailscale", "openpilot.sunnypilot.tailscale_manager", always_run),
+  PythonProcess("tailscale", "openpilot.sunnypilot.tailscale_manager", c3xl_late(15, always_run)),
   # snjvirtual C3XL: marks a trial install as working (launch_chffrplus.sh reverts one that doesn't come up)
   PythonProcess("c3xl_trial", "openpilot.sunnypilot.c3xl.trial", always_run, enabled=C3XL),
   # snjvirtual C3XL (Mr-One): buzzer on GPIO 42 in place of a speaker

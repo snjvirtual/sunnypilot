@@ -3,10 +3,13 @@
 #
 #   bash c3xl_trial.sh probe     # phase 0: read-only checks (stops openpilot ~10 s to read the panda, then restarts it)
 #   bash c3xl_trial.sh install   # phase 1: back up the current install, switch, reboot (auto-reverts if it doesn't come up)
-#   bash c3xl_trial.sh revert    # put the backed-up install back and reboot
+#   bash c3xl_trial.sh install-agnos   # the same for a branch with another AGNOS: writes it to the slot that isn't running first
+#   bash c3xl_trial.sh revert    # put the backed-up install back (and its AGNOS slot) and reboot
 #
-# Never flashes AGNOS (refuses unless the branch's AGNOS manifest is the one already installed) and never flashes the
-# panda (the branch's pandad only does that after /data/c3xl/allow_panda_flash is created by hand).
+# install never flashes AGNOS (it refuses unless the branch's AGNOS manifest is the one already installed). install-agnos writes only
+# the slot that isn't running, checks it, and switches to it last; the running slot stays as it is, and every way back (by hand, 3 boots
+# or 10 minutes without success (never during a drive), the new AGNOS not booting at all) makes it the active one again. Keep the car parked with the device on steady power while it writes.
+# Neither flashes the panda (the branch's pandad only does that after /data/c3xl/allow_panda_flash is created by hand).
 set -uo pipefail
 
 BRANCH="${BRANCH:-c3xl-sp-dev}"
@@ -17,7 +20,6 @@ BACKUP=/data/openpilot.backup
 C3XL=/data/c3xl
 PY=/usr/local/venv/bin/python3
 [ -x "$PY" ] || PY="$(command -v python3)"
-EXPECTED_AGNOS="20.2-c3xl"
 LOG="$C3XL/probe.txt"
 
 say() { echo "$*" | tee -a "$LOG"; }
@@ -34,16 +36,34 @@ fetch_new() {
                          teleoprtc:teleoprtc_repo/teleoprtc tinygrad:tinygrad_repo/tinygrad; do ln -sfn "${l#*:}" "${l%%:*}"; done)
 }
 
+# launch_env.sh reads variables that may not be set, which "set -u" above would end it for
+branch_agnos() { (set +u; unset AGNOS_VERSION C3XL; . "$NEW/launch_env.sh" > /dev/null 2>&1; echo -n "$AGNOS_VERSION"); }
+
 agnos_same() {
   local a b
   a="$(sha256sum "$CUR/openpilot/common/hardware/comma/agnos.json" 2>/dev/null | cut -c1-16)"
   [ -z "$a" ] && a="$(sha256sum "$CUR/system/hardware/tici/agnos.json" 2>/dev/null | cut -c1-16)"
   b="$(sha256sum "$NEW/openpilot/common/hardware/comma/agnos.json" | cut -c1-16)"
   say "  agnos.json current $a, branch $b"
-  [ -n "$a" ] && [ "$a" = "$b" ] && grep -q "\"20.2-c3xl\"\|20.2-c3xl" "$NEW/launch_env.sh"
+  [ -n "$a" ] && [ "$a" = "$b" ] && [ "$(branch_agnos)" = "$(cat /VERSION)" ]
 }
 
-onroad() { [ "$(cat /data/params/d/IsOnroad 2>/dev/null)" = "1" ]; }
+slot_number() { case "$(abctl --boot_slot)" in _a) echo 0 ;; _b) echo 1 ;; esac; }
+
+flash_other_slot() {
+  # the branch's own flasher and manifest: every image is checked against its hash as it's written; no switch yet
+  (cd "$NEW" && PYTHONPATH="$NEW/openpilot/common/hardware/comma" "$PY" - <<'EOF'
+import logging
+import agnos
+logging.basicConfig(level=logging.INFO)
+manifest, slot = "openpilot/system/hardware/comma/agnos.json", agnos.get_target_slot_number()
+agnos.flash_agnos_update(manifest, slot, logging.getLogger("agnos"))
+raise SystemExit(0 if agnos.verify_agnos_update(manifest, slot) else 1)
+EOF
+)
+}
+
+onroad() { [ "$(cat /data/params/d/IsOffroad 2>/dev/null)" = "0" ]; }
 
 restart_openpilot() {
   if systemctl cat comma >/dev/null 2>&1; then sudo systemctl restart comma; else sudo reboot; fi
@@ -52,7 +72,7 @@ restart_openpilot() {
 probe() {
   mkdir -p "$C3XL"; : > "$LOG"
   say "== system"
-  say "  /VERSION: $(cat /VERSION 2>/dev/null)   (branch expects $EXPECTED_AGNOS)"
+  say "  /VERSION: $(cat /VERSION 2>/dev/null)   slot: $(abctl --boot_slot 2>/dev/null)"
   say "  model: $(tr -d '\0' < /sys/firmware/devicetree/base/model)   kernel: $(uname -r)"
   say "  current branch: $(git -C $CUR rev-parse --abbrev-ref HEAD 2>/dev/null) $(git -C $CUR rev-parse --short HEAD 2>/dev/null)"
   say "  python: $PY $($PY --version 2>&1)   pip: $($PY -m pip --version 2>&1 | cut -c1-40)   uv: $(command -v uv || echo none)"
@@ -63,7 +83,7 @@ probe() {
   say "== branch $BRANCH"
   fetch_new || fail "could not download the branch"
   say "  at $(git -C $NEW rev-parse --short HEAD)"
-  agnos_same && say "  AGNOS: same manifest, nothing would be flashed" || say "  AGNOS: DIFFERENT (install refuses)"
+  agnos_same && say "  AGNOS: same manifest, nothing would be flashed" || say "  AGNOS: DIFFERENT, the branch expects $(branch_agnos) (install refuses, install-agnos writes it)"
 
   say "== native modules of the branch on this AGNOS"
   (cd "$NEW" && PYTHONPATH="$NEW" "$PY" - <<'EOF' 2>&1 | tee -a "$LOG"
@@ -131,16 +151,30 @@ EOF
 }
 
 install() {
+  local with_agnos="${1:-}" old_slot=""
+  trap '' HUP PIPE  # a lost SSH connection (Tailscale stops with openpilot below) must not stop this half way
   mkdir -p "$C3XL"; : > "$LOG"
   onroad && fail "device is onroad"
-  [ "$(cat /VERSION)" = "$EXPECTED_AGNOS" ] || fail "/VERSION is not $EXPECTED_AGNOS: the branch would try to flash AGNOS"
   [ -e "$BACKUP" ] && fail "$BACKUP already exists (a previous trial?): revert or remove it by hand first"
   fetch_new || fail "could not download the branch"
-  agnos_same || fail "AGNOS manifest differs from the installed one"
+  [ -n "$(branch_agnos)" ] || fail "could not read which AGNOS the branch needs"
+  if [ -n "$with_agnos" ]; then
+    [ "$(branch_agnos)" != "$(cat /VERSION)" ] || fail "AGNOS $(cat /VERSION) is already running: use install"
+    old_slot="$(slot_number)"
+    [ -n "$old_slot" ] || fail "could not read the running slot"
+  else
+    agnos_same || fail "the branch needs AGNOS $(branch_agnos), this device runs $(cat /VERSION): use install-agnos"
+  fi
   if (cd "$NEW" && PYTHONPATH="$NEW" "$PY" -m openpilot.sunnypilot.c3xl.pydeps check | grep -q "branch expects"); then
     say "== installing newer python packages into $C3XL/pydeps (used only by the new branch)"
     (cd "$NEW" && PYTHONPATH="$NEW" "$PY" -m openpilot.sunnypilot.c3xl.pydeps install) || fail "package install failed"
   fi
+  if [ -n "$with_agnos" ]; then
+    say "== writing AGNOS $(branch_agnos) to the other slot (running slot $old_slot is not touched); this takes several minutes"
+    flash_other_slot 2>&1 | tee -a "$LOG"
+    [ "${PIPESTATUS[0]}" = 0 ] || fail "AGNOS was not written completely; nothing was switched, the device keeps running as before"
+  fi
+  onroad && fail "device is onroad now; nothing was switched"
   cat > "$C3XL/revert_to_backup.sh" <<EOF
 #!/bin/bash
 # written by c3xl_trial.sh install: puts the previous openpilot install back and reboots
@@ -148,6 +182,9 @@ if [ ! -d "$BACKUP" ]; then echo "no backup at $BACKUP"; exit 1; fi
 echo "\$(date -Is) revert" >> $C3XL/trial.log
 rm -rf /data/openpilot.failed
 mv "$CUR" /data/openpilot.failed && mv "$BACKUP" "$CUR"
+# an update the new install downloaded must not be installed over this one at the next boot: without this mark it is dropped
+rm -f "$CUR/.overlay_init"
+[ -z "$old_slot" ] || sudo abctl --set_active $old_slot
 rm -rf $C3XL/trial
 sync
 sudo reboot
@@ -160,11 +197,24 @@ EOF
     touch "$C3XL/trial/require_tailscale"
     say "  Tailscale connected now: the trial succeeds only if it reconnects"
   fi
+  rm -f "$C3XL/trial/agnos"
+  [ -n "$with_agnos" ] && touch "$C3XL/trial/agnos"  # launch_chffrplus.sh: back on the old AGNOS means the new one didn't boot
   touch "$C3XL/trial/active"
   rm -f "$C3XL/allow_panda_flash"  # the panda keeps its firmware
-  say "== switching: $CUR -> $BACKUP, $NEW -> $CUR, then reboot"
+  say "== switching: $CUR -> $BACKUP, $NEW -> $CUR, then reboot (the rest is logged in $C3XL/trial.log)"
+  # the terminal may go away with Tailscale: a program that can't write its last line there would count as failed
+  exec < /dev/null >> "$C3XL/trial.log" 2>&1
   tmux kill-server 2>/dev/null; sleep 3
-  mv "$CUR" "$BACKUP" && mv "$NEW" "$CUR" || { [ -d "$BACKUP" ] && [ ! -d "$CUR" ] && mv "$BACKUP" "$CUR"; fail "switch failed, nothing changed"; }
+  if ! { mv "$CUR" "$BACKUP" && mv "$NEW" "$CUR"; }; then
+    [ -d "$BACKUP" ] && [ ! -d "$CUR" ] && mv "$BACKUP" "$CUR"
+    rm -rf "$C3XL/trial"  # no trial is running
+    say "STOP: the folders could not be switched; the previous install stays, rebooting"; sync; sudo reboot; exit 1
+  fi
+  if [ -n "$with_agnos" ] && ! (cd "$CUR" && "$PY" openpilot/common/hardware/comma/agnos.py --verify openpilot/system/hardware/comma/agnos.json); then
+    mv "$CUR" "$NEW" && mv "$BACKUP" "$CUR"; rm -rf "$C3XL/trial"
+    sudo abctl --set_active "$old_slot"
+    say "STOP: the new AGNOS slot could not be made active; the previous install is back, rebooting"; sync; sudo reboot; exit 1
+  fi
   echo "$(date -Is) installed $(git -C $CUR rev-parse --short HEAD), backup in $BACKUP" >> "$C3XL/trial.log"
   sync
   sudo reboot
@@ -173,6 +223,10 @@ EOF
 case "${1:-probe}" in
   probe) probe ;;
   install) install ;;
-  revert) [ -x "$C3XL/revert_to_backup.sh" ] && exec "$C3XL/revert_to_backup.sh" || fail "no revert script (nothing installed by this tool)" ;;
-  *) echo "usage: $0 probe | install | revert"; exit 2 ;;
+  install-agnos) install agnos ;;
+  revert)
+    [ -x "$C3XL/revert_to_backup.sh" ] || fail "no revert script (nothing installed by this tool)"
+    onroad && fail "device is onroad: run this after the drive (when openpilot is broken and you are parked: bash $C3XL/revert_to_backup.sh)"
+    exec "$C3XL/revert_to_backup.sh" ;;
+  *) echo "usage: $0 probe | install | install-agnos | revert"; exit 2 ;;
 esac

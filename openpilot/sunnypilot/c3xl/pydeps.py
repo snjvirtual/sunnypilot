@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-snjvirtual/sunnypilot C3XL: Python packages this branch expects vs what Mr-One's AGNOS 20.2 has.
+snjvirtual/sunnypilot C3XL: Python packages this branch expects vs what Mr-One's AGNOS has.
 
-Upstream sunnypilot dev is made for AGNOS 20.6, whose Python environment (/usr/local/venv) is newer than 20.2's. The
-C3XL keeps 20.2 (Mr-One's kernel and bootloaders for this board), so packages that changed are installed separately,
-into /data/c3xl/pydeps, which launch_env.sh puts ahead of the system ones on PYTHONPATH. AGNOS itself isn't changed,
+Upstream sunnypilot is made for its own AGNOS, whose Python environment (/usr/local/venv) is newer than Mr-One's. The C3XL
+keeps his (his kernel and bootloaders for this board), so packages that changed are installed separately, into
+/data/c3xl/pydeps, which launch_chffrplus.sh puts ahead of the system ones on PYTHONPATH. The set is the same for his 20.2 and
+20.6.3 (both Python 3.12, same versions of these). AGNOS itself isn't changed,
 and deleting the folder undoes it.
 
     python -m openpilot.sunnypilot.c3xl.pydeps check      # read-only: what differs from uv.lock

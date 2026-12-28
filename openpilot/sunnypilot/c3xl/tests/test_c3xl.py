@@ -163,8 +163,9 @@ def test_a_panda_still_on_the_previous_brake_build_keeps_running(gate, monkeypat
 
 def test_bundled_brake_build_is_the_one_without_the_turn_signal_test(gate):
   code = gate.BRAKE_FIRMWARE.read_bytes()
-  assert b"DEV-a6f82682-DEBUG" in code  # + the camera's AEB status forwarded (camera SCC long)
+  assert b"DEV-59db747f-DEBUG" in code  # + the camera's AEB status forwarded (camera SCC long), no siren set-up (registerDivergent)
   assert code[-128:] not in gate.PREVIOUS_BRAKE_SIGNATURES
+  assert b"59db747f" in gate.BRAKE_FIRMWARE.with_name("panda_h7_mrone_brake.patch").read_bytes()[:20]  # its source is next to it
 
 
 def test_brake_firmware_bundled_and_different(gate):
@@ -184,29 +185,83 @@ def test_flashing_refuses_while_pandad_runs(gate, monkeypatch):
     gate.rollback()
 
 
+class FlashedPanda:
+  """Panda.flash as it is in panda/python: nothing is written when the panda already runs `fn` (upstream's file if not given)."""
+  UPSTREAM = b"u" * 128
+
+  def __init__(self, sig=b"", bootstub=False):
+    self.sig, self.bootstub, self.flashed = sig, bootstub, []
+
+  def get_signature(self):
+    return self.sig
+
+  def flash(self, fn=None, code=None):
+    if self.sig == (self.UPSTREAM if fn is None else Path(fn).read_bytes()[-128:]):
+      return
+    self.flashed.append(code or Path(fn).read_bytes())
+    self.sig, self.bootstub = self.flashed[-1][-128:], False
+
+
 def test_settings_request_flashes_the_bundled_build_once(gate):
-  class Panda:
-    flashed: list = []
-
-    def flash(self, code=None):
-      Panda.flashed.append(code)
-
-  assert gate.flash_request() is None and not gate.flash_requested(Panda())
+  panda = FlashedPanda()
+  assert gate.flash_request() is None and not gate.flash_requested(panda)
   gate.request_flash("brake")
   assert gate.flash_request() == "brake"
-  assert gate.flash_requested(Panda()) is True
-  assert Panda.flashed == [gate.BRAKE_FIRMWARE.read_bytes()]
+  assert gate.flash_requested(panda) is True
+  assert panda.flashed == [gate.BRAKE_FIRMWARE.read_bytes()]
   assert gate.flash_request() is None  # removed before flashing: no repeat at the next boot
   assert gate.current_firmware() == "brake"
   gate.request_flash("mrone")
-  assert gate.flash_requested(Panda()) is True
-  assert Panda.flashed[-1] == gate.MRONE_FIRMWARE.read_bytes()
+  assert gate.flash_requested(panda) is True
+  assert panda.flashed[-1] == gate.MRONE_FIRMWARE.read_bytes()
   assert gate.current_firmware() == "mrone"
+
+
+@pytest.mark.parametrize("panda", [FlashedPanda(FlashedPanda.UPSTREAM), FlashedPanda(bootstub=True)], ids=["upstream", "interrupted flash"])
+def test_settings_request_flashes_our_build_over_anything(gate, panda):
+  gate.request_flash("brake")
+  assert gate.flash_requested(panda) is True
+  assert panda.flashed == [gate.BRAKE_FIRMWARE.read_bytes()]
+
+
+def test_settings_request_withdraws_the_permission_for_upstreams_firmware(gate):
+  gate.allow()
+  gate.request_flash("brake")
+  assert not gate.ALLOW_FILE.exists()
+  gate.allow()  # made by hand between the request and the restart
+  panda = FlashedPanda()
+  gate.flash_requested(panda)
+  assert not gate.ALLOW_FILE.exists()
+  assert gate.check_flash(b"\x09", "DEV", panda.sig, FlashedPanda.UPSTREAM) is False  # ours runs, nothing is flashed over it
+  assert gate.read_status()["state"] == "mrone_brake_firmware"
+
+
+def test_settings_reports_a_flash_that_did_not_take(gate):
+  class Deaf(FlashedPanda):
+    def flash(self, fn=None, code=None):
+      pass
+
+  gate.request_flash("brake")
+  with pytest.raises(RuntimeError):
+    gate.flash_requested(Deaf(b"old"))
+  assert gate.read_status()["state"] == "flash_failed"
+  assert gate.current_firmware() == "failed"
+
+
+def test_settings_says_which_build_the_panda_runs(gate):
+  assert gate.current_firmware() == "unknown"
+  pytest.importorskip("panda")
+  for sig, name in [(gate.brake_signature(), "brake"), (gate.mrone_signature(), "mrone"), *((s, "brake_old") for s in gate.PREVIOUS_BRAKE_SIGNATURES)]:
+    assert gate.check_flash(b"\x09", "DEV", sig, b"up") is False
+    assert gate.current_firmware() == name
+  with pytest.raises(gate.FlashNotAllowed):
+    gate.check_flash(b"\x09", "bootstub", b"", b"up")
+  assert gate.current_firmware() == "failed"
 
 
 def test_a_failed_flash_is_reported_and_not_repeated(gate):
   class Broken:
-    def flash(self, code=None):
+    def flash(self, fn=None, code=None):
       raise RuntimeError("usb")
 
   gate.request_flash("brake")
@@ -300,18 +355,18 @@ def test_pandad_runs_mrone_firmware_without_flashing(pandad, monkeypatch, gate):
 
 def test_pandad_flashes_the_build_settings_asked_for_and_runs_it(pandad, monkeypatch, gate):
   class AskedPanda(FakePanda):
-    code = None
+    fn = None
 
-    def flash(self, code=None):
-      AskedPanda.code = code
-      self.sig = b"brake"
+    def flash(self, fn=None):
+      AskedPanda.fn = fn
+      self.sig = Path(fn).read_bytes()[-128:]
 
   monkeypatch.setattr(gate, "mrone_signature", lambda: b"old")
-  monkeypatch.setattr(gate, "brake_signature", lambda: b"brake")
   monkeypatch.setattr(pandad, "Panda", AskedPanda)
+  gate.allow()  # a leftover permission: upstream's firmware must not go over the build Settings asked for
   gate.request_flash("brake")
   pandad.flash_panda("spi")
-  assert AskedPanda.code == gate.BRAKE_FIRMWARE.read_bytes()
+  assert AskedPanda.fn == str(gate.BRAKE_FIRMWARE)
   assert gate.read_status()["state"] == "mrone_brake_firmware"  # found again by the gate after the flash
   assert gate.flash_request() is None
   assert os.environ.pop("BOARDD_SKIP_FW_CHECK") == "1"
@@ -393,10 +448,10 @@ class _HW:
 @pytest.fixture
 def prov(tmp_path, monkeypatch):
   monkeypatch.setenv("PANDA_COLD_BOOT_FN", str(tmp_path / "cold"))
-  monkeypatch.setenv("PANDA_BOOTSTUB_FN", str(tmp_path / "stub"))
   import openpilot.sunnypilot.c3xl.panda_provision as pp
   pp = importlib.reload(pp)
   monkeypatch.setattr(pp, "wait_for_panda", lambda Panda, timeout: Panda.found(timeout))
+  monkeypatch.setattr(pp, "FIRST_ANSWER_TIMEOUT", 0.0)
   return pp
 
 
@@ -421,11 +476,64 @@ def test_provision_never_flashes_bootstub_without_permission(prov):
   assert not prov.cold_boot_required()
 
 
-def test_provision_waits_longer_after_bootstub(prov):
-  prov.set_bootstub_provisioned(True)
+class _DFU:
+  def __init__(self, calls):
+    self.calls = calls
+
+  def spi_list(self):
+    return ["dfu"]
+
+  def __call__(self, serial):
+    return self
+
+  def __enter__(self):
+    return self
+
+  def __exit__(self, *args):
+    pass
+
+  def get_mcu_type(self):
+    return types.SimpleNamespace(config=types.SimpleNamespace(bootstub_fn="stub.bin"))
+
+  def program_bootstub(self, code):
+    self.calls.append("program")
+
+  def reset(self):
+    self.calls.append("jump")
+
+
+def test_provision_blank_board_jumps_into_the_bootstub_without_a_power_cycle(prov, tmp_path):
+  # Mr-One a54fd43, 9767bfe: no 60 s wait and no power cycle; the bootstub answers after the jump and the app can be flashed
+  (tmp_path / "stub.bin").write_bytes(b"x")
+  hw, forever = _HW(), []
+  assert prov.find_panda(hw, _P([[], ["spi"], ["spi"]]), _DFU(hw.calls), str(tmp_path), _Log(), True, lambda: forever.append(1)) == ["spi"]
+  assert hw.calls == ["reset", "recover", "program", "jump"] and not forever
+  assert not prov.cold_boot_required()
+
+
+@pytest.mark.parametrize("answers_after", (10.3, 16.0, 29.0))
+def test_provision_a_slow_but_healthy_panda_keeps_its_bootstub(prov, answers_after):
+  # flashing is allowed on this device, so the step after the wait would write a bootstub
   hw = _HW()
-  assert prov.find_panda(hw, _P([[], ["spi"]]), None, "", _Log(), True, lambda: None) == ["spi"]
+  slow = types.SimpleNamespace(found=lambda timeout: ["spi"] if timeout >= answers_after else [], spi_list=list)
+  assert prov.find_panda(hw, slow, _DFU(hw.calls), "", _Log(), True, lambda: None) == ["spi"]
   assert hw.calls == ["reset"]
+
+
+def test_provision_asks_for_a_power_cycle_only_when_the_jump_fails(prov, tmp_path):
+  (tmp_path / "stub.bin").write_bytes(b"x")
+  hw, forever = _HW(), []
+  assert prov.find_panda(hw, _P([[], []]), _DFU(hw.calls), str(tmp_path), _Log(), True, lambda: forever.append(1)) == []
+  assert forever and prov.cold_boot_required()
+
+
+def test_provision_first_attempt_waits_for_a_panda_that_is_still_starting(prov):
+  now, answers = [0.0], [[], [], ["spi"]]
+  panda = types.SimpleNamespace(spi_list=lambda: answers.pop(0))
+  assert prov.wait_for_running_panda(panda, 6.0, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0]) == ["spi"]
+  never = types.SimpleNamespace(spi_list=lambda: [])
+  assert prov.wait_for_running_panda(never, 6.0, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0]) == []
+  assert 6.0 < now[0] < 7.0
 
 
 def test_beep_patterns(monkeypatch, tmp_path):
@@ -584,7 +692,7 @@ def test_install_and_revert_never_delete_tokens():
   login (/data/tailscale) live outside /data/openpilot; nothing the trial does may delete or move them."""
   import re
   script = (BASEDIR / "tools/c3xl_trial.sh").read_text()
-  allowed = {'"$NEW"', "/data/openpilot.failed", "$C3XL/trial"}
+  allowed = {'"$NEW"', "/data/openpilot.failed", "$C3XL/trial", '"$C3XL/trial"'}
   targets = re.findall(r"\brm -rf? +([^\s;&|]+)", script)
   assert targets and set(targets) <= allowed | {'"$C3XL/trial/ok"', '"$C3XL/allow_panda_flash"'}, targets
   for line in script.splitlines():
@@ -650,10 +758,17 @@ def test_aeb_passthrough_only_with_the_bundled_firmware(gate, monkeypatch):
   assert not gate.aeb_passthrough_firmware()  # nothing found yet
   gate.write_status("mrone_brake_firmware", signature="ab" * 8)
   assert gate.aeb_passthrough_firmware()
-  gate.write_status("mrone_brake_firmware", signature=gate.PREVIOUS_BRAKE_SIGNATURES[-1].hex()[:16])
+  gate.write_status("mrone_brake_firmware", signature=gate.PREVIOUS_BRAKE_SIGNATURES[1].hex()[:16])
   assert not gate.aeb_passthrough_firmware()  # an earlier brake build still blocks the camera's 0x160: openpilot keeps sending
   gate.write_status("mrone_firmware", signature="ab" * 8)
   assert not gate.aeb_passthrough_firmware()
+
+
+def test_aeb_passthrough_with_a_panda_still_on_the_build_before(gate):
+  # a6f82682 forwards the camera's 0x160 too: after an update without a new flash, openpilot must still not send its own
+  assert gate.PREVIOUS_BRAKE_SIGNATURES[-1].hex().startswith("905bb7f64177da21")
+  gate.check_flash(b"\x09", "DEV-a6f82682-DEBUG", gate.PREVIOUS_BRAKE_SIGNATURES[-1], b"up")
+  assert gate.aeb_passthrough_firmware()
 
 
 class _PUp(_P):

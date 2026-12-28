@@ -28,6 +28,18 @@ def _adapter_class():
 
       return get_action_from_model
 
+    def small_reset(self, small):
+      """The small model's zero history for a hand-back. Its recurrent state swaps between two buffers after every frame (stock
+      modeld's ModelState and modeld_v2's native bundles), so both are zeroed: Jetlink's own reset keeps the buffer that was the
+      input when it was captured, and left the old history in place on half of the hand-backs."""
+      keeper = getattr(small, 'adapter', small)
+      pairs = getattr(keeper, 'state_pairs', None)
+      if not pairs or not all(hasattr(keeper, name) for name in ('input_queues', 'outputs', 'packed_input')):
+        return super().small_reset(small)
+      from jetlink.openpilot.warp import reset_queues
+      state = [queue for name, next_name in pairs.items() for queue in (keeper.input_queues[name], keeper.outputs[next_name])]
+      return reset_queues(state, (keeper.packed_input,), getattr(small, 'prev_desire', None))
+
   return Adapter
 
 

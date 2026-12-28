@@ -1,3 +1,35 @@
+snjvirtual C3XL update (2026-12-28, claude/agnos-2063-port-fixes: display rotator errors, panda fault registerDivergent)
+========================
+* Fixed: "sde_rotator ... fail dqbuf" in the kernel log, about 70 lines a second in a drive and 1 a second parked. The UI waits for the display's rotator to turn every frame, and each new openpilot message interrupted that wait (error -512). The kernel restarted the wait, so no frame was lost. The UI now holds the message signal back until the frame is out
+* New panda firmware (Settings > Steering > Panda Firmware: Brake Pause > INSTALL, with the car off). It no longer sets up a siren: the C3XL has no audio chip for it. The attempt took 10 s at each panda start, or left the panda reporting the fault registerDivergent until its next start. If a register ever differs for another reason, the log now names it. Nothing else changes in the firmware: the driving safety code is the same. Source: firmware/panda_h7_mrone_brake.patch on the commit a6f82682
+* A panda that still has the firmware before this one keeps running as it is until INSTALL is pressed, and the camera's AEB status still passes through
+* Panda Firmware: Brake Pause and Restore Original always write the bundled firmware, never upstream's:
+  * A leftover permission for upstream's firmware (/data/c3xl/allow_panda_flash) is withdrawn when INSTALL or RESTORE is pressed. Before, upstream's was then flashed over ours
+  * They also work on a panda that runs upstream's firmware, or whose last flash was interrupted. Before, INSTALL did nothing there
+  * After the flash the panda's signature is compared with the bundled file, and a flash that did not take is reported
+  * The setting says whether the panda runs the current build, an earlier one, or none that works
+* Tested on a computer and in an emulator only, not on the car
+
+snjvirtual C3XL update (2026-12-27, claude/agnos-2063-port: AGNOS 20.6.3, faster start, sunnypilot fixes of December)
+========================
+* Mr-One's AGNOS 20.6.3 (was 20.2-c3xl). Only the kernel (boot) and the system image change; the five firmware files (xbl, xbl_config, abl, aop, devcfg) are the same as before. The images come from Mr-One's server and are checked against their hashes before the switch
+* tools/c3xl_trial.sh install-agnos: tries a branch that needs a new AGNOS. It writes the new AGNOS to the slot that isn't running, checks it, keeps the old install and the old slot, and switches last. The device goes back to both by itself when the new AGNOS doesn't boot, after 3 boots without success, or 10 minutes into a boot without success (it waits for the end of a drive). By hand: `tools/c3xl_trial.sh revert`
+* Faster start:
+  * The manager no longer loads comma's account code, sunnylink and the map downloader before it starts anything, and writes its start-up settings only when they changed
+  * The UI loads on its own big core from the start
+  * Background services start later so they don't compete with the UI, the panda and the driving stack: Tailscale 15 s, crash reports, statistics and the model manager 30 s, the file cleaner and the model warm-up 45 s, the updater 60 s
+  * The panda gets 6 s to answer before the first reset (a reset costs about 10 s). A blank panda no longer needs a power cycle in most cases, and a missing one no longer waits 60 s (Mr-One). After a reset it gets 30 s: only then does the recovery that rewrites its bootstub start
+  * /data/c3xl/boot_times.log has the time of each start-up step for every boot, to compare AGNOS versions
+* Fixed: `tools/c3xl_trial.sh` checked for a drive with a setting that sunnypilot removed (IsOnroad), so it would have installed during one. It reads IsOffroad now, and `revert` waits for the end of the drive too. With a broken openpilot, `bash /data/c3xl/revert_to_backup.sh` always goes back
+* Fixed: Jetlink fallback. When the big model on the computer handed back to the small model, half of the time the small model still had its old history from before the big one took over
+* External GPU: the state buffers are swapped after every run instead of shared between input and output (comma), a big model no longer needs all its memory reserved up front, and both formats of compiled models load
+* Models: after a turn the turn desire is removed from the model's history, so it doesn't keep turning. Chronos and Chronos 1.1 (Dec 2) and all big models on sunnypilot's list load; sunnypilot has not published a big Chronos
+* Steering: the torque tune of sunnypilot v1 is the default (v0: Settings > Steering > Enforce Torque Lateral Control, then the version). Torque settings show only on torque steering cars
+* Stopping: the model must ask to go for two frames in a row (0.1 s) before a stop is released, so one noisy frame no longer lets go of the brakes
+* The location filter reports a problem after 0.5 s of bad sensor data (was 0.1 s)
+* Left out: sunnypilot's firmer braking after a driver-unresponsive alert and its driver monitoring changes (this car has no driver camera), other cars, sunnylink, forced ADB, Mr-One's remote client
+* Tested on a computer and in an emulated AGNOS 20.6.3 only, not on the car
+
 snjvirtual C3XL update (2026-12-15, c3xl-dev-nav-radar: radar anticipation on the nav-swipe line)
 ========================
 * New branch c3xl-dev-nav-radar = c3xl-sp-nav-swipe + the radar work of c3xl-dev-radar. Everything is off by default; start in Shadow mode (see docs/RADAR_ANTICIPATION.md)
