@@ -1,3 +1,15 @@
+snjvirtual C3XL update (2026-12-28, claude/agnos-2063-port-fixes: display rotator errors, panda fault registerDivergent)
+========================
+* Fixed: "sde_rotator ... fail dqbuf" in the kernel log, about 70 lines a second in a drive and 1 a second parked. The UI waits for the display's rotator to turn every frame, and each new openpilot message interrupted that wait (error -512). The kernel restarted the wait, so no frame was lost. The UI now holds the message signal back until the frame is out
+* New panda firmware (Settings > Steering > Panda Firmware: Brake Pause > INSTALL, with the car off). It no longer sets up a siren: the C3XL has no audio chip for it. The attempt took 10 s at each panda start, or left the panda reporting the fault registerDivergent until its next start. If a register ever differs for another reason, the log now names it. Nothing else changes in the firmware: the driving safety code is the same. Source: firmware/panda_h7_mrone_brake.patch on the commit a6f82682
+* A panda that still has the firmware before this one keeps running as it is until INSTALL is pressed, and the camera's AEB status still passes through
+* Panda Firmware: Brake Pause and Restore Original always write the bundled firmware, never upstream's:
+  * A leftover permission for upstream's firmware (/data/c3xl/allow_panda_flash) is withdrawn when INSTALL or RESTORE is pressed. Before, upstream's was then flashed over ours
+  * They also work on a panda that runs upstream's firmware, or whose last flash was interrupted. Before, INSTALL did nothing there
+  * After the flash the panda's signature is compared with the bundled file, and a flash that did not take is reported
+  * The setting says whether the panda runs the current build, an earlier one, or none that works
+* Tested on a computer and in an emulator only, not on the car
+
 snjvirtual C3XL update (2026-12-27, claude/agnos-2063-port: AGNOS 20.6.3, faster start, sunnypilot fixes of December)
 ========================
 * Mr-One's AGNOS 20.6.3 (was 20.2-c3xl). Only the kernel (boot) and the system image change; the five firmware files (xbl, xbl_config, abl, aop, devcfg) are the same as before. The images come from Mr-One's server and are checked against their hashes before the switch
