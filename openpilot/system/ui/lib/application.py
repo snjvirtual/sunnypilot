@@ -582,6 +582,18 @@ class GuiApplication(GuiApplicationExt):
   def last_mouse_event(self) -> MouseEvent:
     return self._last_mouse_event
 
+  @staticmethod
+  def _present():
+    # On the device this waits for the display's rotator to turn the frame. msgq wakes this thread with SIGUSR2 for every new
+    # message, and the kernel logs "sde_rotator ... fail dqbuf" each time that cuts the wait short, before it restarts it: about
+    # 70 lines a second in a drive. The signal is only held back until the frame is out. No message is lost: the next
+    # SubMaster.update reads them all from shared memory
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR2})
+    try:
+      rl.end_drawing()
+    finally:
+      signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
   def render(self):
     try:
       if self._profile_render_frames > 0:
@@ -659,7 +671,7 @@ class GuiApplication(GuiApplicationExt):
         if self._grid_size > 0:
           self._draw_grid()
 
-        rl.end_drawing()
+        self._present()
 
         self._monitor_fps()
         self._frame += 1

@@ -23,7 +23,10 @@ flashing is not automatic on a C3XL:
 The brake build (firmware/panda_h7_mrone_brake.bin.signed, built from the Mr-One tree branch c3xl-fw-brake-blinker) is Mr-One's
 firmware with two safety changes for the Hyundai CAN-FD long mode: a brake press pauses control and the release gives it back while
 openpilot is engaged;
-SPAS2 (the Turn Signal Assist request) may be sent while openpilot controls the car. Both builds are run as they are (same health and CAN layout).
+SPAS2 (the Turn Signal Assist request) may be sent while openpilot controls the car. It also forwards the camera's AEB status, and does
+not set up a siren: this board has no audio chip, and the attempt cost 10 s per start or left the panda reporting registerDivergent.
+Both builds are run as they are (same health and CAN layout).
+Source: commit a6f82682 of that branch + firmware/panda_h7_mrone_brake.patch.
 Status: /data/params_extra/C3XLPanda.json
 """
 import json
@@ -50,7 +53,12 @@ PREVIOUS_BRAKE_SIGNATURES = (
   # 167a0bbc (Dec 16, turn signal only while controlled; still blocks the camera's AEB status message)
   bytes.fromhex("68850c85ea04474128fdec17a5dbeb8cd60cfd085120a0147c34628364814ae8e8edf295f2be80a130488ea4e90495a9ad87c3c8167190f349f7917e" +
                 "9efba0e62f6fb7829434bc0a1ad559a833dbf87e6b24fbd679a4de3388d90edde6908be575d76ae91b092a39a77fd1af36b0e589df99a7a9dc175221b3648ad6b719fbdb"),
+  # a6f82682 (Dec 17, forwards the camera's AEB status; still sets up a siren this board doesn't have)
+  bytes.fromhex("905bb7f64177da2101c186785308320c1b29b0d74b1c7c086185ce4773a30e60ab8fb51ea9924811e8daa3fe4cf6ccbdd8a51d9395932a489e145d11" +
+                "0d6fa1993f56833f9a544f8134ed605285ef8b5dcc18f576cc19ab32ce5202b7657b91f4381341345ed063ae609261d90c78534860f7d3c9d3a76300c0daaa9bd32c061f"),
 )
+AEB_PASSTHROUGH_SIGNATURES = PREVIOUS_BRAKE_SIGNATURES[2:]  # the earlier builds that forward the camera's AEB status, as the bundled one does
+SIGNATURE_LEN = 128  # at the end of a signed firmware file
 FLASHABLE_TYPES = (b'\x07', b'\x09')  # red panda, tres: boards upstream's detect_board_type accepts
 
 
@@ -100,12 +108,14 @@ def known_signatures() -> tuple[bytes, ...]:
 
 
 def aeb_passthrough_firmware() -> bool:
-  """The panda runs the bundled brake build (a6f82682 on): it forwards the camera's ADRV_0x160 (AEB status) on camera SCC long, so
+  """The panda runs a brake build from a6f82682 on: it forwards the camera's ADRV_0x160 (AEB status) on camera SCC long, so
   openpilot must not send its own. From what pandad found at its start (C3XLPanda.json); any doubt: False (openpilot keeps sending
   its 0x160, as with every earlier firmware)."""
   st = read_status()
   if st.get("state") != "mrone_brake_firmware" or not st.get("signature"):
     return False
+  if st["signature"] in [sig.hex()[:16] for sig in AEB_PASSTHROUGH_SIGNATURES]:
+    return True
   try:
     return st["signature"] == brake_signature().hex()[:16]
   except Exception:
@@ -160,9 +170,11 @@ def status() -> None:
 
 
 def request_flash(which: str) -> None:
-  """Settings button: flash Mr-One's firmware ('mrone') or his with the brake pause ('brake') when pandad next starts (a reboot)."""
+  """Settings button: flash Mr-One's firmware ('mrone') or his with the brake pause ('brake') when pandad next starts (a reboot).
+  Withdraws a permission for upstream's firmware: pandad would flash that over the build asked for here."""
   if which not in ("brake", "mrone"):
     raise ValueError(which)
+  ALLOW_FILE.unlink(missing_ok=True)
   C3XL_DIR.mkdir(parents=True, exist_ok=True)
   REQUEST_FILE.write_text(which)
 
@@ -177,15 +189,19 @@ def flash_request() -> str | None:
 
 def flash_requested(panda) -> bool:
   """Called by pandad with the panda open, before anything uses it. Flashes the requested bundled firmware (the request is removed
-  first, so a failure cannot repeat at every boot). True when it flashed."""
+  first, so a failure cannot repeat at every boot). True when it flashed. Also from the bootstub, where an interrupted flash leaves
+  the panda: asking for it again is the way out."""
   which = flash_request()
   if which is None:
     return False
   REQUEST_FILE.unlink(missing_ok=True)
+  ALLOW_FILE.unlink(missing_ok=True)  # upstream's firmware must not follow
   path, state = (BRAKE_FIRMWARE, "brake_flashed") if which == "brake" else (MRONE_FIRMWARE, "rolled_back")
   write_status("flashing_" + which)
   try:
-    panda.flash(code=path.read_bytes())
+    panda.flash(fn=str(path))  # not code=: that compares the panda with upstream's file, and skips the flash when they match
+    if panda.bootstub or panda.get_signature() != path.read_bytes()[-SIGNATURE_LEN:]:
+      raise RuntimeError("the panda does not run the firmware that was asked for")
   except Exception as e:
     write_status("flash_failed", error=f"{type(e).__name__}: {e}", wanted=which)
     raise
@@ -194,12 +210,18 @@ def flash_requested(panda) -> bool:
 
 
 def current_firmware() -> str:
-  """For Settings: 'brake', 'mrone' or 'unknown', from what pandad last found or flashed."""
-  state = read_status().get("state", "")
-  if state in ("mrone_brake_firmware", "brake_flashed"):
+  """For Settings, from what pandad last found or flashed: 'brake' (the bundled build), 'brake_old' (an earlier one), 'mrone', 'failed'
+  (none that this version runs, or an install that did not finish) or 'unknown'."""
+  st = read_status()
+  state = st.get("state", "")
+  if state == "brake_flashed":
     return "brake"
+  if state == "mrone_brake_firmware":
+    return "brake_old" if st.get("signature") in [sig.hex()[:16] for sig in PREVIOUS_BRAKE_SIGNATURES] else "brake"
   if state in ("mrone_firmware", "rolled_back"):
     return "mrone"
+  if state in ("flash_failed", "flash_needed") or state.startswith("flashing_"):
+    return "failed"
   return "unknown"
 
 
@@ -207,10 +229,9 @@ def flash_bundled(path: Path, state: str, note: str) -> None:
   if subprocess.run(["pgrep", "-f", "selfdrive.pandad|./pandad"], capture_output=True).returncode == 0:
     raise SystemExit("pandad is running: stop openpilot first (tmux kill-server)")
   ALLOW_FILE.unlink(missing_ok=True)
-  code = path.read_bytes()
   # a panda stuck in DFU: `python -c "from panda import PandaDFU; PandaDFU(PandaDFU.list()[0]).recover()"` first
   with _panda() as p:
-    p.flash(code=code)
+    p.flash(fn=str(path))
   write_status(state, note=note)
 
 
